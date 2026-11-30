@@ -1,4 +1,8 @@
-"""Deterministic disclosure for new PR bodies; never changes replies or old PRs."""
+"""Deterministic disclosure for PR bodies; never changes replies.
+
+Since 2026-11-27 (owner) the factory adds its own disclosure line only where an upstream rule
+requires disclosure; a repository without such a rule gets the reviewed draft unchanged.
+"""
 import datetime as dt
 import re
 
@@ -36,11 +40,42 @@ def default_line():
             "the tests and evidence above were produced by it.")
 
 
-def new_pr_body(body, rules, *, at=None):
-    """Add the factory-owned text after review without rewriting the approved draft.
+def without_default_line(body):
+    """The body with each line that is exactly default_line() removed and the blank lines around it merged.
 
-    Explicit upstream formats take precedence. Unrecognized instructions to use a
-    format block shipping rather than silently substituting our own wording.
+    Every other byte stays, including text other tools appended after the line."""
+    line = default_line()
+    lines = body.split("\n")
+    if line not in lines:
+        return body
+    kept, skip = [], False
+    for i, text in enumerate(lines):
+        if skip:
+            skip = False
+            if text == "":
+                continue
+        if text != line:
+            kept.append(text)
+            continue
+        after = lines[i + 1] if i + 1 < len(lines) else None
+        # Drop one blank separator so the paragraphs on either side keep a single blank line between them.
+        if kept and kept[-1] == "" and (after == "" or after is None):
+            kept.pop()
+        elif not kept:
+            skip = True
+    result = "\n".join(kept)
+    if body.endswith("\n") and not result.endswith("\n"):
+        result += "\n"
+    return result
+
+
+def new_pr_body(body, rules, *, at=None):
+    """Add the disclosure an upstream rule requires, after review, without rewriting the approved draft.
+
+    Explicit upstream formats take precedence; a generic requirement without a format gets
+    default_line(); no requirement adds nothing. Unrecognized instructions to use a format
+    block shipping rather than silently substituting our own wording, and policy blockers
+    still refuse.
     """
     if (at or now()).astimezone(dt.timezone.utc).date().isoformat() < CONFIG["public"]["disclosure_since"]:
         return body
@@ -54,6 +89,8 @@ def new_pr_body(body, rules, *, at=None):
     if unresolved:
         raise ValueError("unsupported disclosure format; read the quoted rule: " + "; ".join(unresolved))
     if not formats:
+        if not policy.disclosure_required(rules):
+            return without_default_line(body)
         line = default_line()
         return body if line in body.splitlines() else body.rstrip() + "\n\n" + line + "\n"
 
@@ -65,9 +102,6 @@ def new_pr_body(body, rules, *, at=None):
             raise ValueError("unsupported disclosure attestation; provenance cannot establish this statement: " + spec["text"])
         if spec["kind"] == "section" and not policy.SECTION.fullmatch(spec["text"]):
             raise ValueError("unsupported disclosure format: " + spec["text"])
-    repo = "https://github.com/" + public_destinations(CONFIG)[0]
-    if not any(spec["kind"] == "section" for spec in formats) and repo not in body:
-        body = body.rstrip() + f"\n\nContribution pipeline: {repo}\n"
     literals = {spec["text"] for spec in formats if spec["kind"] == "literal"}
     if len(literals) > 1:
         raise ValueError("conflicting disclosure footer formats: " + "; ".join(sorted(literals)))

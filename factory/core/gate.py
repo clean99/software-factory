@@ -351,7 +351,7 @@ def oss_checks(item, rep):
             problem = ""
         except (OSError, ValueError) as error:
             problem = str(error)
-        rep.add("AI disclosure prepared", not problem, problem or "ship adds the repository format or factory disclosure",
+        rep.add("AI disclosure prepared", not problem, problem or "ship adds the disclosure upstream rules require, else nothing",
                 "read the quoted disclosure rule and support its format before shipping")
     precondition_checks(item, rep, flags)
     if "repro_required" in flags and not meta.get("pr_url"):

@@ -95,6 +95,26 @@ DISCLOSE = re.compile(
     r"|\b(?:last|final) line[^.]*\bmust\b", re.I)
 SECTION = re.compile(r"#{1,6}\s+(?:AI|LLM|automation)(?:[- ]assistance)?\s+(?:usage|use|disclosure|declaration)|#{1,6}\s+AI assistance", re.I)
 
+# An instruction to disclose AI use: a disclose, declare, indicate, mention or label verb and an AI term in one clause, not negated.
+DISCLOSURE_REQUIRED = re.compile(rf"\b(?:disclos|declar|indicat|mention|label(?!:))\w*\b[^.\n]{{0,80}}{AI}|{AI}[^.\n]{{0,80}}\b(?:disclos|declar|indicat|mention|label(?!:))\w*", re.I)
+NOT_REQUIRED = re.compile(r"\b(?:do not|don't|doesn't|does not|no need|not (?:required|necessary|needed)|never|optional)\b", re.I)
+
+
+def disclosure_required(rules):
+    """Quoted upstream lines that ask contributors to disclose AI use without prescribing a format.
+
+    Read from the scan's saved ai_disclosure lines, so it needs no new scan. A line counts only when a
+    disclosure verb and an AI term share one clause and the clause does not negate it."""
+    found = []
+    for quote in rules.get("flags", {}).get("ai_disclosure", []):
+        source, _, text = quote.partition(": ")
+        if re.search(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/", source):
+            continue  # issue and discussion forms do not govern PR bodies
+        if any(DISCLOSURE_REQUIRED.search(clause) and not NOT_REQUIRED.search(clause)
+               for clause in re.split(r";|(?<=[.!?])\s+", text)):
+            found.append(quote)
+    return found
+
 
 def restrictive_text(text):
     """Remove explicit permissions, not adjacent restrictions in the same rule."""
@@ -186,7 +206,7 @@ _AI_WORK = r"(?:all\s+)?AI-(?:assisted|generated)\s+(?:contributions|code|change
 # is an allowlist: a policy worded any other way stays blocked until a reviewed change adds its wording
 # here with a test.
 COVERED = [re.compile(r"^" + pattern + r"\.?$", re.I) for pattern in (
-    # disclosure, which the factory always gives
+    # disclosure, which the factory gives wherever a repository asks for it
     r"(?:please\s+)?(?:(?:contributors|you)\s+must\s+)?disclose\s+(?:AI usage|AI use|the use of AI(?: tools)?|when AI tools were used)"
     r"(?:\s+and\s+include\s+the\s+model(?: name)?,\s+version,\s+and\s+reasoning effort(?: level)?\s+in\s+issues and PRs)?"
     r"(?:\s+to\s+reduce\s+maintainer\s+fatigue)?",

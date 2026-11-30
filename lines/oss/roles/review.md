@@ -14,7 +14,7 @@ Item, live threads, diff, tests, demand, validation, verify.md, pr.md, issue/rep
 5. Create your merge-base worktree outside the factory checkout (`git -C <clone> worktree add --detach <dir> <merge-base-sha>`); install dependencies there. Reproduce with `bin/factory run --item <item> --cwd <dir> --expect-fail -- <command>`.
 6. Run the same proof at head with `bin/factory run --item <item> --cwd <clone> -- <command>`; bind head receipts to each class answer.
 7. Match required_checks to CI commands/toolchain matrix. Include redgreen.json's exact command/cwd unless no_test_reason applies; receipts do not prove CI completeness.
-8. Check pr.md against the template/disclosure rule, reproduction, issue/reply accuracy and checkboxes.
+8. Check pr.md: template/disclosure rule, repro, issue/reply accuracy, checkboxes, brevity (craft pr-text).
 9. Re-run `bin/factory qualify <target>` for collisions.
 10. Distinguish regressions/spec misses from pre-existing gaps not worsened here. Preserve proof inputs under the item; remove only your base worktree.
 

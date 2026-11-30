@@ -323,13 +323,15 @@ class SubmitPreview(ReleaseCase):
         write_json(self.item.file("policy.json"), scanned)
         result = submit.run(self.item, dry_run=True)
         self.assertTrue(result["ok"], result)
-        self.assertIn(disclosure.default_line(), result["body"])
+        self.assertEqual(result["body"], "Fixes #2\n", "no upstream disclosure rule, so no factory footer")
 
     def test_body_edits_keep_disclosure_only_for_post_cutoff_prs(self):
         from factory.core import publication
         outgoing = self.root / "body.txt"
         self.item.meta.update(pr_url=URL, submitted_at="2026-11-01T00:00:00Z")
         self.item.save()
+        write_json(self.item.file("policy.json"), {"version": policy.VERSION, "at": iso(),
+                   "flags": {"ai_disclosure": ["CONTRIBUTING.md:4: Disclose AI usage in your PR."]}})
         for created_at, expected in (("2026-11-19T23:59:59Z", "Fixes #2\n"),
                                      ("2026-11-20T00:00:00Z", "Fixes #2\n\n" + disclosure.default_line() + "\n")):
             with self.subTest(created_at=created_at), \
@@ -363,7 +365,20 @@ class SubmitPreview(ReleaseCase):
             with patch.object(publication, "release_gate", side_effect=refresh):
                 self.assertTrue(publication.gh_release(args, self.clone, self.folder))
         self.assertIn("- [x] I used AI", expected)
-        self.assertIn("https://github.com/" + CONFIG["public"]["repository"], expected)
+        self.assertNotIn("https://github.com/" + CONFIG["public"]["repository"], expected)
+
+    def test_body_edits_without_a_disclosure_rule_never_restore_the_removed_footer(self):
+        from factory.core import publication
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        outgoing = self.root / "body.txt"
+        args = ["pr", "edit", URL, "--body-file", str(outgoing)]
+        with patch.object(publication, "gh_json", return_value={"headRefOid": HEAD, "createdAt": "2026-11-24T00:00:00Z"}), \
+                patch.object(publication, "release_gate", return_value=[]):
+            outgoing.write_text("Fixes #2\n")
+            self.assertEqual(publication.gh_release(args, self.clone, self.folder), [])
+            outgoing.write_text("Fixes #2\n\n" + disclosure.default_line() + "\n")
+            self.assertTrue(publication.gh_release(args, self.clone, self.folder))
 
     def test_body_edit_without_creation_date_refuses_instead_of_removing_disclosure(self):
         from factory.core import publication
@@ -690,8 +705,7 @@ class SubmitPreview(ReleaseCase):
     def test_new_pr_uses_frozen_text_and_checks_remote_head(self):
         self.prs.clear()
         def create(args):
-            self.assertEqual(pathlib.Path(args[args.index("--body-file") + 1]).read_text(),
-                             "Fixes #2\n\n" + disclosure.default_line() + "\n")
+            self.assertEqual(pathlib.Path(args[args.index("--body-file") + 1]).read_text(), "Fixes #2\n")
             self.item.file("pr.md").write_text("# fix: concurrent edit\n")
             return Mock(stdout=URL)
         self.process.side_effect = create

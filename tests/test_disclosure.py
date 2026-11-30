@@ -26,6 +26,11 @@ def setUpModule():
 
 def rules(text, path="CONTRIBUTING.md"):
     flags, formats = policy.automation_rules({path: text})
+    # policy.run also records each line that mentions disclosure; requirement detection reads those.
+    lines = [f"{path}:{n}: {line.strip()}" for n, line in enumerate(text.splitlines(), 1)
+             if policy.RULES["ai_disclosure"].search(line)]
+    if lines:
+        flags["ai_disclosure"] = lines
     return {"flags": flags, "disclosure_formats": formats}
 
 
@@ -95,17 +100,63 @@ class Body(unittest.TestCase):
     def render(self, body="Fixes #7\n", source="", path="CONTRIBUTING.md", at=DATE):
         return disclosure.new_pr_body(body, rules(source, path), at=at)
 
-    def test_default_is_automatic_idempotent_and_honest(self):
-        body = self.render()
+    REQUIRED = "Please disclose AI usage in your PR."
+
+    def test_no_rule_adds_no_footer_and_rerendering_never_restores_it(self):
+        self.assertEqual(self.render(), "Fixes #7\n")
+        footed = "Fixes #7\n\n" + disclosure.default_line() + "\n"
+        self.assertEqual(self.render(footed), "Fixes #7\n")
+        self.assertEqual(self.render(self.render(footed)), "Fixes #7\n")
+        self.assertEqual(disclosure.existing_pr_body("Fixes #7\n", rules(""), "2026-11-24T00:00:00Z"), "Fixes #7\n")
+
+    def test_generic_upstream_requirement_keeps_one_disclosure_line(self):
+        body = self.render(source=self.REQUIRED)
         self.assertEqual(body.count(disclosure.default_line()), 1)
-        self.assertEqual(self.render(body), body)
+        self.assertEqual(self.render(body, self.REQUIRED), body)
         self.assertIn("https://github.com/" + PORTFOLIO["repository"], body)
         self.assertNotIn("human review", body.lower())
         self.assertEqual(slop.prose_findings("pr.md", body), ([], []))
 
+    def test_requirement_detection_ignores_negations_labels_and_issue_forms(self):
+        for text, expected in ((self.REQUIRED, True),
+                               ("AI tools may be used only if their use is disclosed in the PR.", True),
+                               ("You do not need to disclose AI use.", False),
+                               ("Release notes are generated from these messages.", False)):
+            with self.subTest(text=text):
+                self.assertEqual(bool(policy.disclosure_required({"flags": {"ai_disclosure": [f"CONTRIBUTING.md:1: {text}"]}})), expected)
+        for quote in (".github/ISSUE_TEMPLATE/bug.yml:30: label: AI SDK Version",
+                      ".github/ISSUE_TEMPLATE/bug.yml:19: Please disclose whether you used AI."):
+            with self.subTest(quote=quote):
+                self.assertEqual(policy.disclosure_required({"flags": {"ai_disclosure": [quote]}}), [])
+
     def test_start_date_boundary(self):
-        self.assertEqual(self.render(at=DATE - dt.timedelta(days=1)), "Fixes #7\n")
-        self.assertIn(disclosure.default_line(), self.render(at=DATE))
+        self.assertEqual(self.render(at=DATE - dt.timedelta(days=1), source=self.REQUIRED), "Fixes #7\n")
+        self.assertIn(disclosure.default_line(), self.render(at=DATE, source=self.REQUIRED))
+
+    def test_blockers_and_unsupported_formats_still_refuse_without_a_footer(self):
+        with self.assertRaisesRegex(ValueError, "automation policy"):
+            self.render(source="No AI-generated contributions.")
+        with self.assertRaisesRegex(ValueError, "unsupported disclosure format"):
+            self.render(source="Disclose AI with the following format: <model>, <version>, <prompts>.")
+
+    def test_removal_deletes_only_the_exact_line_and_its_blank_separator(self):
+        line = disclosure.default_line()
+        bot = "\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n## Summary\n\n- fix\n"
+        cases = (
+            ("Fixes #7\n\n" + line + "\n", "Fixes #7\n"),
+            ("Fixes #7\n\n" + line, "Fixes #7"),
+            ("Fixes #7\n\n" + line + "\n\n" + bot, "Fixes #7\n\n" + bot),
+            ("## Tests\n- `npm test`: 12 passed\n\n" + line + "\n\n## Notes\nkeep\n",
+             "## Tests\n- `npm test`: 12 passed\n\n## Notes\nkeep\n"),
+            ("Quote: " + line + "\n", "Quote: " + line + "\n"),
+            ("Fixes #7\n\n" + line + " extra\n", "Fixes #7\n\n" + line + " extra\n"),
+            ("Fixes #7\n", "Fixes #7\n"),
+            (line + "\n\nFixes #7\n", "Fixes #7\n"),
+        )
+        for before, after in cases:
+            with self.subTest(before=before):
+                self.assertEqual(disclosure.without_default_line(before), after)
+                self.assertEqual(disclosure.without_default_line(after), after)
 
     def test_checkbox_is_checked_in_place_without_default_footer(self):
         source = "- [ ] I used AI assistance for this contribution."
@@ -204,12 +255,12 @@ class Body(unittest.TestCase):
                        "of AI for people who may disagree with it.")
         self.assertEqual(self.render(source=explanation), self.render())
 
-    def test_every_supported_format_keeps_the_factory_link(self):
+    def test_prescribed_formats_add_no_pipeline_link(self):
         for source in ("- [ ] I used AI assistance for this contribution.",
                        "The final line must be exactly `_generated with AI_`."):
             with self.subTest(source=source):
                 body = self.render(source=source, path=".github/PULL_REQUEST_TEMPLATE.md")
-                self.assertIn("https://github.com/" + PORTFOLIO["repository"], body)
+                self.assertNotIn("https://github.com/" + PORTFOLIO["repository"], body)
                 self.assertEqual(self.render(body, source, ".github/PULL_REQUEST_TEMPLATE.md"), body)
 
     def test_filler_and_commit_trailers_remain_failures(self):

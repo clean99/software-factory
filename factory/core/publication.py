@@ -630,7 +630,7 @@ def gh_release(args, cwd, item_dir):
         except ValueError as error:
             return [str(error)]
         if read_file(body) != public_body.encode("utf-8"):
-            return [f"PR body file differs from the rendered body in {pr_path}; use the approved body without its title and retain the factory disclosure for post-cutoff PRs"]
+            return [f"PR body file differs from the rendered body in {pr_path}; use the approved body without its title plus any disclosure upstream rules require"]
     titles = [value for key, value in opts if key in {"--title", "-t"}]
     if any(value != title for value in titles):
         return [f"PR title differs from {pr_path}; use its reviewed title before bin/factory submit"]
@@ -702,6 +702,38 @@ def state_repair(opts, words):
     return []
 
 
+def footer_removal(opts, words, cwd):
+    """A body PATCH of one of our ledger PRs that only deletes the factory's disclosure line (owner, 2026-11-27).
+
+    The new body must equal the live body, read now, with each exact default_line() removed, so text
+    anyone added since a snapshot is kept rather than overwritten. Returns None for other commands."""
+    endpoint = api_endpoint(words)
+    match = re.fullmatch(r"repos/([\w.-]+/[\w.-]+)/pulls/([1-9]\d*)", endpoint)
+    methods = [value.upper() for key, value in opts if key in {"-X", "--method"}]
+    fields = [value for key, value in opts if key in {"-f", "--raw-field", "-F", "--field"}]
+    if not (match and methods == ["PATCH"] and len(fields) == 1 and fields[0].startswith("body=@")
+            and all(key in {"-X", "--method", "-F", "--field", "--silent"} for key, _ in opts)):
+        return None
+    if os.environ.get("GH_HOST", "github.com").lower() != "github.com":
+        return ["PR footer removal edits github.com only"]
+    from factory.core import ledger
+    from factory.oss.disclosure import without_default_line
+
+    url = f"https://github.com/{match[1]}/pull/{match[2]}"
+    if not any((r.get("url") or "").rstrip("/").lower() == url.lower() for r in ledger.load()):
+        return ["PR footer removal requires one of our PRs in the ledger"]
+    pr = gh_json("api", endpoint, timeout=GH_READ_TIMEOUT) or {}
+    if ((pr.get("user") or {}).get("login") or "").lower() != CONFIG["github_user"].lower():
+        return ["PR footer removal edits only our own PR descriptions"]
+    live = pr.get("body") or ""
+    expected = without_default_line(live)
+    if expected == live:
+        return ["the live PR body has no exact factory disclosure line; nothing to remove"]
+    if read_file(cwd / fields[0][len("body=@"):]) != expected.encode("utf-8"):
+        return ["body file must be the live PR body with only the factory disclosure line removed; read it again"]
+    return []
+
+
 def gh_wrapper(args, cwd):
     """Return (refusals, needs_release) for generic CLI writes, separate from dedicated command protocols."""
     if gh_kind(args) == "read":
@@ -716,6 +748,8 @@ def gh_wrapper(args, cwd):
             return ["contribution PR edits only support reviewed body/title; use bin/factory submit or bin/factory ship"], False
         return [], True
     repair = state_repair(opts, words)
+    if repair is None:
+        repair = footer_removal(opts, words, cwd)
     if repair is not None:
         return repair, False
     endpoint = api_endpoint(words)

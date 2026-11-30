@@ -616,6 +616,19 @@ def cmd_repo_renames(a):
 # end loop-v3: repo-rename
 
 
+def cmd_footer_removal(a):
+    from factory.oss import footer
+
+    if a.action == "plan":
+        result = footer.plan(a.dir)
+    elif a.action == "apply":
+        result = footer.apply(a.dir, dry_run=a.dry_run, limit=a.limit)
+    else:
+        result = footer.verify(a.dir)
+    emit(result)
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] in (["gh"], ["push"]):
@@ -639,6 +652,13 @@ def main(argv=None):
                    help="the first-PR test: did maintainers answer outside PRs within unresponsive_days, over a long record")
     s.add_argument("--refresh", action="store_true", help="with --responsiveness: read GitHub again instead of the saved record")
     s.set_defaults(fn=cmd_health)
+
+    s = sub.add_parser("footer-removal", help="remove the factory disclosure line from our published PR bodies (plan, apply, verify)")
+    s.add_argument("action", choices=["plan", "apply", "verify"])
+    s.add_argument("--dir", required=True, help="private manifest directory outside the repository")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--limit", type=int)
+    s.set_defaults(fn=cmd_footer_removal)
 
     s = sub.add_parser("policy", help="contribution and AI rules of a repo")
     s.add_argument("repo")

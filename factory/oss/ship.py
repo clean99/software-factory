@@ -170,7 +170,7 @@ class Ship:
         rules = repository_policy(self.item)
         _, body = parse_pr_md(read(self.item.file("pr.md")))
         self.out["pr_body"] = disclosure.new_pr_body(body, rules)
-        return "factory disclosure prepared from repository policy; pr.md and review bindings unchanged"
+        return "disclosure rendered from repository policy; pr.md and review bindings unchanged"
 
     def preconditions(self):
         """submit's read-only refusals, before the issue opens: an issue whose PR cannot follow invites a duplicate (L-055)."""

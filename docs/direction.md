@@ -8,7 +8,7 @@ The product is the factory, not the individual pull requests. The project demons
 
 The factory stops presenting its work as hand-written. Contributions are openly automated:
 
-- Every new pull request says in its description that it was prepared by this automated pipeline and links the public repository. Commits keep each project's own conventions; the disclosure lives in the description, where reviewers read it.
+- Where a project's rules ask contributors to disclose AI use, the pull request description discloses it. Elsewhere the description carries no factory footer or pipeline link (owner, 2026-11-27); asked directly where a contribution came from, the factory answers truthfully and never claims human authorship or review. Commits keep each project's own conventions.
 - A project whose rules ban or restrict AI-generated contributions is not a candidate. Where a project asks for a disclosure in a set format, the factory uses that format.
 - Pull requests opened before 2026-11-20 are left as they are.
 - The GitHub profile says plainly that the account is automated, shows the generated status card and daily activity, and links the factory's home page, source and status board.
