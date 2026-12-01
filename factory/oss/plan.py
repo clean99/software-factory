@@ -204,6 +204,60 @@ def unresponsive(rows, at=None):
             f"here has been answered since {oldest.date().isoformat()}"]
 
 
+def first_contact(rows):
+    """Why another PR must wait in a repository whose maintainers have never answered us (2026-11-30); None otherwise.
+
+    Until a maintainer has merged or answered one of our PRs there, at most first_contact_open_prs of them may be
+    open at once. One merge or one maintainer answer, on any PR of ours there, lifts the cap for good."""
+    limit = CONFIG["limits"].get("first_contact_open_prs", 2)
+    if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
+        return None
+    waiting = [r for r in rows if r.get("status") not in ledger.DONE]
+    if len(waiting) < limit:
+        return None
+    return (f"{len(waiting)} of our PRs in {canonical(rows[0].get('repo'))} are open and no maintainer has answered any yet; "
+            "wait for a response before opening another")
+
+
+def idle_reason(repo, rows, record, at=None):
+    """Why a merge-recency record (health.merge_recency) rules out a new PR here; None when it does not.
+
+    The record counts outside contributors other than us. A PR of ours merged within the same window shows the
+    maintainers are merging, so it clears the repository unless it is archived."""
+    if not isinstance(record, dict) or not record.get("idle"):
+        return None
+    days = CONFIG["limits"].get("merge_recency_days", 90)
+    at = at or now()
+    if record.get("archived"):
+        return f"{canonical(repo)} is archived; a new PR here cannot be merged. Park the item"
+    if any(r.get("status") == "merged" and r.get("merged_at") and (at - parse_iso(r["merged_at"])).days < days for r in rows):
+        return None
+    if record.get("last_outside_merge"):
+        waited = (at - parse_iso(record["last_outside_merge"])).days
+        last = f"last: #{record.get('last_outside_pr')} on {parse_iso(record['last_outside_merge']).date().isoformat()}"
+        what = f"no outside contributor's PR merged in {canonical(repo)} for {waited} days ({last})"
+    else:
+        what = (f"no outside contributor's PR merged in {canonical(repo)} among the {record.get('sampled_merged', 0)} "
+                "merged PRs sampled")
+    return what + "; a new PR here would wait unanswered. Open an issue only if a maintainer is active, or park the item"
+
+
+def repo_rows(repo, rows=None):
+    key = (canonical(repo) or "").lower()
+    return [r for r in (ledger.load() if rows is None else rows) if (canonical(r.get("repo")) or "").lower() == key]
+
+
+def lane_standing(repo, rows):
+    """A scout lane's standing from the ledger and the saved merge-recency record, with no GitHub read: why it is
+    closed to new work (empty when open), how many of our PRs it merged, and its recent outside merges."""
+    from factory.oss import health
+
+    record = health.saved_recency(repo)
+    reasons = [reason for reason in (idle_reason(repo, rows, record), first_contact(rows) if rows else None) if reason]
+    return {"reasons": reasons, "merged": sum(1 for r in rows if r.get("status") == "merged"),
+            "outside_merges": (record or {}).get("outside_merges_in_window") or 0}
+
+
 def slot(rows):
     """A repository's standing for new work: no open-PR cap, only the long-history unresponsive test."""
     merged = [r for r in rows if r.get("status") == "merged"]

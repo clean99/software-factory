@@ -376,6 +376,21 @@ def run(repo, num, keywords=(), target="issue"):
     }
 
 
+def standing(repo, result):
+    """Why the repository itself is closed to a new PR from us (2026-11-30), whatever the issue says: it has not
+    merged an outside contributor's PR within merge_recency_days, or the first-contact cap is reached.
+
+    The merge-recency record is stored in the result. The cli applies this to a candidate before any work starts;
+    run itself stays free of it, because the gate and the post-push collision check also call run for PRs that are
+    already open, and those are never held back by these rules."""
+    from factory.oss import health, plan
+
+    rows = plan.repo_rows(repo)
+    record = health.merge_recency(repo)
+    result["merge_recency"] = record
+    return [reason for reason in (plan.idle_reason(repo, rows, record), plan.first_contact(rows)) if reason]
+
+
 def fresh_collisions(item, since):
     """Uncached qualification plus file overlap, run after push so hooks cannot age the result."""
     cutoff = parse_iso(since)

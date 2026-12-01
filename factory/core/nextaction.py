@@ -20,16 +20,18 @@ from factory.util import CONFIG, ROOT, CommandError, Item, iso, now, parse_iso, 
 ZONE = dt.timezone(dt.timedelta(hours=8))
 ACKS = ".shift-acks.json"
 GUARD = ".shift-next.lock"
-ACKABLE = {"disk", "ci-triage", "bot-triage", "stale-head", "issue-taken", "issue-confirmed", "report"}
+ACKABLE = {"disk", "ci-triage", "bot-triage", "stale-head", "issue-taken", "issue-confirmed", "proposal-reply", "proposal-comment", "report"}
 DISK_FLOOR_GIB = 6
 # Human feedback events keep their first observation time; community reviewers' technical points are weighed like a
 # maintainer's (react-date-picker #743, 2026-11-24), and inline threads carry what an empty review summary does not.
 HUMAN = {f"{who}-{where}" for who in ("maintainer", "community") for where in ("comment", "review", "inline")}
 COMMUNITY = {"community-comment", "community-review", "community-inline"}
 FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict"} | HUMAN
-FIRST_SEEN = HUMAN | {"bot-comment", "bot-unclassified"}
-ORDER = {kind: index for index, kind in enumerate(("push", "disk", "repair", "owner-action", "ci-triage", "bot-triage", "stale-head", "issue-taken",
-          "issue-confirmed", "lesson", "coordinator-review", "ship", "propose", "stalled-item", "takeover", "held", "records", "wave", "silence-lesson", "route-lessons", "release", "commit", "measure", "report"))}
+# Replies to a proposal we posted on someone else's issue; the issue has no ledger row, so issue_events settles them.
+PROPOSAL_REPLIES = {"proposal-maintainer-reply", "proposal-community-reply"}
+FIRST_SEEN = HUMAN | PROPOSAL_REPLIES | {"bot-comment", "bot-unclassified"}
+ORDER = {kind: index for index, kind in enumerate(("push", "disk", "repair", "owner-action", "ci-triage", "bot-triage", "stale-head", "proposal-reply", "issue-taken",
+          "issue-confirmed", "lesson", "coordinator-review", "ship", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "release", "commit", "measure", "report"))}
 ITEM_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 ITEM_STALL = dt.timedelta(days=5)
 HISTORY_REFRESH = dt.timedelta(hours=12)
@@ -144,15 +146,14 @@ def read_acks():
 
 
 def observations(observe):
-    path = path_from_config("ledger_file").with_name("followup-events.jsonl")
+    path = ledger.events_path()
     saved = []
-    if path.exists():
-        for line in path.read_text().splitlines():
-            if line.strip():
-                entry = json.loads(line)
-                if not isinstance(entry, dict) or not all(k in entry for k in ("key", "kind", "url", "detail", "at")):
-                    raise ValueError("followup-events.jsonl has an invalid event; repair it before refreshing")
-                saved.append(entry)
+    for line in ledger.event_lines(path):
+        if line.strip():
+            entry = json.loads(line)
+            if not isinstance(entry, dict) or not all(k in entry for k in ("key", "kind", "url", "detail", "at")):
+                raise ValueError("followup-events.jsonl has an invalid event; repair it before refreshing")
+            saved.append(entry)
     live = followup.events() if observe and path.exists() else []
     by_key = {}
     for entry in map(legacy_bot_comment, saved + live):
@@ -363,6 +364,67 @@ def current_event(event, rows):
         if kind == "ci-failing" and names and not names.intersection((row.get("checks") or {}).get("failing", [])):
             return False
     return True
+
+
+def item_status(value):
+    """Saved status of an event's owning item: None when no local item answers to the path, "" when it cannot be read."""
+    try:
+        path = local_path(value) / "item.json"
+    except ValueError:
+        return None
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return ""
+    if data is None:
+        return None
+    return str(data.get("status") or "") if isinstance(data, dict) else ""
+
+
+def issue_events(events):
+    """Issues have no ledger row, so current_event cannot retire their observations. A failed read ends with a later
+    complete read of the same issue or with its item parked, blocked or finished; a proposal reply ends once a later
+    read finds our comment after it; replies and takeovers end with a finished item, not with a parked one."""
+    reads = {e["url"]: e for e in events if e["kind"] == "issue-read"}
+    kept = []
+    for event in events:
+        kind, url = event["kind"], event["url"]
+        error = kind == "followup-error" and re.search(r"/issues/\d+$", url)
+        if error or kind in PROPOSAL_REPLIES or (kind == "issue-taken" and detail(event).get("proposal")):
+            read = reads.get(url)
+            status = item_status(event["item"]) if event.get("item") else ""
+            if status is None or status in (plan.INACTIVE if error else plan.INACTIVE - plan.PARKED):
+                continue
+            if error and read and parse_iso(read["at"]) > parse_iso(event["at"]):
+                continue
+            pending = detail(read).get("pending") if read else None
+            if kind in PROPOSAL_REPLIES and isinstance(pending, list) and parse_iso(read["at"]) >= parse_iso(event["at"]) \
+                    and event["key"].rsplit("#", 1)[-1] not in {str(i) for i in pending}:
+                continue
+        kept.append(event)
+    return kept
+
+
+def proposal_action(url, replies, target, source=""):
+    """One action per issue for the replies since our latest comment; a newer reply changes the ID."""
+    maintainer = any(e["kind"] == "proposal-maintainer-reply" for e in replies)
+    where = target or "the item"
+    quotes = "\n".join(f"{detail(e).get('author_login') or '[deleted]'}"
+                       f"{' (maintainer)' if e['kind'] == 'proposal-maintainer-reply' else ''}: "
+                       f"{' '.join(detail(e).get('body', '').split())[:300]}" for e in replies)
+    cmds = [command("gh", "--", "issue", "view", url, "--json", "state,comments"),
+            "Read docs/repairs.md#proposal-replies and the whole thread before deciding. "
+            + ("Answer the maintainer's question truthfully and briefly; an invitation resumes the item through its normal reviews."
+               if maintainer else "A reporter's or bystander's reply may need an answer, a narrower proposal, or nothing."),
+            f"To answer, write the reply as a file in {where}, have its text reviewed independently, then: "
+            + command("approve-proposal", where, "--file", "<reply>.md", "--note", "<applicable owner quote>"),
+            command("propose", where, "--file", "<reply>.md"),
+            command("next", "--refresh")]
+    return action("proposal-reply" if maintainer else "proposal-comment", url, replies[-1]["key"],
+                  "Answer the maintainer on our proposal" if maintainer else "Read the reply to our proposal",
+                  (source + " " if source else "") + f"Replies on {url} since our latest comment there:\n" + quotes, cmds,
+                  "A later refresh finds our comment after these replies, or the item is dropped. When no public answer is "
+                  "warranted, acknowledge this ID with the decision and its evidence.")
 
 
 def owner_count():
@@ -946,7 +1008,7 @@ def actions(observe=True, include_release=True):
     rows = ledger.load()
     by_url = {r["url"]: r for r in rows}
     events, source = observations(observe)
-    events = [e for e in events if current_event(e, by_url)]
+    events = issue_events([e for e in events if current_event(e, by_url)])
     unobserved_repos = {canonical(e["url"].removeprefix("https://github.com/")).lower()
                         for e in events if merger_error(e)}
     for bucket in ("missing_clone", "errors"):
@@ -1000,7 +1062,7 @@ def actions(observe=True, include_release=True):
                              "The PR references a valid lesson covering its current closing or silence evidence; then retry shipping."))
     owner_path = ROOT / "docs/owner-actions.md"
     owner_text = owner_path.read_text() if owner_path.exists() else ""
-    feedback, ci = {}, {}
+    feedback, ci, proposals = {}, {}, {}
     for event in events:
         kind, data, url = event["kind"], detail(event), event["url"]
         if kind in {"cla", "awaiting-cla"}:
@@ -1015,7 +1077,8 @@ def actions(observe=True, include_release=True):
             target = event.get("item") or by_url.get(url, {}).get("item")
             if target:
                 item = load_item(target, url)
-                if item is None or inactive(item, by_url):
+                # A proposal's issue can close while its item is parked; that item is still there to drop.
+                if item is None or (inactive(item, by_url) and not (data.get("proposal") and item.meta.get("status") in plan.PARKED)):
                     continue
                 target = item_target(item)
             cmd = [command("gh", "--", "pr" if name == "stale-head" else "issue", "view", url, "--json", "state,headRefOid" if name == "stale-head" else "state,comments")]
@@ -1039,6 +1102,8 @@ def actions(observe=True, include_release=True):
                                  source + " " + data.get("text", ""), cmd, done))
         elif kind == "bot-unclassified":
             result.append(bot_triage_action(event, source))
+        elif kind in PROPOSAL_REPLIES:
+            proposals.setdefault(url, []).append(event)
         elif kind in FEEDBACK:
             target = event.get("item") or by_url.get(url, {}).get("item")
             if target:
@@ -1054,6 +1119,9 @@ def actions(observe=True, include_release=True):
                 entry["commands"].append("If the read still fails, acknowledge this ID with the failure evidence to defer it for twelve hours; continue other repositories.")
                 entry["done_when"] += " Deferral does not clear the warning or permit code work or scouting in this repository."
             result.append(entry)
+    for url, replies in sorted(proposals.items()):
+        item = load_item(replies[-1]["item"]) if replies[-1].get("item") else None
+        result.append(proposal_action(url, replies, item_target(item) if item is not None else None, source))
     for (url, head), failures in sorted(ci.items(), key=lambda pair: str(pair[0])):
         result.append(ci_triage_action(url, head, failures, by_url, source))
     entries, items = {}, {}
@@ -1080,9 +1148,10 @@ def actions(observe=True, include_release=True):
     in_progress = set(unobserved_repos)
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
-    # The per-shift number is a target, not a ceiling (owner, 2026-11-22): new work keeps moving after it is reached.
-    shift_target = CONFIG.get("limits", {}).get("new_prs_per_shift_target")
-    opened_in_shift = len(ledger.opened_since(start, rows))
+    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). Once it is reached no new
+    # PR is opened and no lane is scouted until the next day; feedback, CI repairs and unfinished items continue.
+    opened_today, day_target = ledger.day_limit(at, rows)
+    day_full = bool(day_target) and opened_today >= day_target
     for path in sorted(path_from_config("runs_dir").rglob("item.json")):
         item = load_item(path.parent)
         if item is None:
@@ -1138,6 +1207,7 @@ def actions(observe=True, include_release=True):
     grouped = plan.by_repo(rows)
     active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
     candidates = {lane: [] for lane in active}
+    standing = {}
     depth_cleared = set()
     for lane, repos in active.items():
         for repo in repos:
@@ -1146,9 +1216,12 @@ def actions(observe=True, include_release=True):
             if task_id in acks:
                 hunted.add(key)
                 empty_this_shift.add(key)
-            # No open-PR cap (owner, 2026-11-22): a lane is closed only by the long-history unresponsive test.
+            # No open-PR cap (owner, 2026-11-22), narrowed on 2026-11-30: a lane is closed by the long-history
+            # unresponsive test, by a saved merge-recency record that says idle, or by the first-contact cap. Both
+            # are read from saved files; a lane with no saved record stays open and its scout's qualify reads it.
             slot = slots.get(key) or (plan.slot(grouped[key]) if key in grouped else {})
-            stopped = slot.get("stopped")
+            standing[key] = plan.lane_standing(repo, grouped.get(key, []))
+            stopped = slot.get("stopped") or bool(standing[key]["reasons"])
             # A depth lane is cleared once it has nothing more to offer this shift: it is stopped, it was
             # already scouted this shift (each lane is scouted once), or its only unfinished work waits
             # on maintainers, such as a posted proposal.
@@ -1157,14 +1230,19 @@ def actions(observe=True, include_release=True):
             if stopped or key in unfinished or key in hunted:
                 continue
             candidates[lane].append({"key": task_id, "role": "scout", "repo": canonical(repo), "lock_key": key.rsplit("/", 1)[-1]})
-        # Stable sorting preserves lane order for ties, including repositories never scouted.
-        candidates[lane].sort(key=lambda task: last_scout.get(task["repo"].lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc)))
+        # Repositories that merged our work come first, by our merged PRs and then by recent outside merges in the
+        # saved record; least recently scouted breaks ties. Stable sorting preserves lane order for the rest,
+        # including repositories never scouted.
+        candidates[lane].sort(key=lambda task: (
+            -standing[task["repo"].lower()]["merged"], -standing[task["repo"].lower()]["outside_merges"],
+            last_scout.get(task["repo"].lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc))))
     depth = {canonical(repo).lower() for repo in active["depth"]}
     # No cooldown and no count cap (owner, 2026-11-22): each active lane is scouted at most once per shift,
     # depth lanes first, then every active exploration lane once each depth lane is cleared.
-    tasks += candidates["depth"]
-    if depth <= depth_cleared:
-        tasks += candidates["explore"]
+    if not day_full:
+        tasks += candidates["depth"]
+        if depth <= depth_cleared:
+            tasks += candidates["explore"]
     if tasks:
         args = {"factory": str(ROOT), "concurrency": CONFIG.get("limits", {}).get("concurrency", 3), "tasks": tasks}
         renew = command("lock", "renew", "--owner", lock["owner"] if lock else "<owner>", "--generation", lock["generation"] if lock else "<generation from shift start>", "--ttl-hours", 8)
@@ -1218,9 +1296,17 @@ def actions(observe=True, include_release=True):
                              "A retrospective page is dated within the last six days."))
     sentence = report_line(rows, at)
     why = "Ledger totals use UTC+8 calendar days; owner actions count only open entries."
-    if shift_target:
-        why += (f"\nThis shift has opened {opened_in_shift} new PRs toward its target of {shift_target}; the target is "
-                "not a ceiling, and a shortfall is reported with its count and reason.")
+    if day_target:
+        why += (f"\nToday (UTC+8) {opened_today} new PRs have been opened toward the day's limit of {day_target}, one "
+                "count shared by all shifts; a shortfall is reported with its count and reason.")
+        if day_full:
+            # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
+            held = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
+                          and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
+            result = [entry for entry in result if not (entry["kind"] == "ship" and entry["target"] in held)]
+            why += " The limit is reached: no lane is scouted and no new PR is opened until the next day."
+            if held:
+                why += " Built and waiting to ship then: " + ", ".join(held) + "."
     blocked.sort(key=lambda entry: entry["item"])
     for entry in blocked:
         why += (f"\nNot re-dispatched: {entry['item']} — " + "; ".join(entry["blockers"])

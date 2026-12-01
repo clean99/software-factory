@@ -166,6 +166,15 @@ class Body(unittest.TestCase):
         self.assertNotIn("Prepared by", body)
         self.assertEqual(self.render(body, source, ".github/PULL_REQUEST_TEMPLATE.md"), body)
 
+    def test_includes_ai_generated_code_checkbox_is_a_generic_statement(self):
+        source = "- [ ] This PR includes AI-generated code"
+        body = self.render("Closes #7\n\n" + source + "\n", source, ".github/PULL_REQUEST_TEMPLATE.md")
+        self.assertIn("- [x] This PR includes AI-generated code", body)
+        self.assertNotIn("Prepared by", body)
+        already = "Closes #7\n\n- [x] This PR includes AI-generated code\n"
+        self.assertEqual(self.render(already, source, ".github/PULL_REQUEST_TEMPLATE.md"), already)
+        self.assertFalse(disclosure.generic_attestation("- [ ] This PR includes AI-generated code that I reviewed line by line"))
+
     def test_required_section_stays_in_place(self):
         source = "## Summary\n\n## AI usage\n\n## Tests\n"
         body = self.render("## Summary\nFixes #7\n\n## AI usage\n\n## Tests\nTest passed.\n",

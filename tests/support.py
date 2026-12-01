@@ -27,10 +27,20 @@ with patch.object(pathlib.Path, "read_text", config_text):
     from factory.util import CONFIG
 
 
+def active_repository(repo, at=None, refresh=False):
+    """The merge-recency record of a repository that merges outside work; tests of the record call
+    active_repository.read, the real reader, with their own GitHub answers."""
+    return {"repo": repo, "idle": False, "archived": False, "coverage": "full", "outside_merges_in_window": 1,
+            "reason": "fixture: an outside contributor's PR merged this week"}
+
+
 @contextlib.contextmanager
 def isolated_config():
     from factory.core import privacy, slop
-    from factory.oss import records
+    from factory.oss import health, records
+
+    if health.merge_recency is not active_repository:
+        active_repository.read = health.merge_recency
 
     # A test run inside a contribution shift inherits the scheduler's run start; tests that need one set it themselves.
     environment = {k: v for k, v in os.environ.items()
@@ -43,6 +53,7 @@ def isolated_config():
                 patch.object(privacy, "identity_markers", return_value=[]), \
                 patch.object(slop, "identity_markers", return_value=[]), \
                 patch.object(records, "ROOT", pathlib.Path(home)), \
+                patch.object(health, "merge_recency", active_repository), \
                 patch.dict(os.environ, environment, clear=True):
             yield
 

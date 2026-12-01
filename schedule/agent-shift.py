@@ -259,7 +259,7 @@ def load_schedule(path=SCHEDULE, environ=None):
             raise ValueError(f"{kind}.minutes plus grace_minutes and the {PUBLIC_TIMEOUT // 60}-minute public refresh "
                              "must fit between consecutive slots")
         if "new_pr_targets" in spec:
-            raise ValueError(f"{kind}.new_pr_targets was replaced by limits.new_prs_per_shift_target in factory.config.json")
+            raise ValueError(f"{kind}.new_pr_targets was replaced by limits.new_prs_per_day_target in factory.config.json")
         if not all(isinstance(spec[field], str) and spec[field].strip() for field in ("main_model", "subagent_model")):
             raise ValueError(f"{kind} needs main_model and subagent_model")
     switch = environ.get("FACTORY_SHIFT_DISABLED", "0").lower()
@@ -445,10 +445,12 @@ def summarize(transcript, limit=12):
             event = json.loads(line)
         except ValueError:
             continue
-        if event.get("parent_tool_use_id"):
+        # A transcript line can be any JSON value, and a message can be plain text; neither carries tool calls.
+        if not isinstance(event, dict) or event.get("parent_tool_use_id"):
             continue
         kind = event.get("type")
-        content = (event.get("message") or {}).get("content")
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         if kind == "assistant" and isinstance(content, list):
             uses = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_use"]
             calls += len(uses)
@@ -631,18 +633,20 @@ def launch_status(kind, slot, deadline):
 
 
 def new_pr_plan(started):
-    """This contribution shift's new-PR target, counted from the run's start. It is not a ceiling (owner, 2026-11-22)."""
-    target = CONFIG.get("limits", {}).get("new_prs_per_shift_target")
+    """The day's new-PR limit, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26)."""
+    target = CONFIG.get("limits", {}).get("new_prs_per_day_target")
     if target is None:
         return ""
-    return (f" New-PR plan: this contribution shift aims for {target} qualified new PRs, counted from its start at "
-            f"{started.isoformat()}. The target is not a ceiling: keep shipping qualified work after reaching it. There "
-            "is no open-PR or exploration count cap; a repository is passed over only for an objective reason (the issue "
-            "is fixed or claimed, an explicit upstream policy, failing tests or review, or a long record of maintainers "
-            "not answering outside contributions), and that reason is recorded. Each shift has its own count: report a "
-            "shortfall with its count and reason; it does not carry to the next shift. Count only PRs actually created; "
-            "updates, retries and reopens are not new PRs. GitHub rate limits pace the work; they never disqualify a "
-            "repository.")
+    return (f" New-PR plan: the day's limit is {target} qualified new PRs in total across all of the day's shifts, "
+            "counted per Asia/Singapore calendar day and not per shift; this shift started at "
+            f"{started.isoformat()} and works toward what is left of it. Feedback on existing PRs and failing CI come "
+            "before new work. bin/factory next reports today's count; once it reaches the limit, start no new "
+            "contribution and open no new PR until the next day: submit refuses one, and built work ships then. A "
+            "repository is passed over only for an objective reason (the issue is fixed or claimed, an explicit "
+            "upstream policy, failing tests or review, or a long record of maintainers not answering outside "
+            "contributions), and that reason is recorded. Report a shortfall with its count and reason; never fill "
+            "it with weaker or split work. Count only PRs actually created; updates, retries and reopens are not new "
+            "PRs. GitHub rate limits pace the work; they never disqualify a repository.")
 
 
 def run_session(name, out, deadline, spec=None, kind="daily", key=None, slot=None, started=None):

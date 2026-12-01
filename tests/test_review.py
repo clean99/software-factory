@@ -487,6 +487,102 @@ class ReviewProtocol(unittest.TestCase):
         self.assertTrue(any("match.exit true" in problem for problem in problems))
         self.assertFalse(any("verdict: fix-needed" in problem for problem in problems))
 
+    def adjudicate(self, **changes):
+        """A failed rerun of the regression command, a passing one, and an independent adjudication with its receipts."""
+        argv = self.store["test"]["argv"]
+        isolated = ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", *argv]
+        self.store["test-rerun"].update(exit=1, match={"exit": False, "output": False})
+        self.receipt("test-pass", argv, rerun_of="test", match={"exit": True, "output": False})
+        self.coordinator.update(reruns=["test-rerun", "test-pass"], reviewer="coordinator lead")
+        self.receipt("isolated-pass", isolated)
+        self.receipt("base-failure", isolated, cwd_head=OLD, head_before=OLD, head_after=OLD, exit=1)
+        self.receipt("regression-red", isolated, exit=1, clean=False, tracked_dirty_before=True, tracked_dirty_after=True)
+        self.receipt("regression-green", isolated)
+        self.adjudication = {"reviewer": "fresh diagnosis reviewer", "head": HEAD, "verdict": "independent-of-change",
+                             "cause": "The unit tests fetch an index over the live network; a slow answer times them out.",
+                             "isolation": ["REGISTRY_URL"], "reruns": ["test-rerun"], "isolated_pass": "isolated-pass",
+                             "base_failure": "base-failure", "regression_red": "regression-red",
+                             "regression_green": "regression-green", **changes}
+        self.write(review.ADJUDICATION, self.adjudication)
+        self.ancestor = patch.object(review, "_ancestor", side_effect=lambda item, sha, head: sha == OLD).start()
+
+    def test_adjudicated_rerun_failure_stays_listed_and_no_longer_forces_fix_needed(self):
+        self.adjudicate()
+        self.assertEqual(self.problems("coordinator"), [])
+        self.assertIn("test-rerun", self.coordinator["reruns"])
+        # Without the file the same review is refused as before, under ship and under fix-needed.
+        self.item.file(review.ADJUDICATION).unlink()
+        self.assertProblem("coordinator", "verdict: fix-needed")
+        self.assertProblem("coordinator", "match.exit true")
+
+    def test_adjudication_cannot_come_from_the_coordinator_or_the_implementer(self):
+        self.adjudicate(reviewer="Coordinator Lead")
+        self.assertProblem("coordinator", "the coordinator cannot adjudicate its own reruns")
+        self.assertProblem("coordinator", "verdict: fix-needed")
+        self.item.meta["implementer"] = "worker-one"
+        self.write("item.json", self.item.meta)
+        self.adjudicate(reviewer="worker-one")
+        self.assertProblem("coordinator", "different from the item.json implementer")
+
+    def test_adjudication_needs_every_part_of_its_evidence(self):
+        argv = ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", "python", "-m", "unittest", "tests.test_parser"]
+        cases = (
+            ({"verdict": "caused-by-change"}, {}, "verdict is not independent-of-change"),
+            ({"verdict": "not-established"}, {}, "verdict is not independent-of-change"),
+            ({"head": OLD}, {}, "rerun-adjudication.head"),
+            ({"isolation": []}, {}, "rerun-adjudication.isolation"),
+            ({"reruns": []}, {}, "to rerun-adjudication.reruns"),
+            ({"cause": ""}, {}, "rerun-adjudication.cause"),
+            ({"isolated_pass": "missing"}, {}, "rerun-adjudication.isolated_pass"),
+            ({}, {"isolated-pass": {"exit": 1}}, "isolated_pass: the command of test-rerun"),
+            ({}, {"isolated-pass": {"cwd_head": OLD}}, "rerun-adjudication.isolated_pass whose cwd_head"),
+            ({}, {"isolated-pass": {"argv": argv[:2] + ["python", "other.py"]}}, "isolated_pass: the command of test-rerun"),
+            ({}, {"isolated-pass": {"argv": argv[:2] + ["EXTRA=1"] + argv[2:]}}, "isolated_pass: the command of test-rerun"),
+            ({}, {"isolated-pass": {"argv": argv[2:]}}, "isolated_pass: the command of test-rerun"),
+            ({}, {"base-failure": {"exit": 0}}, "base_failure: a failing receipt"),
+            ({}, {"base-failure": {"cwd_head": HEAD}}, "base_failure: a failing receipt"),
+            ({}, {"base-failure": {"cwd_head": "c" * 40}}, "base_failure: a failing receipt"),
+            ({}, {"base-failure": {"valid": False}}, "rerun-adjudication.base_failure"),
+            ({}, {"regression-red": {"exit": 0}}, "regression_red and regression_green"),
+            ({}, {"regression-green": {"exit": 1}}, "regression_red and regression_green"),
+            ({}, {"regression-green": {"cwd_head": OLD}}, "rerun-adjudication.regression_green whose cwd_head"),
+            ({}, {"regression-red": {"argv": argv[:2] + ["python", "other.py"]}}, "regression_red and regression_green"),
+            ({}, {"regression-red": {"argv": argv[2:]}, "regression-green": {"argv": argv[2:]}}, "regression_red and regression_green"),
+        )
+        for changes, receipts_changed, text in cases:
+            with self.subTest(changes=changes, receipts=receipts_changed):
+                self.adjudicate(**changes)
+                for rid, fields in receipts_changed.items():
+                    self.store[rid].update(fields)
+                problems = self.problems("coordinator")
+                self.assertTrue(any(text in problem for problem in problems), problems)
+                # A broken adjudication adjudicates nothing: the old refusals return.
+                self.assertTrue(any("verdict: fix-needed" in problem for problem in problems), problems)
+                self.assertTrue(any("match.exit true" in problem for problem in problems), problems)
+                patch.stopall()
+                self.setUp()
+
+    def test_adjudicated_failure_still_needs_the_unchanged_command_to_pass_at_the_head(self):
+        self.adjudicate()
+        self.coordinator["reruns"] = ["test-rerun"]
+        self.assertProblem("coordinator", "still needs the unchanged command to pass at this head")
+
+    def test_adjudication_covers_only_the_reruns_it_names(self):
+        self.adjudicate()
+        self.receipt("test-rerun-2", self.store["test"]["argv"], rerun_of="test", exit=1, match={"exit": False})
+        self.coordinator["reruns"].append("test-rerun-2")
+        self.assertProblem("coordinator", "Add test-rerun-2 to rerun-adjudication.reruns")
+        self.assertProblem("coordinator", "verdict: fix-needed")
+        self.adjudication["reruns"].append("test-rerun-2")
+        self.write(review.ADJUDICATION, self.adjudication)
+        self.assertEqual(self.problems("coordinator"), [])
+
+    def test_adjudicated_rerun_must_still_repeat_its_original_command(self):
+        self.adjudicate()
+        self.store["test-rerun"]["cwd"] = str(self.root / "elsewhere")
+        self.store["isolated-pass"]["cwd"] = str(self.root / "elsewhere")
+        self.assertProblem("coordinator", "same argv and cwd as its original")
+
     def test_invalid_receipt_identifier_is_an_actionable_problem(self):
         self.apply("mode-consumers")["receipts"] = ["../outside"]
         with patch.object(review.receipts, "get", side_effect=ValueError("invalid receipt id")):

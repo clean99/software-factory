@@ -1,6 +1,7 @@
 """Shared PR outcomes and owner records, with locked field-level updates for concurrent writers."""
 import contextlib
 import fcntl
+import os
 import re
 
 from factory.util import CONFIG, iso, parse_iso, path_from_config, read_json, write_json
@@ -9,6 +10,59 @@ DONE = {"merged", "closed", "abandoned"}
 STATUSES = ("submitted", "in-review", "community-review", "changes-requested", "ci-failing", "awaiting-cla", "silent", "merged", "closed", "abandoned")
 OBSERVED_FIELDS = frozenset({"status", "last_check", "feedback_since", "checks", "responded", "maintainer_answered_at", "merged_at",
                              "closed_at", "silent", "cla_state", "head_sha", "inline_pending", "bot_pending", "waiting_on", "mergeable"})
+# The follow-up event log only grows; sealed segments keep every file well under the 2 MiB limit on committed files.
+EVENTS_SEGMENT_BYTES = 1 << 20
+
+
+def events_path():
+    return path_from_config("ledger_file").with_name("followup-events.jsonl")
+
+
+def sealed_segments(path):
+    """(number, path) of each sealed segment `followup-events.NNNN.jsonl`, in order."""
+    pattern = re.compile(re.escape(path.stem) + r"\.(\d+)\.jsonl")
+    return sorted((int(m.group(1)), p) for p in path.parent.glob(f"{path.stem}.*.jsonl") if (m := pattern.fullmatch(p.name)))
+
+
+def event_files(path=None):
+    """Sealed segments in order, then the live file: together they are the event log."""
+    path = path or events_path()
+    return [p for _, p in sealed_segments(path)] + ([path] if path.exists() else [])
+
+
+def event_lines(path=None):
+    for part in event_files(path):
+        yield from part.read_text(encoding="utf-8").splitlines()
+
+
+def seal_events(path=None, limit=None):
+    """Move a live file over `limit` into new sealed segments of whole lines, each at most `limit` bytes unless one line is
+    longer, and leave the live file empty. Callers hold `locked()`. A crash after writing segments only repeats events,
+    and every reader keys events, so a repeat is harmless."""
+    path = path or events_path()
+    limit = limit or EVENTS_SEGMENT_BYTES
+    if not path.exists() or path.stat().st_size <= limit:
+        return []
+    number = max((n for n, _ in sealed_segments(path)), default=0)
+    chunks, chunk = [], b""
+    for line in path.read_bytes().splitlines(keepends=True):
+        if chunk and len(chunk) + len(line) > limit:
+            chunks.append(chunk)
+            chunk = b""
+        chunk += line if line.endswith(b"\n") else line + b"\n"
+    chunks.append(chunk)
+    written = []
+    for chunk in chunks:
+        number += 1
+        segment = path.with_name(f"{path.stem}.{number:04d}.jsonl")
+        temporary = segment.with_name(segment.name + ".tmp")
+        temporary.write_bytes(chunk)
+        os.replace(temporary, segment)
+        written.append(segment)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(b"")
+    os.replace(temporary, path)
+    return written
 
 
 def load():
@@ -59,6 +113,26 @@ def opened(rows=None):
         if url and repo and at and not repo.lower().startswith(own):
             found.setdefault(pr_key(repo, url), parse_iso(at))
     return found
+
+
+def day_limit(at, rows=None):
+    """Today's new-PR count against the day's limit, as (count, limit); limit is None when none is configured.
+
+    One count per Asia/Singapore calendar day, shared by every shift and ad hoc submit of that day (owner,
+    2026-11-26: 『先每天10个吧…先不冲pr数』)."""
+    from factory.core import shiftlock
+
+    limit = CONFIG.get("limits", {}).get("new_prs_per_day_target")
+    return len(opened_since(shiftlock.day_start(at), rows)), limit
+
+
+def day_limit_reason(at, rows=None):
+    """Why no further new PR is opened today; None while the day's count is under its limit."""
+    count, limit = day_limit(at, rows)
+    if limit and count >= limit:
+        return (f"{count} new PRs were opened today (Asia/Singapore), which reaches the day's limit of {limit} "
+                "shared by all shifts; built work ships after the next Asia/Singapore midnight")
+    return None
 
 
 def opened_since(start, rows=None):

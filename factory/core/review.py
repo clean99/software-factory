@@ -11,10 +11,13 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from factory.core import receipts, timeline, verdicts
 from factory.core.checks import check, matches_required
-from factory.util import CommandError, Item, ROOT, git, parse_iso, read_json, write_json
+from factory.util import CommandError, Item, ROOT, git, parse_iso, read_json, run, write_json
 
 PARTS = {"demand": "demand.json", "value": "value-review.json",
          "review": "review.json", "coordinator": "coordinator-review.json"}
+# An independent reviewer's finding that failed coordinator reruns do not come from the change (2026-12-01).
+ADJUDICATION = "rerun-adjudication.json"
+INDEPENDENT = "independent-of-change"
 VALUE_ANSWERS = ("source_is_real", "input_is_reachable_by_users", "contract_supports_it",
                  "not_by_design", "benefit_exceeds_review_cost")
 DEMAND_KINDS = ("external-report", "maintainer-request", "live-capture", "documented-contract")
@@ -298,6 +301,98 @@ def _review_ids(data):
     return ids
 
 
+def _env_split(argv):
+    """The variables an `env` prefix sets and the command it runs."""
+    if not _argv(argv):
+        return {}, []
+    index = 1 if argv[0] == "env" else 0
+    start = index
+    while index and index < len(argv) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", argv[index], re.S):
+        index += 1
+    return dict(arg.split("=", 1) for arg in argv[start:index]), argv[index:]
+
+
+def _isolated(receipt, like_argv, names):
+    """Whether receipt ran like_argv's command with its variables kept and exactly the named ones added or changed."""
+    env, command = _env_split(receipt.get("argv"))
+    like_env, like_command = _env_split(like_argv)
+    changed = {name for name, value in env.items() if like_env.get(name) != value}
+    return bool(command) and command == like_command and set(like_env) <= set(env) and changed == set(names)
+
+
+def _ancestor(item, sha, head):
+    """Whether sha is a commit before head in the item's clone."""
+    try:
+        return run(["git", "-C", str(item.clone), "merge-base", "--is-ancestor", sha, head], check=False).returncode == 0
+    except (OSError, CommandError):
+        return False
+
+
+def adjudicated_reruns(item, head, mismatched, coordinator, problems):
+    """Ids of failed coordinator reruns that rerun-adjudication.json covers; problems name what a present file lacks.
+
+    A required check that reaches something outside the tree can fail for a reason the change did not cause. The
+    coordinator may not excuse that: the failed reruns stay listed, and they stop forcing fix-needed only when
+    someone else found the cause and signed receipts show each part of the finding. The same command passes at the
+    head once the named variables remove the outside dependency; it fails at a commit before the change; and under
+    the same variables the item's regression test still fails without the fix and passes with it, so the isolated
+    run is able to catch a real regression. Without the file the old rule applies unchanged."""
+    if not mismatched or not item.file(ADJUDICATION).exists():
+        return set()
+    found = []
+    data = _load(item, ADJUDICATION, found)
+    if data is None:
+        problems.extend(found)
+        return set()
+    name = "rerun-adjudication"
+    _required(data, ("reviewer", "cause"), name, found)
+    reviewer = str(data.get("reviewer") or "").strip().casefold()
+    for label, author in (("coordinator-review.reviewer", coordinator.get("reviewer")),
+                          ("item.json implementer", item.meta.get("implementer"))):
+        if _text(author) and reviewer == author.strip().casefold():
+            found.append(f"Add a {name} reviewer different from the {label}; the coordinator cannot adjudicate its own reruns.")
+    if not _bound(item, head or "", data.get("head")):
+        found.append(f"Add {name}.head bound to the current item head (or an identical re-commit).")
+    if data.get("verdict") != INDEPENDENT:
+        found.append(f"{name}.verdict is not {INDEPENDENT}; keep coordinator-review.verdict: fix-needed.")
+    names = data.get("isolation")
+    if not (isinstance(names, list) and names and all(_text(value) for value in names)):
+        found.append(f"Add {name}.isolation: the environment variables that remove the outside dependency.")
+        names = []
+    covered = set(value for value in data.get("reruns", []) if _text(value)) if isinstance(data.get("reruns"), list) else set()
+    for rerun in mismatched:
+        if rerun["id"] not in covered:
+            found.append(f"Add {rerun['id']} to {name}.reruns, or keep coordinator-review.verdict: fix-needed.")
+    passed = _receipt(item, data.get("isolated_pass"), head, f"{name}.isolated_pass", found)
+    if passed is not None:
+        for rerun in mismatched:
+            if passed.get("exit") != 0 or passed.get("cwd") != rerun.get("cwd") or not _isolated(passed, rerun.get("argv"), names):
+                found.append(f"Add {name}.isolated_pass: the command of {rerun['id']} at its cwd, exit 0, with only "
+                             "the isolation variables added or changed.")
+    failed = _receipt(item, data.get("base_failure"), None, f"{name}.base_failure", found)
+    if failed is not None:
+        sha = failed.get("cwd_head")
+        exit_code = failed.get("exit")
+        if (type(exit_code) is not int or exit_code <= 0 or not _text(sha) or _bound(item, head or "", sha)
+                or not _ancestor(item, sha, head or "")):
+            found.append(f"Add {name}.base_failure: a failing receipt captured at a commit before the item's change.")
+    red = _receipt(item, data.get("regression_red"), None, f"{name}.regression_red", found)
+    green = _receipt(item, data.get("regression_green"), head, f"{name}.regression_green", found)
+    if red is not None and green is not None:
+        try:
+            command, _ = receipts.redgreen_command(item)
+            regression = shlex.split(receipts.scrub_home(command))
+        except (OSError, ValueError, CommandError):
+            regression = []
+        red_exit = red.get("exit")
+        if (type(red_exit) is not int or red_exit <= 0 or green.get("exit") != 0 or red.get("argv") != green.get("argv")
+                or red.get("cwd") != green.get("cwd") or not _isolated(green, regression, names)):
+            found.append(f"Add {name}.regression_red and regression_green: the redgreen.json command under the isolation "
+                         "variables, failing without the fix and passing at the head.")
+    problems.extend(found)
+    return set() if found else {rerun["id"] for rerun in mismatched}
+
+
 def validate_coordinator(item):
     problems = []
     data = _load(item, PARTS["coordinator"], problems)
@@ -315,11 +410,28 @@ def validate_coordinator(item):
     required = item.meta.get("required_checks")
     required = required if isinstance(required, list) else []
     originals = set()
-    for receipt_id in _list(data, "reruns", "coordinator-review", problems):
+    listed = _list(data, "reruns", "coordinator-review", problems)
+    mismatched = []
+    for receipt_id in listed:
+        row = _receipt(item, receipt_id, data.get("head"), "coordinator rerun", [])
+        if row is not None and _object(row.get("match")).get("exit") is False and _text(row.get("rerun_of")):
+            mismatched.append(row)
+    adjudicated = adjudicated_reruns(item, data.get("head"), mismatched, data, problems)
+    # An adjudicated failure stays listed; the unchanged command must still pass at this head in another rerun.
+    owed = {}
+    for receipt_id in listed:
         rerun = _receipt(item, receipt_id, data.get("head"), "coordinator rerun", problems)
         if rerun is None:
             continue
         original_id = rerun.get("rerun_of")
+        if receipt_id in adjudicated:
+            original = _receipt(item, original_id, data.get("head"), "rerun original", problems)
+            if original is not None:
+                if any(rerun.get(key) != original.get(key) for key in ("argv", "cwd", "argv_home")):
+                    problems.append("Capture a rerun with the same argv and cwd as its original using factory rerun.")
+                else:
+                    owed[original_id] = receipt_id
+            continue
         if not _text(original_id):
             problems.append("Add a coordinator rerun receipt with rerun_of by using factory rerun.")
         else:
@@ -336,6 +448,10 @@ def validate_coordinator(item):
             problems.append("Add a coordinator rerun with CLI-computed match.exit true.")
         if match is False and data.get("verdict") != "fix-needed":
             problems.append("Add coordinator-review.verdict: fix-needed because a rerun has match.exit false.")
+    for original_id, receipt_id in owed.items():
+        if original_id not in originals:
+            problems.append(f"Add a rerun of {original_id} with match.exit true: the adjudicated failure {receipt_id} "
+                            "still needs the unchanged command to pass at this head.")
     tests, command_source = _test_receipts(item, problems)
     if not any(row.get("id") in originals for row in tests):
         problems.append(f"Add a rerun of a receipt for the red-to-green test command from {command_source}.")

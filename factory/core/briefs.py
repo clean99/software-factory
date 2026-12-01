@@ -100,11 +100,45 @@ def _facts(item, repo, pr, task):
         except (CommandError, OSError) as exc:
             raise ValueError(f"Cannot read live head for {item.dir}; restore its clone/branch before requesting a brief: {exc}") from exc
         facts.update(item=str(item.dir), clone=str(item.clone), head=head, fix_rounds=review.rounds(item))
+        prefix, checks = _share_argv_prefix(facts.get("required_checks"))
+        if prefix:
+            facts["required_checks"] = checks
+            facts["required_checks_argv_prefix"] = prefix
+            facts["required_checks_note"] = "argv = required_checks_argv_prefix + argv_after_prefix; item.json has each argv in full"
     if task:
         facts["task"] = task
     if not item:
         facts["item_resolution"] = "If the task names an existing item, rerun this role's brief with --item before working; these initial instructions assume a new schema-2 item."
     return facts
+
+
+def _share_argv_prefix(checks):
+    """State once the leading argv tokens that several required checks repeat; no token is dropped.
+
+    Returns (prefix, checks) where a check that starts with the prefix carries `argv_after_prefix`
+    instead of `argv`. Left unchanged unless at least three checks share a prefix worth 200 characters.
+    """
+    if not isinstance(checks, list) or any(not isinstance(check, dict) or not isinstance(check.get("argv"), list) for check in checks):
+        return None, checks
+    best, saved = None, 0
+    for check in checks:
+        for size in range(1, len(check["argv"])):
+            prefix = check["argv"][:size]
+            sharing = sum(1 for other in checks if other["argv"][:size] == prefix and len(other["argv"]) > size)
+            gain = (sharing - 1) * len(json.dumps(prefix, ensure_ascii=False))
+            if sharing >= 3 and gain > saved:
+                best, saved = prefix, gain
+    if best is None or saved < 200:
+        return None, checks
+    size = len(best)
+    compact = []
+    for check in checks:
+        if check["argv"][:size] == best and len(check["argv"]) > size:
+            compact.append({("argv_after_prefix" if key == "argv" else key): (value[size:] if key == "argv" else value)
+                            for key, value in check.items()})
+        else:
+            compact.append(check)
+    return best, compact
 
 
 def _policy(item):

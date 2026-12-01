@@ -579,7 +579,7 @@ class ReceiptCli(ReceiptSandbox):
         self.assertIn("registered\thook-env\tL-035", output)
 
     def test_legacy_index_has_exact_contract_ids_and_real_enforcers(self):
-        expected = "gate-artifacts self-review user-impact independent-review review-head redgreen hygiene merges-cleanly issue-free outsiders-accepted ai-policy ai-disclosure issue-precondition issue-first owner-prose dco coordinator-review approval hooks-drift qualify policy-scan unresponsive-repo missing-lesson privacy-scan gitleaks commit-wrapper followup stop-check thread-reply clone-heal ship-preconditions health watch"
+        expected = "gate-artifacts self-review user-impact independent-review review-head redgreen hygiene merges-cleanly issue-free outsiders-accepted ai-policy ai-disclosure issue-precondition issue-first owner-prose dco coordinator-review approval hooks-drift qualify policy-scan unresponsive-repo merge-recency first-contact missing-lesson privacy-scan gitleaks commit-wrapper followup stop-check thread-reply clone-heal ship-preconditions health watch"
         self.assertEqual(set(checks.LEGACY), set(expected.split()))
         for id, description in checks.LEGACY.items():
             for name in re.findall(r"factory\.[\w.]+", description.partition(":")[0]):

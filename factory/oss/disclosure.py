@@ -15,6 +15,7 @@ GENERIC_USE = re.compile(
     r"(?: (?:for|to prepare) (?:this|the) (?:contribution|pull request|PR|change))?"
     r"|(?:this (?:contribution|pull request|PR|change) (?:was |is )?)?"
     r"(?:generated|prepared|assisted) (?:with|by) (?:AI|an? LLM)"
+    r"|this (?:contribution|pull request|PR|change) (?:includes|contains) AI[- ](?:generated|assisted) (?:code|content|changes)"
     r"|AI (?:used|assisted)|AI[- ](?:generated|assisted)", re.I)
 
 

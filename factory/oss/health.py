@@ -6,7 +6,7 @@ flooded the repo is with outsider PRs that die unmerged (the AI-slop pressure on
 import datetime as dt
 
 from factory.oss import records
-from factory.util import CONFIG, gh_json, iso, now, parse_iso
+from factory.util import CONFIG, CommandError, gh_json, iso, now, parse_iso
 
 CORE = {"OWNER", "MEMBER", "COLLABORATOR"}
 QUERY = """query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:100,after:$cursor){issueCount pageInfo{hasNextPage endCursor}
@@ -178,3 +178,189 @@ def responsiveness(repo, at=None, refresh=False):
         "response_share": round(answered / len(outside), 2) if outside else None,
         "enough_history": enough, "unresponsive": unresponsive, "reason": reason,
     }, settings=settings)
+
+
+MERGED_SAMPLE = 100
+MERGED_QUERY = """query($owner:String!,$name:String!){repository(owner:$owner,name:$name){isArchived
+pullRequests(states:MERGED,first:%d,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+number mergedAt authorAssociation author{login __typename} mergedBy{login}}}}}""" % MERGED_SAMPLE
+
+
+def recency_settings():
+    return {"days": CONFIG["limits"].get("merge_recency_days", 90), "sample": MERGED_SAMPLE}
+
+
+def saved_recency(repo, at=None):
+    """The saved merge-recency record while it is young enough and made under the current settings, else None.
+    It never reads GitHub, so the shift loop and the backtest can call it."""
+    saved = records.load(repo, "merge_recency")
+    max_age = dt.timedelta(days=CONFIG["limits"].get("merge_recency_record_max_age_days", 7))
+    return saved if records.fresh(saved, max_age, at=at, settings=recency_settings()) else None
+
+
+def merge_recency(repo, at=None, refresh=False):
+    """When this repository last merged an outside contributor's PR (2026-11-30), normally in one GraphQL query.
+
+    It reads the repository's most recently updated merged PRs and keeps those an outside contributor wrote: the
+    author is a person, not a bot and not our account, is not a core member, and has never merged a PR in the sample.
+    The repository is idle when it is archived, or when no such PR merged within merge_recency_days and the sample
+    covers that window: it reaches back past the window's start, or it holds every merged PR the repository has. In
+    a busy repository the team's own merges can fill the sample within days; then one search of the window's merged
+    PRs (two pages at most) looks for an outside merge, and a search that is cut short leaves the repository not
+    idle with partial coverage, because nothing was proven. Our own merges do not count here; the ledger knows them,
+    and plan.idle_reason sets them against this record. The result is saved to the repository record and reused for
+    merge_recency_record_max_age_days while the settings are unchanged; refresh reads it again."""
+    at = at or now()
+    settings = recency_settings()
+    days = settings["days"]
+    if not refresh:
+        saved = saved_recency(repo, at)
+        if saved:
+            return saved
+    owner, name = repo.split("/", 1)
+    data = gh_json("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"query={MERGED_QUERY}")
+    repository = data["data"]["repository"]
+    since = at - dt.timedelta(days=days)
+
+    def merged(found):
+        return [n for n in found if n and n.get("mergedAt") and parse_iso(n["mergedAt"]) <= at]
+
+    def outside_of(found):
+        team = mergers(found) | {CONFIG["github_user"].lower()}
+        return sorted((n for n in found if outsider(n, team) and not n["author"]["login"].lower().endswith("[bot]")),
+                      key=lambda n: parse_iso(n["mergedAt"]), reverse=True)
+
+    nodes = merged(repository["pullRequests"]["nodes"])
+    outside = outside_of(nodes)
+    recent = [n for n in outside if parse_iso(n["mergedAt"]) >= since]
+    oldest = min((parse_iso(n["mergedAt"]) for n in nodes), default=None)
+    covered = len(nodes) < MERGED_SAMPLE or oldest < since
+    span = (at - oldest).days if oldest else None
+    searched = None
+    if not covered and not recent:
+        total, found = search(f"repo:{repo} is:pr is:merged merged:>={utc_text(since)} sort:created-desc")
+        found = merged(found)
+        searched = {"merged_in_window": total, "read": len(found)}
+        # Whoever merged a PR in either reading is on the team.
+        seen = {n["number"] for n in nodes}
+        nodes += [n for n in found if n["number"] not in seen]
+        outside = outside_of(nodes)
+        recent = [n for n in outside if parse_iso(n["mergedAt"]) >= since]
+        covered = total <= len(found)
+    last = outside[0] if outside else None
+    archived = bool(repository.get("isArchived"))
+    days_since = (at - parse_iso(last["mergedAt"])).days if last else None
+    sample = f"the {len(nodes)} merged PRs sampled"
+    if recent:
+        reason = (f"last outside contributor's merge: #{last['number']} on {parse_iso(last['mergedAt']).date().isoformat()}, "
+                  f"{days_since} days ago; {len(recent)} outside merges in the last {days} days among {sample}")
+    elif not covered:
+        reason = (f"no outside merge among {sample}, which span only {span} days of the {days}-day window: "
+                  "not enough to call the repository idle")
+    elif last:
+        reason = (f"last outside contributor's merge: #{last['number']} on {parse_iso(last['mergedAt']).date().isoformat()}, "
+                  f"{days_since} days ago; none in the last {days} days among {sample}")
+    else:
+        reason = f"no outside merge among {sample}, the most recently updated"
+    if archived:
+        reason = "the repository is archived; " + reason
+    result = {
+        "repo": repo, "at": iso(at), "settings": settings, "window_days": days, "sampled_merged": len(nodes),
+        "sample_span_days": span, "coverage": "full" if covered else "partial",
+        "last_outside_merge": last["mergedAt"] if last else None, "last_outside_pr": last["number"] if last else None,
+        "days_since": days_since, "outside_merges_in_window": len(recent), "archived": archived,
+        "idle": archived or (covered and not recent), "reason": reason,
+    }
+    if searched:
+        result["search"] = searched
+    return records.save(repo, "merge_recency", result, settings=settings)
+
+
+def refused_then(rows, row, limit):
+    """Whether the first-contact cap would have refused this PR when it was opened, replayed from ledger times.
+    An answer with no recorded time counts as given before the PR, so the replay never invents a refusal."""
+    opened = parse_iso(row["submitted_at"])
+    earlier = [r for r in rows if r is not row and r.get("submitted_at") and parse_iso(r["submitted_at"]) < opened]
+
+    def before(value):
+        return not value or parse_iso(value) < opened
+
+    for r in earlier:
+        if r.get("status") == "merged" and before(r.get("merged_at")):
+            return False
+        answered = (r.get("responded") or {}).get("maintainer") or r.get("status") in ("in-review", "changes-requested")
+        if answered and before(r.get("maintainer_answered_at")):
+            return False
+    still_open = [r for r in earlier if r.get("status") not in ("merged", "closed", "abandoned")
+                  or not before(r.get("merged_at") or r.get("closed_at"))]
+    return len(still_open) >= limit
+
+
+def backtest(rows, since=None, refresh=False, at=None):
+    """What the merge-recency gate and the first-contact cap would have refused among our PRs opened since a date,
+    and how many of those were merged or answered by a maintainer anyway (the rules' false positives).
+
+    It reads the ledger and saved merge-recency records only; refresh reads GitHub for each repository."""
+    from factory.core.repos import canonical
+
+    limits = CONFIG["limits"]
+    days, cap = limits.get("merge_recency_days", 90), limits.get("first_contact_open_prs", 2)
+    start = parse_iso(since + "T00:00:00+00:00") if since else None
+    grouped = {}
+    for r in rows:
+        grouped.setdefault((canonical(r.get("repo")) or "").lower(), []).append(r)
+
+    def tally():
+        return {"prs": 0, "merged": 0, "maintainer_answered": 0, "unanswered": 0, "urls": []}
+
+    out = {"since": since, "prs": 0, "without_record": 0, "merged_after_submission": 0, "partial_coverage": 0,
+           "unread": [],
+           "merge_recency": tally(), "first_contact": tally(), "either": tally(), "allowed": tally()}
+    saved = {}
+    for key, group in sorted(grouped.items()):
+        for row in sorted((r for r in group if r.get("submitted_at")), key=lambda r: parse_iso(r["submitted_at"])):
+            opened = parse_iso(row["submitted_at"])
+            if start and opened < start:
+                continue
+            out["prs"] += 1
+            if key not in saved:
+                saved[key] = records.load(row["repo"], "merge_recency")
+                if refresh:
+                    try:
+                        saved[key] = merge_recency(row["repo"], at=at, refresh=True)
+                    except (CommandError, KeyError, TypeError, ValueError) as error:
+                        # One repository GitHub would not answer for keeps its saved record, if any.
+                        out["unread"].append(f"{row['repo']}: {str(error).splitlines()[-1][:160]}")
+            record, idle = saved[key], False
+            if not isinstance(record, dict):
+                out["without_record"] += 1
+            elif record.get("archived"):
+                idle = True
+            elif record.get("coverage") == "partial" and not record.get("outside_merges_in_window"):
+                out["partial_coverage"] += 1
+            elif not record.get("last_outside_merge"):
+                idle = True
+            elif parse_iso(record["last_outside_merge"]) > opened:
+                # The record shows a merge after this PR was opened; the one before it is not known.
+                out["merged_after_submission"] += 1
+            else:
+                idle = opened - parse_iso(record["last_outside_merge"]) > dt.timedelta(days=days)
+            capped = refused_then(group, row, cap)
+            merged = row.get("status") == "merged"
+            answered = merged or bool((row.get("responded") or {}).get("maintainer")) or row.get("status") in ("in-review", "changes-requested")
+            names = [name for name, hit in (("merge_recency", idle), ("first_contact", capped), ("either", idle or capped),
+                                            ("allowed", not (idle or capped))) if hit]
+            for name in names:
+                out[name]["prs"] += 1
+                out[name]["merged"] += merged
+                out[name]["maintainer_answered"] += answered
+                out[name]["unanswered"] += not answered
+                out[name]["urls"].append(row.get("url"))
+    out["false_positives"] = {name: out[name]["maintainer_answered"] for name in ("merge_recency", "first_contact", "either")}
+    out["caveat"] = (f"A repository's state when each PR was opened cannot be rebuilt exactly. Merge recency is the days "
+                     f"from the saved record's last outside merge to the PR's submitted_at (refused over {days}); a PR "
+                     "opened before that merge is counted under merged_after_submission and not refused, and a "
+                     "repository without a saved record under without_record, and one whose sample did not cover the window "
+                     "under partial_coverage. The first-contact replay uses ledger "
+                     "times and counts an undated answer as given before the PR. maintainer_answered includes merged.")
+    return out

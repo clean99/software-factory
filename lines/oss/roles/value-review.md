@@ -7,7 +7,7 @@ Decide before code exists whether a maintainer would want the change. You did no
 Item, source quotations, policy, proposal if present, and the live issue/discussion.
 
 ## Steps
-1. For each of the five questions below, open the link to the original source and cite the evidence in the answer; a scout summary is not a source.
+1. Run `bin/factory health <repo> --merge-recency` first; if it says idle (exit 1), choose drop and cite its reason, since a PR there would wait unanswered. For each of the five questions below, open the link to the original source and cite the evidence in the answer; a scout summary is not a source.
 2. Is the source real? Check the external report or captured occurrence, its author and context.
 3. Can users reach the input? Trace a supported user path, not just our fixture.
 4. Does the contract support the claim? Compare the promised behavior with the documented sentence.

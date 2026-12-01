@@ -48,11 +48,24 @@ def cmd_doctor(a):
 def cmd_health(a):
     from factory.oss import health
 
+    if a.backtest:
+        from factory.core import ledger
+
+        emit(health.backtest(ledger.load(), since=a.since, refresh=a.refresh))
+        return 0
+    if not a.repos:
+        raise SystemExit("give at least one owner/repo, or --backtest")
+    idle = False
     for repo in a.repos:
-        if a.responsiveness:
+        if a.merge_recency:
+            record = health.merge_recency(repo, refresh=a.refresh)
+            idle = idle or bool(record.get("idle"))
+            emit(record)
+        elif a.responsiveness:
             emit(health.responsiveness(repo, refresh=a.refresh))
         else:
             emit(health.run(repo, a.days, CONFIG["github_user"]))
+    return 1 if idle else 0
 
 
 def cmd_retro(a):
@@ -103,8 +116,9 @@ def cmd_qualify(a):
         result = qualify.run(a.ref, None, a.keyword, "none")
     else:
         raise SystemExit(f"expected owner/repo#number, an issue URL, or owner/repo with --keyword; got {a.ref!r}")
-    rules = policy.current(repo if "#" in normalize_ref(a.ref) else a.ref)
-    blocked = policy.blockers(rules)
+    target = repo if "#" in normalize_ref(a.ref) else a.ref
+    rules = policy.current(target)
+    blocked = policy.blockers(rules) + qualify.standing(target, result)
     if blocked:
         result["verdict"] = "skip"
         result.setdefault("skip", []).extend(blocked)
@@ -177,6 +191,10 @@ def cmd_new(a):
         if not destination.exists():
             shutil.copy(t, destination)
     q = qualify.run(repo, num, a.keyword or [], target)
+    closed = qualify.standing(repo, q)
+    if closed:
+        q["verdict"] = "skip"
+        q.setdefault("skip", []).extend(closed)
     write_json(item_dir / "qualify.json", q)
     write_json(item_dir / "policy.json", policy.current(repo))
     print(f"item: {item_dir}\nclone: {clone}\nbranch: {branch} (from origin/{base})\nqualify: {q['verdict']} {q['skip'] or ''}")
@@ -646,11 +664,16 @@ def main(argv=None):
     s.set_defaults(fn=cmd_strip_image)
 
     s = sub.add_parser("health", help="repo merge stats and AI-flood index")
-    s.add_argument("repos", nargs="+")
+    s.add_argument("repos", nargs="*")
     s.add_argument("--days", type=int, default=30)
+    s.add_argument("--merge-recency", action="store_true",
+                   help="when an outside contributor's PR was last merged; exits 1 when the repository is idle")
+    s.add_argument("--backtest", action="store_true",
+                   help="replay the merge-recency gate and the first-contact cap over ledger PRs, from saved records")
+    s.add_argument("--since", help="with --backtest: only PRs opened on or after YYYY-MM-DD")
     s.add_argument("--responsiveness", action="store_true",
                    help="the first-PR test: did maintainers answer outside PRs within unresponsive_days, over a long record")
-    s.add_argument("--refresh", action="store_true", help="with --responsiveness: read GitHub again instead of the saved record")
+    s.add_argument("--refresh", action="store_true", help="with --responsiveness, --merge-recency or --backtest: read GitHub again instead of the saved record")
     s.set_defaults(fn=cmd_health)
 
     s = sub.add_parser("footer-removal", help="remove the factory disclosure line from our published PR bodies (plan, apply, verify)")

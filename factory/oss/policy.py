@@ -93,6 +93,13 @@ DISCLOSE = re.compile(
     r"^(?:[-*] )?(?:please )?(?:disclos\w*|declar\w*|indicat\w*|mention|state|include|write|use|add|label|specify|list)\b"
     r"|\b(?:must|should|required to)\s+(?:be |clearly )?(?:disclos\w*|declar\w*|indicat\w*|mention|state|include|write|use|add|label|specify|list)\b"
     r"|\b(?:last|final) line[^.]*\bmust\b", re.I)
+# Outside an AI section, only a clause that itself concerns AI use is a disclosure instruction.
+ABOUT_AI_USE = re.compile(rf"{AI}|\b(?:disclos|declar|indicat|mention|label|attribut)\w*|\b(?:assist|generat)\w*|co-authored|\b(?:trailer|footer)\b", re.I)
+# A tool's name inside a link target or a dot-directory path (`.claude/skills/x.md`) names a file, not AI use.
+TOOL_PATH = re.compile(r"\]\([^)\s]*\)|(?<![\w/])(?:[\w.-]+/)*\.[\w-]+/[\w./-]*")
+# A file path or URL in a code span (`media/header_ai.png`) is not an AI term, and a rule cannot sit wholly inside one name (`ai-rejected`).
+CODE_PATH = re.compile(r"`[^`\s]*(?:/[^`\s]*|\.\w{1,5})`|https?://[^\s)`]+")
+CODE_NAME = re.compile(r"`[^`\s]+`")
 SECTION = re.compile(r"#{1,6}\s+(?:AI|LLM|automation)(?:[- ]assistance)?\s+(?:usage|use|disclosure|declaration)|#{1,6}\s+AI assistance", re.I)
 
 # An instruction to disclose AI use: a disclose, declare, indicate, mention or label verb and an AI term in one clause, not negated.
@@ -147,6 +154,15 @@ def restrictive_text(text):
     return re.sub(r"\bonly (?:if|when)\s+([^.;\n]+)", condition, text, flags=re.I)
 
 
+def states_rule(pattern, clause):
+    """Whether the pattern matches somewhere other than wholly inside one code-span name."""
+    names = [name.span() for name in CODE_NAME.finditer(clause)]
+    for hit in pattern.finditer(clause):
+        if not any(start <= hit.start() and hit.end() <= end for start, end in names):
+            return True
+    return False
+
+
 def automation_rules(texts):
     """Quote restrictions and bind each supported format to its own instruction.
 
@@ -170,9 +186,9 @@ def automation_rules(texts):
             candidate = restrictive_text(context)
             for key, pattern in (("ai_ban", AI_BAN), ("ai_restriction", AI_RESTRICTION)):
                 clause = NO_AI_ATTRIBUTION.sub("", candidate) if key == "ai_ban" else candidate
-                if pattern.search(clause):
+                if states_rule(pattern, CODE_PATH.sub(" ", clause)):
                     flags.setdefault(key, []).append(quote)
-            if not re.search(AI, context, re.I):
+            if not re.search(AI, TOOL_PATH.sub(" ", context), re.I):
                 continue
             if re.match(r"[-*] \[[ xX]\] ", flat):
                 formats.append({"kind": "checkbox", "text": flat, "source": source})
@@ -182,6 +198,8 @@ def automation_rules(texts):
                 continue
             for clause in re.split(r";|(?<=[.!?])\s+", flat):
                 if not FORMAT.search(clause) or not DISCLOSE.search(clause.strip().replace("**", "")):
+                    continue
+                if context == flat and not ABOUT_AI_USE.search(TOOL_PATH.sub(" ", clause)):
                     continue
                 # Quoted forbidden examples are not affirmative instructions.
                 if re.search(r"\b(?:do not|don't|never)\b", clause, re.I):

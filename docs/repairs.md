@@ -64,6 +64,14 @@ For ISSUE TAKEN, read the referenced competing PR and determine whether it actua
 
 For ISSUE CONFIRMED, read the maintainer's actual invitation and any design constraints, check for a new claimant/PR, then resume the existing item. Run `bin/factory brief review --item <item>` when its head needs review, followed by coordinator review. Only when the item is ship_ready run `bin/factory ship <item> --dry-run` and `bin/factory ship <item>`. Run `bin/factory next` and ack the disposition only if the same ID remains pending; an invitation never bypasses release checks.
 
+## Proposal replies
+
+Refresh reads every issue where an unfinished item records a posted comment (`proposal_url` or `issue_comments`), once per issue, whoever opened it. Parked and blocked items stay watched; dropped, closed, abandoned and merged items do not. Each person's comment after our latest comment there is saved once under its comment id; bots do not count. A maintainer's reply prints “Answer the maintainer on our proposal” ahead of new work; a reporter's or bystander's reply prints “Read the reply to our proposal” after the held items. Read the whole thread first. To answer, write the reply as a file in the item, have its text reviewed independently, then run `bin/factory approve-proposal <item> --file <reply>.md --note '<applicable owner quote>'` and `bin/factory propose <item> --file <reply>.md`. The next refresh finds our comment after the reply and removes the action; dropping the item removes it too. When no public answer is warranted, ack the ID with the decision. A newer reply on the same issue prints a new ID.
+
+An issue closed after our proposal, or a later PR from someone else that references it, prints ISSUE TAKEN even for a parked item; handle it as in [Waiting issues](#waiting-issues).
+
+A failed issue read prints “Repair the failed observation” and cannot be acked. It leaves the queue when a later refresh reads the same issue, or when its item is parked, blocked, dropped or otherwise finished. Saved events are not edited.
+
 ## Open PR updates
 
 Follow tasks prepare code and reply text; they do not publish. Preserve the event_keys supplied by next in follow.json so later comments cannot be confused with already handled requests. Map every request to a disposition and evidence. Re-read live OPEN state and head before acting; a merged or closed PR leaves the follow queue.
@@ -151,5 +159,16 @@ On Monday in UTC+8, next requests influence, sync retro, a dated docs/retro page
 - Followup uses the latest completed check per workflow; ties or untimed runs remain failing. Unresolved bot threads whose latest response is ours wait for the next external reply rather than generating another reply.
 - The outgoing scanner examines merge changes relative to every parent and excludes only proven-public revisions. Never extend those exclusions to a local stacked branch to make a scan pass.
 - When merging factory branches, duplicate additions are retained only inside explicitly marked CLI registration blocks and only when both commands are still needed. Resolve every other conflict by hand and run the repository suite before any push.
-- The scout and value-review cards own candidate freshness, maintainer invitation, policy and collision checks. Each active lane is scouted at most once per shift, with no count cap or cooldown; no qualifying candidate is a normal result. Explore active exploration lanes when the depth conditions in lines/oss/policy.md hold; there is no open-PR count cap.
+- The scout and value-review cards own candidate freshness, maintainer invitation, policy and collision checks. Each active lane is scouted at most once per shift, with no count cap or cooldown; no qualifying candidate is a normal result. Explore active exploration lanes when the depth conditions in lines/oss/policy.md hold; there is no open-PR count cap beyond the first-contact cap there, and a repository whose merge-recency record says idle gets no new work.
 - Actual execution provenance comes from transcripts. A worker's claim about its model is not proof. Every release still needs coordinator review regardless of the route.
+
+## Failed rerun not caused by the change
+
+A coordinator rerun that fails where its original passed stays in `coordinator-review.json` `reruns` and forces fix-needed. Use this path only when the failure comes from outside the change, such as a required check that reaches the network. The coordinator does not decide that alone.
+
+1. Keep every failed receipt and list it. Do not rerun until one passes and cite only that one.
+2. Find the cause and name the environment variables that remove the outside dependency (for unovue/shadcn-vue: `REGISTRY_URL` pointed at the tree's own `apps/v4/public/r`, served locally).
+3. Capture with `bin/factory run`: the failed command at the head with only those variables changed, passing; a failing run at a commit before the change that shows the same failure; the `redgreen.json` command under those variables, once with the fix reverted (`--expect-fail`) and once at the clean head.
+4. Rerun the unchanged command with `bin/factory rerun` until one honest pass exists at the head; every failure on the way is listed too.
+5. A reviewer who is neither the coordinator nor the implementer reads the receipts and logs and writes `rerun-adjudication.json`: {reviewer, head, verdict: independent-of-change | caused-by-change | not-established, cause, isolation: [variable names], reruns: [failed rerun ids], isolated_pass, base_failure, regression_red, regression_green}.
+6. `bin/factory review check --item <item> coordinator` verifies each receipt. Only independent-of-change with every part present lets the verdict be ship; anything missing restores the refusal.

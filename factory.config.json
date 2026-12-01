@@ -17,7 +17,7 @@
     "disclosure_since": "2026-11-20"
   },
   "limits": {
-    "new_prs_per_shift_target": 10,
+    "new_prs_per_day_target": 30,
     "unresponsive_days": 30,
     "unresponsive_min_prs": 3,
     "responsiveness_record_days": 180,
@@ -25,6 +25,9 @@
     "responsiveness_min_outside_authors": 5,
     "responsiveness_min_response_percent": 20,
     "responsiveness_record_max_age_days": 30,
+    "merge_recency_days": 90,
+    "merge_recency_record_max_age_days": 7,
+    "first_contact_open_prs": 2,
     "policy_record_max_age_hours": 168,
     "qualify_max_age_hours": 12,
     "warn_diff_lines": 200,

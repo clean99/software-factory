@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from factory.core import leaks, privacy, repos, verdicts
+from factory.core import ledger as event_log
 from factory.util import CONFIG, ROOT, CommandError, load_config, public_destinations, write_json
 
 MATURITY_DAYS = 14
@@ -269,7 +270,8 @@ def read_snapshot(root, config, suite_report=None, history_cache=None):
     except (OSError, UnicodeError):
         owner_rows = 0
         reader.issues["missing_owner_actions"] += 1
-    events = reader.jsonl(ledger.with_name("followup-events.jsonl"))
+    events_file = ledger.with_name("followup-events.jsonl")
+    events = [row for part in event_log.event_files(events_file) for row in reader.jsonl(part)] or reader.jsonl(events_file)
     owner_ops = reader.jsonl(ledger.with_name("owner-ops.jsonl"))
     suite = reader.json(pathlib.Path(suite_report)) if suite_report else None
     pr_history = reader.json(pathlib.Path(history_cache) if history_cache else ledger.with_name("pr-history.json"))

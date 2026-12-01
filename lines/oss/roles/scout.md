@@ -9,7 +9,7 @@ Task scope, repo, current policy and health, existing items and PRs.
 ## Steps
 1. Read the repository record in `ledger/repo-records/` and the repository card; reuse their policy scan and outsider-PR record while current.
 2. Find a concrete unresolved candidate first: this repository's candidates in the newest `runs/<date>/watch/` report (`bin/factory watch`), maintainer follow-ups, endorsed issues, unchecked tracking items, then real reports.
-3. For a first PR in the repository, run `bin/factory health <repo> --responsiveness`; it rejects only on a long record of unanswered outside PRs.
+3. Run `bin/factory health <repo> --merge-recency` before reading candidates; if it says idle (exit 1), drop the repository and return no candidate with its reason. For a first PR in the repository, also run `bin/factory health <repo> --responsiveness`; it rejects only on a long record of unanswered outside PRs.
 4. Read every comment and closed attempt for the best candidate.
 5. Check claims, assignees, local items, our PRs, open/merged/closed and fork PRs by issue, exact phrase, symbol and file; read the file lists of open PRs that touch the same area.
 6. Run `bin/factory qualify <target>`.

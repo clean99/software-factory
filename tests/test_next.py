@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT))
 from support import setup_module
 
 from factory import cli
-from factory.core import commit, lessons, nextaction, publication, shiftlock, timeline, verdicts
+from factory.core import commit, ledger, lessons, nextaction, publication, shiftlock, timeline, verdicts
 from factory.oss import profile_readme
-from factory.util import CONFIG, CommandError, Item, read_json, run, write_json
+from factory.util import CONFIG, CommandError, Item, load_config, read_json, run, write_json
 
 AT = dt.datetime(2026, 11, 10, 17, tzinfo=dt.timezone.utc)
 HEAD = "a" * 40
@@ -675,11 +675,50 @@ class NextActions(unittest.TestCase):
 
     def test_active_exploration_is_not_blocked_by_open_pr_count_or_short_waits(self):
         self.exploration = ["o/probe", "o/waiting", "o/new"]
-        for number in range(1, 6):
+        # One maintainer answer lifts the first-contact cap; after it the open count never closes a lane.
+        self.row(1, repo="o/probe", status="in-review", responded={"maintainer": True})
+        for number in range(2, 6):
             self.row(number, repo="o/probe")
         self.row(number=6, repo="o/waiting", status="silent", submitted_at=(self.clock - dt.timedelta(days=4)).isoformat())
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], self.exploration)
+
+    def recency(self, repo, idle, outside=0):
+        from factory.oss import health, records
+        from factory.util import iso, now
+
+        last = now() - dt.timedelta(days=400 if idle else 3)
+        records.save(repo, "merge_recency", {
+            "repo": repo, "at": iso(), "settings": health.recency_settings(), "idle": idle, "archived": False,
+            "last_outside_merge": iso(last), "last_outside_pr": 7, "outside_merges_in_window": outside})
+
+    def test_idle_and_first_contact_capped_lanes_are_not_scouted_from_saved_files(self):
+        self.exploration = ["idle/saved", "o/capped", "o/one-open", "o/unread", "idle/ours-merged"]
+        self.recency("idle/saved", idle=True)
+        self.recency("idle/ours-merged", idle=True)
+        self.row(1, repo="idle/ours-merged", status="merged", merged_at=self.clock.isoformat(), lesson="L-1",
+                 records={"profile": True, "teach": True, "notebook": True})
+        self.row(2, repo="o/capped")
+        self.row(3, repo="o/capped", status="silent", lesson="Wait")
+        self.row(4, repo="o/one-open")
+        with patch.object(nextaction.plan, "now", return_value=self.clock), \
+                patch.object(nextaction.plan, "gh_json", side_effect=AssertionError("next reads no GitHub")):
+            scouts = [task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"]
+        # Our own merge inside the window clears the idle record and puts that lane first.
+        self.assertEqual(scouts, ["idle/ours-merged", "o/one-open", "o/unread"])
+
+    def test_lanes_that_merged_our_work_are_scouted_first_then_by_recent_outside_merges(self):
+        self.exploration = ["rank/none", "rank/busy", "rank/merged-once", "rank/merged-twice", "rank/quiet"]
+        self.recency("rank/busy", idle=False, outside=9)
+        self.recency("rank/quiet", idle=False, outside=2)
+        done = {"status": "merged", "merged_at": self.clock.isoformat(), "lesson": "L-1",
+                "records": {"profile": True, "teach": True, "notebook": True}}
+        self.row(1, repo="rank/merged-once", **done)
+        self.row(2, repo="rank/merged-twice", **done)
+        self.row(3, repo="rank/merged-twice", **done)
+        with patch.object(nextaction.plan, "now", return_value=self.clock):
+            scouts = [task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"]
+        self.assertEqual(scouts, ["rank/merged-twice", "rank/merged-once", "rank/busy", "rank/quiet", "rank/none"])
 
     def test_real_active_exploration_waits_for_depth_then_takes_every_lane(self):
         def lane(repo):
@@ -824,27 +863,58 @@ class NextActions(unittest.TestCase):
             nextaction.acknowledge(task["key"], "No suitable exploration candidate")
         self.assertIsNone(self.wave())
 
-    def test_shift_target_does_not_hold_scouts_or_new_contribution_work(self):
+    def test_day_limit_is_one_count_across_shifts_and_holds_new_prs_once_reached(self):
         self.lanes = ["o/depth"]
-        self.item("ready", "ship_ready")
+        ready = self.item("ready", "ship_ready")
         building = self.item("building", "needs_implementation", schema=2,
                              created_at=self.clock.isoformat(), updated_at=self.clock.isoformat())
-        with patch.dict(CONFIG["limits"], {"new_prs_per_shift_target": 10}), \
-                patch.dict(os.environ, {shiftlock.RUN_STARTED: self.clock.isoformat()}):
-            for number in range(1, 13):
-                self.row(number, submitted_at=self.clock.isoformat())
-                if number not in (10, 12):
+        # An earlier shift of the same Asia/Singapore day opened these, before this shift's run start: the day's
+        # count includes them, where the former per-shift count did not.
+        earlier = shiftlock.day_start(self.clock)
+        started = self.clock + dt.timedelta(minutes=1)
+        self.assertLess(earlier, started)
+        # The deployed value, read from factory.config.json: thirty a day (owner, 2026-12-01).
+        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_target"], 30)
+        self.assertNotIn("new_prs_per_shift_target", load_config(ROOT)["limits"])
+        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30}), \
+                patch.dict(os.environ, {shiftlock.RUN_STARTED: started.isoformat()}):
+            for number in range(1, 31):
+                self.row(number, submitted_at=earlier.isoformat())
+                if number not in (10, 29, 30):
                     continue
                 with self.subTest(opened=number):
                     pending = self.actions()
-                    self.assertEqual(len([a for a in pending if a["kind"] == "ship"]), 1)
-                    tasks = self.wave()["tasks"]
+                    wave = self.wave()
+                    tasks = wave["tasks"]
+                    report, = [a for a in pending if a["kind"] == "report"]
+                    self.assertIn(f"Today (UTC+8) {number} new PRs have been opened toward the day's limit of 30, one count "
+                                  "shared by all shifts", report["why"])
+                    # Unfinished work continues on both sides of the limit.
                     self.assertIn(("implement", nextaction.item_target(building)),
                                   [(task["role"], task.get("item")) for task in tasks])
-                    self.assertEqual([task["repo"] for task in tasks if task["role"] == "scout"], ["o/depth"])
-                    report, = [a for a in pending if a["kind"] == "report"]
-                    self.assertIn(f"This shift has opened {number} new PRs toward its target of 10; the target is not a ceiling, "
-                                  "and a shortfall is reported with its count and reason.", report["why"])
+                    ships = [a for a in pending if a["kind"] == "ship"]
+                    scouts = [task["repo"] for task in tasks if task["role"] == "scout"]
+                    if number < 30:
+                        self.assertEqual((len(ships), scouts), (1, ["o/depth"]))
+                        self.assertNotIn("The limit is reached", report["why"])
+                    else:
+                        self.assertEqual((ships, scouts), ([], []))
+                        self.assertIn("The limit is reached: no lane is scouted and no new PR is opened until the next day. "
+                                      f"Built and waiting to ship then: {nextaction.item_target(ready)}.", report["why"])
+
+    def test_day_limit_ignores_yesterday_and_resets_at_singapore_midnight(self):
+        self.lanes = ["o/depth"]
+        self.item("ready", "ship_ready")
+        yesterday = shiftlock.day_start(self.clock) - dt.timedelta(minutes=1)
+        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 10}):
+            for number in range(1, 13):
+                self.row(number, submitted_at=yesterday.isoformat())
+            self.assertEqual(len(self.actions("ship")), 1)
+            self.assertEqual([task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"], ["o/depth"])
+            self.assertEqual(ledger.day_limit(self.clock), (0, 10))
+            self.assertIsNone(ledger.day_limit_reason(self.clock))
+            self.assertIn("12 new PRs were opened today (Asia/Singapore), which reaches the day's limit of 10",
+                          ledger.day_limit_reason(yesterday))
 
     def test_scout_wave_runs_one_watch_scan_per_shift_first(self):
         self.lanes = ["o/depth"]
@@ -1156,6 +1226,34 @@ class NextActions(unittest.TestCase):
         self.assertEqual(nextaction.owed_feedback(read_json(self.ledger)[-1]), [conflict["key"]])
         write_json(self.ledger, [{**row, "mergeable": "MERGEABLE", "last_check": (self.clock + dt.timedelta(minutes=1)).isoformat()}])
         self.assertEqual(nextaction.owed_feedback(read_json(self.ledger)[-1]), [])
+
+    def test_saved_noise_hiding_substance_is_requeued_and_survives_a_restart(self):
+        """The live ledger saved these under the BOTS line while approval and status words outranked substance."""
+        item = self.item("core", status="submitted", pr_url="https://github.com/o/r/pull/1")
+        row = self.row(item=str(item.dir.relative_to(self.root)), last_check=self.clock.isoformat())
+        bodies = {"911": "LGTM overall, but the empty input returns the wrong result.",
+                  "912": "Please fix the coverage report parser; it crashes on an empty file.",
+                  "913": "空输入会导致崩溃，请补充回归测试。",
+                  "914": "Handle empty input.",
+                  "915": "<details><summary>Nitpick comments: 1</summary>`tests/a.test.ts`: 请增加一个组件级回归测试。</details>",
+                  "916": "Deployment is ready. The /docs route now returns 404 in the preview.",
+                  "917": "@me is attempting to deploy a commit to the **X** Team on Vercel.\n\nA member of the Team first needs to authorize it.",
+                  "918": "没有发现问题。"}
+        for number, body in bodies.items():
+            self.event("bots", row, key=f"{row['url']}#bots#{number}", detail={"text": "BOTS", "body": body})
+        task, = self.wave()["tasks"]
+        self.assertEqual(task["role"], "follow")
+        for number in ("911", "912", "913", "914", "915"):
+            self.assertIn(f"#bot-comment#{number}", task["note"])
+        triage, = self.actions("bot-triage")
+        self.assertIn("/docs route now returns 404", json.dumps(triage))
+        current = read_json(self.ledger)[-1]
+        owed = sorted(nextaction.owed_feedback(current))
+        self.assertEqual(owed, [f"{row['url']}#bot-comment#{n}" for n in ("911", "912", "913", "914", "915")])
+        self.assertEqual(nextaction.owed_triage(current), [triage["id"]])
+        # Reading the saved file again (a new shift, a restart) yields the same owed work: read is not handled.
+        self.assertEqual(sorted(nextaction.owed_feedback(read_json(self.ledger)[-1])), owed)
+        self.assertEqual([a["id"] for a in self.actions("bot-triage")], [triage["id"]])
 
     def test_bot_feedback_end_to_end_from_saved_events_to_a_posted_reply(self):
         item = self.item("core", status="submitted", pr_url="https://github.com/o/r/pull/1")

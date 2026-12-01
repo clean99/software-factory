@@ -2,8 +2,9 @@
 
 Refuses unless the gate passes with a human approval bound to the current HEAD, every earlier
 closed PR has a lesson, the repository's maintainers have not long left our work
-unanswered, and no PR exists for this branch yet (so a retry after a timeout never opens a
-duplicate). There is no count cap: the per-shift number is a target, not a ceiling.
+unanswered, the repository has merged an outside contributor's PR lately, the first-contact
+cap is not reached, and no PR exists for this branch yet (so a retry after a timeout never
+opens a duplicate). There is no other count cap: the per-shift number is a target, not a ceiling.
 """
 import copy
 import hashlib
@@ -14,8 +15,8 @@ import time
 from factory.core import clone_heal, gate, ledger, privacy_git, publication, published
 from factory.core.repos import canonical
 from factory.core.slop import parse_pr_md
-from factory.oss import disclosure, plan, qualify
-from factory.util import CONFIG, CommandError, gh_json, git, iso, parse_iso, read_json, run as sh, write_json
+from factory.oss import disclosure, health, plan, qualify
+from factory.util import CONFIG, CommandError, gh_json, git, iso, now, parse_iso, read_json, run as sh, write_json
 
 CREATED_AT_READS = 3
 
@@ -56,15 +57,40 @@ def unresponsive(repo):
     return plan.unresponsive([r for r in ledger.load() if (canonical(r.get("repo")) or "").lower() == key])
 
 
+def standing(repo):
+    """Why a new PR must not be opened in this repository now (2026-11-30); None when it may.
+
+    The first-contact cap is read from the ledger. The merge-recency record is read from GitHub once and then reused
+    from the repository record while it is fresh. A record that cannot be read refuses, since nothing is known."""
+    rows = plan.repo_rows(repo)
+    capped = plan.first_contact(rows)
+    if capped:
+        return capped
+    try:
+        record = health.merge_recency(repo)
+    except (CommandError, KeyError, TypeError, ValueError) as error:
+        return f"could not read when {repo} last merged an outside contributor's PR: {error}"
+    return plan.idle_reason(repo, rows, record)
+
+
 def preconditions(item):
-    """The read-only refusals that need neither the gate nor an issue number; the reason, or None when they pass."""
+    """The read-only refusals that need neither the gate nor an issue number; the reason, or None when they pass.
+
+    Both callers reach this only for an item with no PR yet: ship before it opens the issue, and run after it found
+    no PR for the branch. A follow-up push to an open PR goes through update_existing and never comes here."""
     # A silent PR still owes a lesson, but one PR's silence is no reason to stop other submissions (owner, 2026-11-22).
+    full = ledger.day_limit_reason(now())
+    if full:
+        return full
     missing = [r for r in ledger.missing_lessons() if r["status"] == "closed"]
     if missing:
         return "closed PRs without a lesson: " + ", ".join(r["url"] for r in missing)
     stopped = unresponsive(item.meta["repo"])
     if stopped:
         return "maintainers have not responded to our work here: " + "; ".join(stopped)
+    refused = standing(item.meta["repo"])
+    if refused:
+        return refused
     stacked_on = item.meta.get("stacked_on")
     if stacked_on and stacked_on not in parse_pr_md(item.file("pr.md").read_text())[1]:
         return f"stacked item: pr.md must say what it builds on ({stacked_on} or its PR link)"

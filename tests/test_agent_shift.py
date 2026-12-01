@@ -120,7 +120,7 @@ class ShiftLease(unittest.TestCase):
         start = dt.datetime.fromisoformat(starts.pop())
         self.assertLessEqual(before, start.timestamp())
         self.assertLessEqual(start.timestamp(), after)
-        self.assertIn(f"counted from its start at {start.isoformat()}", sessions[0].args[0][2])
+        self.assertIn(f"this shift started at {start.isoformat()}", sessions[0].args[0][2])
         self.popen.reset_mock()
         self.watch.side_effect, self.watch.return_value = None, 0
         weekly_run = "weekly-2026-W47"
@@ -925,21 +925,25 @@ class Schedule(unittest.TestCase):
             load(lambda kinds: kinds["daily"].update(minutes=360, grace_minutes=91))
         load(lambda kinds: kinds["daily"].update(minutes=360, grace_minutes=90))
         # The cumulative 3/6/10 targets were replaced by one target per shift; stale copies fail explicitly.
-        with self.assertRaisesRegex(ValueError, "replaced by limits.new_prs_per_shift_target"):
+        with self.assertRaisesRegex(ValueError, "replaced by limits.new_prs_per_day_target"):
             load(lambda kinds: kinds["daily"].update(new_pr_targets={"05:43": 3, "13:43": 6, "21:43": 10}))
         self.assertEqual(agent_shift.plan(load(single), self.now)["daily"]["run_key"], "daily-2026-11-23")
 
-    def test_new_pr_plan_sets_a_target_not_a_ceiling(self):
+    def test_new_pr_plan_states_one_daily_limit_shared_by_all_shifts(self):
         started = dt.datetime.fromisoformat("2026-11-22T05:43:12+00:00")
-        limits = {**agent_shift.CONFIG.get("limits", {}), "new_prs_per_shift_target": 10}
+        limits = {**agent_shift.CONFIG.get("limits", {}), "new_prs_per_day_target": 10}
+        limits.pop("new_prs_per_shift_target", None)
         with patch.dict(agent_shift.CONFIG, {"limits": limits}), patch.object(ledger, "load", side_effect=AssertionError("no ledger read")):
             plan = agent_shift.new_pr_plan(started)
-            for phrase in ("aims for 10 qualified new PRs", "counted from its start at 2026-11-22T05:43:12+00:00",
-                           "not a ceiling", "never disqualify", "keep shipping qualified work after reaching it",
-                           "it does not carry to the next shift", "updates, retries and reopens are not new PRs"):
+            for phrase in ("the day's limit is 10 qualified new PRs in total across all of the day's shifts",
+                           "per Asia/Singapore calendar day and not per shift", "started at 2026-11-22T05:43:12+00:00",
+                           "Feedback on existing PRs and failing CI come before new work",
+                           "open no new PR until the next day", "submit refuses one", "never disqualify",
+                           "never fill it with weaker or split work", "updates, retries and reopens are not new PRs"):
                 self.assertIn(phrase, plan)
-            self.assertNotIn("refuses", plan)
-            limits["new_prs_per_shift_target"] = None
+            for phrase in ("not a ceiling", "Each shift has its own count", "keep shipping"):
+                self.assertNotIn(phrase, plan)
+            limits["new_prs_per_day_target"] = None
             self.assertEqual(agent_shift.new_pr_plan(started), "")
 
     def test_manual_shift_has_its_own_key_and_shares_the_timed_locks_without_replay(self):
@@ -1555,6 +1559,15 @@ class Summary(unittest.TestCase):
                 stream.write(json.dumps({"type": "assistant", "session_id": "s0", "message": {"content": []}}) + "\n")
             self.assertEqual(agent_shift.session_id(path), "s0")
             self.assertTrue(agent_shift.spoke(path, 0))
+
+    def test_summary_survives_text_messages_and_non_object_lines(self):
+        # The 2026-11-25 13:43 shift ended as "interrupted" because one transcript line carried its message as text.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "transcript.jsonl"
+            path.write_text("\n".join(json.dumps(line) for line in (
+                {"type": "user", "message": "plain text"}, "a bare string", 7, None, ["list"],
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash"}]}})) + "\n")
+            self.assertEqual(agent_shift.summarize(path)["tool_calls"], 1)
 
     def test_missing_transcript_gives_an_empty_summary(self):
         summary = agent_shift.summarize(pathlib.Path("/nonexistent/transcript.jsonl"))

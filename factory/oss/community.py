@@ -22,8 +22,8 @@ def optional(endpoint, lookup):
 
 
 def issue_override(files):
-    """Only suppress defaults when a local override is certain, without a YAML parser."""
-    uncertain = []
+    """True when a local override is certain, False when there is none, None when it cannot be told without a YAML parser."""
+    uncertain = False
     for path, text in files.items():
         if path.endswith(".md") and not re.match(r"\A\N{ZERO WIDTH NO-BREAK SPACE}?---[ \t]*\r?\n", text):
             continue
@@ -31,12 +31,8 @@ def issue_override(files):
         if path.endswith("/config.yml") and len(lines) == 1 and re.fullmatch(
                 r"blank_issues_enabled: +(true|false)(?:[ \t]+#.*)?[ \t]*", lines[0]):
             return True
-        uncertain.append(path)
-    if uncertain:
-        raise ValueError("unresolved issue-template override: " + ", ".join(uncertain) +
-                         "; only a simple blank_issues_enabled config is validated locally. "
-                         "Check the repository's GitHub issue chooser and template syntax; do not assume inherited rules are absent.")
-    return False
+        uncertain = True
+    return None if uncertain else False
 
 
 def resolve(repo, lookup):
@@ -96,7 +92,11 @@ def resolve(repo, lookup):
         inherited = None
         if public_default and args == ("ISSUE_TEMPLATE",):
             inherited = reader(shared, *args)
-            if inherited and not issue_override({path: read_file(repo, path) for path in local}):
+            override = issue_override({path: read_file(repo, path) for path in local}) if inherited else True
+            if override is None:
+                # Unverified local templates may or may not replace the shared ones: read both, so no rule is lost.
+                paths.extend((shared, path) for path in inherited)
+            elif not override:
                 local = []
         if local:
             paths.extend((repo, path) for path in local)
