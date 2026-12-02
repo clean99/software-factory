@@ -263,7 +263,9 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False):
     with log:
         head_before, dirty_before, untracked_before = _state(cwd)
         try:
-            proc = subprocess.Popen(argv, cwd=cwd, env={**os.environ, **ENV},
+            # A proof never reads stdin. An inherited socket stdin made `bash -c` source ~/.bashrc and switch Node
+            # versions under the same argv (prettier-plugin-astro rerun c2e7, 2026-12-02).
+            proc = subprocess.Popen(argv, cwd=cwd, env={**os.environ, **ENV}, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             raise CommandError(f"cannot run {scrub_home(argv[0])}: {scrub_home(str(error))}; check the executable and cwd") from error

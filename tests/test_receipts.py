@@ -12,6 +12,7 @@ import re
 import select
 import shlex
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -350,6 +351,21 @@ class ReceiptCommands(ReceiptSandbox):
         for timeout in (0, -1, float("inf"), float("nan")):
             with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                 self.command(timeout=timeout)
+
+    def test_command_never_inherits_the_callers_stdin(self):
+        # A socket stdin plus SHLVL=0 made `bash -c` source ~/.bashrc on the coordinator host (2026-12-02).
+        argv = ["python3", "-c", "import os, stat; mode = os.fstat(0).st_mode; print(stat.S_ISCHR(mode), stat.S_ISSOCK(mode))"]
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        self.addCleanup(right.close)
+        saved = os.dup(0)
+        self.addCleanup(os.close, saved)
+        os.dup2(left.fileno(), 0)
+        try:
+            receipt = self.command(argv)
+        finally:
+            os.dup2(saved, 0)
+        self.assertEqual(receipt["log_tail"], ["True False"])
 
     def test_missing_and_malformed_receipts_do_not_count(self):
         self.assertIsNone(receipts.get(self.item, "missing"))

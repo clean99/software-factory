@@ -60,7 +60,7 @@ BOT_OPENER = re.compile(
     r"^\W*(?:(?:\S+ ){0,2}(?:is )?attempting to deploy|\[vc\]:|the latest (?:\w+ )?updates on your|deploy preview for|deploying \S+ with"
     r"|this pr is included in version|open in stackblitz|view your ci pipeline|all (?:committers|contributors) have signed"
     r"|merging (?:this pr|#\d+) will|ai review status|currently processing|no actionable comments|actionable comments posted"
-    r"|your \w+ key\b[^.]{0,60}rejected by its provider)", re.I)
+    r"|your \w+ key\b[^.]{0,60}rejected by its provider|pr author is not in the allowed authors list)", re.I)
 # A report that itself says something got worse is read by a person.
 BOT_REGRESSED = re.compile(r"\bdegrad\w*|\bslower\b|\bregress\w* (?:by|of|detected)|exceed(?:s|ed)? (?:the )?(?:size|bundle) limit"
                            r"|size limit exceeded|check failed", re.I)

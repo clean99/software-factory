@@ -1188,6 +1188,19 @@ class NextActions(unittest.TestCase):
         self.assertNotIn("#bots#900", task["note"])
         self.assertEqual(nextaction.owed_feedback(read_json(self.ledger)[-1]), [row["url"] + "#bot-comment#902"])
 
+    def test_saved_bot_comment_that_is_now_read_as_a_notice_is_not_followed_again(self):
+        item = self.item("core", status="submitted", pr_url="https://github.com/o/r/pull/1")
+        row = self.row(item=str(item.dir.relative_to(self.root)), last_check=self.clock.isoformat())
+        self.event("bot-comment", row, key=row["url"] + "#bot-comment#903",
+                   detail={"text": "BOT COMMENT", "body": "<!-- greptile-status -->\nPR author is not in the allowed authors list."})
+        self.assertIsNone(self.wave())
+        self.assertEqual(nextaction.owed_feedback(read_json(self.ledger)[-1]), [])
+        self.event("bot-comment", row, key=row["url"] + "#bot-comment#904",
+                   detail={"text": "BOT COMMENT", "body": "`src/a.ts:3` drops the error"})
+        task, = self.wave()["tasks"]
+        self.assertIn(row["url"] + "#bot-comment#904", task["note"])
+        self.assertNotIn("#903", task["note"])
+
     def test_queue_survives_restart_and_settles_only_after_the_reply_or_thread_resolution(self):
         item = self.item("core", status="submitted", pr_url="https://github.com/o/r/pull/1")
         row = self.row(item=str(item.dir.relative_to(self.root)), last_check=self.clock.isoformat(), bot_pending=[44])

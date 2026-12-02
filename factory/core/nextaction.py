@@ -156,7 +156,7 @@ def observations(observe):
             saved.append(entry)
     live = followup.events() if observe and path.exists() else []
     by_key = {}
-    for entry in map(legacy_bot_comment, saved + live):
+    for entry in map(settled_bot_comment, map(legacy_bot_comment, saved + live)):
         if entry["kind"] in FIRST_SEEN:
             by_key.setdefault(entry["key"], entry)
         else:
@@ -165,6 +165,20 @@ def observations(observe):
               if not observe or not path.exists() or not live else "Using persisted observations from the last followup sweep.")
     ordered = sorted(by_key.values(), key=lambda e: (parse_iso(e["at"]), e["key"]))
     return recover_merger_feedback(ordered), source
+
+
+def settled_bot_comment(entry):
+    """A saved bot comment that the current classifier reads as a pure notice goes back to the BOTS line. The rule that
+    first saved it no longer decides: Greptile's "PR author is not in the allowed authors list." was saved as a finding
+    and sent cline/cline#15325 through follow again after every no-action answer (2026-12-02)."""
+    if entry["kind"] not in {"bot-comment", "bot-unclassified"}:
+        return entry
+    body = detail(entry).get("body")
+    if not isinstance(body, str) or followup.bot_verdict(body) != "noise":
+        return entry
+    source = entry["key"].rsplit("#", 1)[-1]
+    return {**entry, "key": f"{entry['url']}#bots#{source}", "kind": "bots",
+            "detail": {**detail(entry), "settled_from": entry["key"]}}
 
 
 def legacy_bot_comment(entry):
