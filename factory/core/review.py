@@ -363,10 +363,14 @@ def adjudicated_reruns(item, head, mismatched, coordinator, problems):
     for rerun in mismatched:
         if rerun["id"] not in covered:
             found.append(f"Add {rerun['id']} to {name}.reruns, or keep coordinator-review.verdict: fix-needed.")
-    passed = _receipt(item, data.get("isolated_pass"), head, f"{name}.isolated_pass", found)
-    if passed is not None:
+    # One isolated pass per distinct failed command: a list when several different reruns failed.
+    pass_ids = data.get("isolated_pass")
+    pass_ids = pass_ids if isinstance(pass_ids, list) and pass_ids else [pass_ids]
+    passes = [_receipt(item, pass_id, head, f"{name}.isolated_pass", found) for pass_id in pass_ids]
+    if all(passed is not None for passed in passes):
         for rerun in mismatched:
-            if passed.get("exit") != 0 or passed.get("cwd") != rerun.get("cwd") or not _isolated(passed, rerun.get("argv"), names):
+            if not any(passed.get("exit") == 0 and passed.get("cwd") == rerun.get("cwd")
+                       and _isolated(passed, rerun.get("argv"), names) for passed in passes):
                 found.append(f"Add {name}.isolated_pass: the command of {rerun['id']} at its cwd, exit 0, with only "
                              "the isolation variables added or changed.")
     failed = _receipt(item, data.get("base_failure"), None, f"{name}.base_failure", found)

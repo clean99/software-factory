@@ -18,7 +18,10 @@
       "main_model": "opus",
       "subagent_model": "sonnet",
       "minutes": 240,
-      "grace_minutes": 90
+      "grace_minutes": 90,
+      "drain_minutes": 30,
+      "max_segments": 2,
+      "continuation_gap_minutes": 10
     },
     "weekly": {
       "enabled": true,

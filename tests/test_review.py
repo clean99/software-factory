@@ -515,6 +515,27 @@ class ReviewProtocol(unittest.TestCase):
         self.assertProblem("coordinator", "verdict: fix-needed")
         self.assertProblem("coordinator", "match.exit true")
 
+    def test_each_distinct_failed_rerun_needs_its_own_isolated_pass(self):
+        self.adjudicate()
+        probe = ["node", "probe.mjs"]
+        self.receipt("probe", probe)
+        self.receipt("probe-rerun", probe, rerun_of="probe", exit=1, match={"exit": False, "output": False})
+        self.coordinator["reruns"].append("probe-rerun")
+        self.adjudication["reruns"].append("probe-rerun")
+        self.write(review.ADJUDICATION, self.adjudication)
+        with patch.object(review, "_review_ids", return_value=["test", "probe"]):
+            self.assertProblem("coordinator", "isolated_pass: the command of probe-rerun")
+            self.receipt("probe-isolated", ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", *probe])
+            self.adjudication["isolated_pass"] = ["isolated-pass", "probe-isolated"]
+            self.write(review.ADJUDICATION, self.adjudication)
+            problems = self.problems("coordinator")
+            self.assertFalse(any("isolated_pass" in problem for problem in problems), problems)
+            self.assertFalse(any("verdict: fix-needed" in problem for problem in problems), problems)
+            self.adjudication["isolated_pass"] = ["isolated-pass", "missing"]
+            self.write(review.ADJUDICATION, self.adjudication)
+            self.assertProblem("coordinator", "rerun-adjudication.isolated_pass")
+            self.assertProblem("coordinator", "verdict: fix-needed")
+
     def test_adjudication_cannot_come_from_the_coordinator_or_the_implementer(self):
         self.adjudicate(reviewer="Coordinator Lead")
         self.assertProblem("coordinator", "the coordinator cannot adjudicate its own reruns")

@@ -21,7 +21,8 @@ def events_path():
 def sealed_segments(path):
     """(number, path) of each sealed segment `followup-events.NNNN.jsonl`, in order."""
     pattern = re.compile(re.escape(path.stem) + r"\.(\d+)\.jsonl")
-    return sorted((int(m.group(1)), p) for p in path.parent.glob(f"{path.stem}.*.jsonl") if (m := pattern.fullmatch(p.name)))
+    matches = ((pattern.fullmatch(p.name), p) for p in path.parent.glob(f"{path.stem}.*.jsonl"))
+    return sorted((int(m.group(1)), p) for m, p in matches if m)
 
 
 def event_files(path=None):
@@ -116,21 +117,30 @@ def opened(rows=None):
 
 
 def day_limit(at, rows=None):
-    """Today's new-PR count against the day's limit, as (count, limit); limit is None when none is configured.
+    """Today's new-PR count and the day's target, as (count, target); target is None when none is configured.
 
     One count per Asia/Singapore calendar day, shared by every shift and ad hoc submit of that day (owner,
-    2026-11-26: 『先每天10个吧…先不冲pr数』)."""
+    2026-11-26). Since 2026-12-03 the target is reported, not enforced: 『SGT每日30是目标不封顶』."""
     from factory.core import shiftlock
 
-    limit = CONFIG.get("limits", {}).get("new_prs_per_day_target")
-    return len(opened_since(shiftlock.day_start(at), rows)), limit
+    target = CONFIG.get("limits", {}).get("new_prs_per_day_target")
+    return len(opened_since(shiftlock.day_start(at), rows)), target
+
+
+def day_cap(at, rows=None):
+    """Today's new-PR count against an explicitly configured hard cap, as (count, cap); cap is None when none is set.
+    No cap is configured by default: the daily number is a target (owner, 2026-12-03)."""
+    from factory.core import shiftlock
+
+    cap = CONFIG.get("limits", {}).get("new_prs_per_day_cap")
+    return len(opened_since(shiftlock.day_start(at), rows)), cap
 
 
 def day_limit_reason(at, rows=None):
-    """Why no further new PR is opened today; None while the day's count is under its limit."""
-    count, limit = day_limit(at, rows)
-    if limit and count >= limit:
-        return (f"{count} new PRs were opened today (Asia/Singapore), which reaches the day's limit of {limit} "
+    """Why no further new PR is opened today; None while the day's count is under its cap or no cap is configured."""
+    count, cap = day_cap(at, rows)
+    if cap and count >= cap:
+        return (f"{count} new PRs were opened today (Asia/Singapore), which reaches the day's limit of {cap} "
                 "shared by all shifts; built work ships after the next Asia/Singapore midnight")
     return None
 

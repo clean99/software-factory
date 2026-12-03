@@ -1,46 +1,38 @@
 # Implement
 
 ## Goal
-Build the smallest complete fix in the repository's style, with a source-only red→green proof.
+Smallest complete, repository-style fix with source-only red→green proof.
 
 ## Inputs
-Item, accepted demand/value decision, issue comments and closed attempts, policy flags, current branch.
+Item, accepted demand/value, issue comments/closed attempts, policy flags, current branch.
+Evidence: `bin/factory run --item "$item" --cwd "$clone" -- <command>`; add `--expect-fail` before `--` for base reproduction.
 
 ## Steps
-1. Read qualification warnings and the full issue discussion.
-2. Re-run `bin/factory qualify <target>` before coding.
-3. Confirm exclusive use of the clone.
-4. Check out the item's branch (new creates it but does not switch it).
-5. Read the whole affected path and its three closest neighbors.
-6. Reproduce before changing anything, while the branch equals base: `bin/factory run --item <item> --cwd <clone> --expect-fail -- <command>`.
-7. Write `design.md` before a large change: problem, approach, rejected alternatives, API/UX, files, tests, risks.
-8. Implement the minimal root-cause change in neighboring style.
-9. Add one focused behavioral regression in the neighbors' test style.
-10. Update stale docs/comments, public examples and required changesets.
-11. Iterate with the focused test and lint until they pass; these runs are not evidence.
-12. Set test_cmd/test_cwd/test_files in item.json; item.json required_checks lists the repository's CI commands and must include the exact regression command recorded by bin/factory redgreen.
-13. Commit the verified change in the repository's message style.
-14. Run every required check (owning CI lint, format, typecheck, full package tests, build) at the committed head through `bin/factory run --item <item> --cwd <clone> -- <command>`; a fix means a new commit and a fresh run.
-15. Run `bin/factory redgreen <item>`.
-16. Write the PR draft, validation, interview material and adversarial self-review.
-17. Run `bin/factory slop <item>`; any fix requires a new commit and fresh proofs before handoff.
+1. Read qualification warnings/full issue discussion; re-run `bin/factory qualify <target>` before coding.
+2. Confirm exclusive clone use; check out item branch (new creates it without switching).
+3. Read affected path/three closest neighbors in full. Reproduce before edits at base.
+4. Before large work, `design.md`: problem, approach, rejected alternatives, API/UX, files, tests, risks.
+5. Fix root cause minimally in neighboring style; add one focused behavioral regression in neighboring test style. Update stale docs/comments, public examples, required changesets.
+6. Iterate focused tests/lint to green (not evidence). Set test_cmd/test_cwd/test_files; item.json required_checks lists the repository's CI commands and must include the exact regression command recorded by bin/factory redgreen.
+7. Commit in repository message style; at that head run all required checks via the evidence command: owning CI lint, format, typecheck, full package tests, build. Any fix requires a new commit/fresh proofs before handoff.
+8. Run `bin/factory redgreen "$item"`; write deliverables; run `bin/factory slop "$item"`.
 
 ## Produce
-`item.json`: test_cmd, test_cwd, test_files; `diff.patch`; `validation.md`: reproduction, CI commands with receipt links, redgreen.json reference, demo or infeasibility reason, collision check; `pr.md`: `# <title>` then the exact repository template; `interview.md` in Chinese: problem/users, root cause, change, proof, engineering lesson, benefit, live status.
-`verify.md`: plain `Who hits it: ...`, `Impact: ...`, rejection reasons/findings and one final `verdict: ship|fix-needed|drop`. Audit scope, style, comments, edges, test strength and PR claims; fix findings before ship.
+`item.json` fields above; `diff.patch`; `validation.md`: reproduction, CI commands/receipt links, redgreen.json reference, demo or infeasibility reason, collision check; `pr.md`: `# <title>` then exact repo template; Chinese `interview.md`: problem/users, root cause, change, proof, engineering lesson, benefit, live status.
+`verify.md`: plain `Who hits it: ...`, `Impact: ...`, rejection reasons/findings, final `verdict: ship|fix-needed|drop`. Audit scope/style/comments/edges/test strength/PR claims; fix findings before ship.
 <!-- schema2 -->
-Require `demand.json` and an independent `value-review.json` verdict build before implementation. Set `required_checks:[{label,argv,cwd}]` from the owning CI; cite signed factory run receipt IDs, never write receipts. At least one required check runs tests.
+Require `demand.json` and independent `value-review.json` verdict build before coding. CI `required_checks:[{label,argv,cwd}]` must include tests; cite signed receipt IDs.
 <!-- /schema2 -->
 <!-- legacy -->
-Keep `validation.md`, `verify.md` and `redgreen.json` as the gate expects; preserve the plain impact/verdict lines. Do not migrate the item's schema.
+Keep gate-compatible validation.md/verify.md/redgreen.json and plain impact/verdict lines; never migrate schema.
 <!-- /legacy -->
-For large work add `design.md`; for visible work `demo/`; for issue-first `issue.md` with runnable reproduction and `resolves #ISSUE` in pr.md.
+Visible work: `demo/`. Issue-first: `issue.md` with runnable repro; `resolves #ISSUE` in pr.md.
 
 ## Check
-`bin/factory gate <item> --mode prepare`
+`bin/factory gate "$item" --mode prepare`
 
 ## Time budget
-90 minutes. Run bounded foreground commands with explicit timeouts; write partial files and remaining gate failures before time expires. If reproduction fails, record blocked_reason and stop.
+90 minutes; bounded foreground commands/explicit timeouts. Save partial files/gate failures before expiry. Failed reproduction: record blocked_reason and stop.
 
 ## Never
-Write the independent review. Add drive-by edits, trivial comments or padding to hit a line count. Change status/files after handoff. Call a package test a full-workspace pass. Build an unaccepted public API/UX design.
+Write independent review; add drive-by edits/trivial comments/line-count padding; change status after handoff; claim package tests cover the full workspace; build unaccepted public API/UX designs.

@@ -827,7 +827,7 @@ class Schedule(unittest.TestCase):
             agent_shift.plan(self.config, self.now.replace(tzinfo=None))
 
     def test_keys_use_slot_dates_across_midnight_and_iso_year(self):
-        daily, weekly = self.config["kinds"].values()
+        daily, weekly = (self.config["kinds"][kind] for kind in ("daily", "weekly"))
         for instant, expected in (("2026-11-23T00:10:00+08:00", "daily-2026-11-22"),
                                   ("2026-11-22T23:59:00-08:00", "daily-2026-11-23-1343")):
             slot = agent_shift.slot_at(dt.datetime.fromisoformat(instant), daily)
@@ -870,7 +870,8 @@ class Schedule(unittest.TestCase):
         cursors = {"daily": "2026-11-22T21:50:00+08:00", "weekly": "2026-11-22T22:40:00+08:00"}
         ready = agent_shift.scheduled_records(self.logs, self.config, self.now, dict(cursors))
         self.assertEqual([r["run_key"] for r in ready], ["daily-2026-11-23-1343"])
-        skipped = {r["run_key"]: r["reason"] for r in agent_shift.read_records(self.logs) if r["status"] == "skipped"}
+        # The feedback kind keeps its own slots and selection (2026-12-03); this test is about the contribution group.
+        skipped = {r["run_key"]: r["reason"] for r in agent_shift.read_records(self.logs) if r["status"] == "skipped" and r["kind"] != "feedback"}
         self.assertEqual(skipped, {"daily-2026-11-23-0543": "missed"})
         # Restarting with the saved cursor, or with none, never claims or launches a slot again.
         self.assertEqual(agent_shift.scheduled_records(self.logs, self.config, self.now, dict(cursors)), [])
@@ -929,21 +930,27 @@ class Schedule(unittest.TestCase):
             load(lambda kinds: kinds["daily"].update(new_pr_targets={"05:43": 3, "13:43": 6, "21:43": 10}))
         self.assertEqual(agent_shift.plan(load(single), self.now)["daily"]["run_key"], "daily-2026-11-23")
 
-    def test_new_pr_plan_states_one_daily_limit_shared_by_all_shifts(self):
+    def test_new_pr_plan_states_one_daily_target_shared_by_all_shifts_and_no_ceiling(self):
         started = dt.datetime.fromisoformat("2026-11-22T05:43:12+00:00")
-        limits = {**agent_shift.CONFIG.get("limits", {}), "new_prs_per_day_target": 10}
+        limits = {**agent_shift.CONFIG.get("limits", {}), "new_prs_per_day_target": 30}
         limits.pop("new_prs_per_shift_target", None)
+        limits.pop("new_prs_per_day_cap", None)
         with patch.dict(agent_shift.CONFIG, {"limits": limits}), patch.object(ledger, "load", side_effect=AssertionError("no ledger read")):
             plan = agent_shift.new_pr_plan(started)
-            for phrase in ("the day's limit is 10 qualified new PRs in total across all of the day's shifts",
+            for phrase in ("the day's target is 30 qualified new PRs in total across all of the day's shifts",
                            "per Asia/Singapore calendar day and not per shift", "started at 2026-11-22T05:43:12+00:00",
-                           "Feedback on existing PRs and failing CI come before new work",
-                           "open no new PR until the next day", "submit refuses one", "never disqualify",
+                           "it is a target and not a ceiling", "keeps shipping after it is reached",
+                           "Feedback on existing PRs and failing CI come before new work", "never disqualify",
                            "never fill it with weaker or split work", "updates, retries and reopens are not new PRs"):
                 self.assertIn(phrase, plan)
-            for phrase in ("not a ceiling", "Each shift has its own count", "keep shipping"):
+            for phrase in ("Each shift has its own count", "submit refuses one", "open no new PR until the next day"):
                 self.assertNotIn(phrase, plan)
+            limits["new_prs_per_day_cap"] = 10
+            capped = agent_shift.new_pr_plan(started)
+            for phrase in ("a hard cap of 10 new PRs per day is configured", "open no new PR until the next day", "submit refuses one"):
+                self.assertIn(phrase, capped)
             limits["new_prs_per_day_target"] = None
+            limits.pop("new_prs_per_day_cap")
             self.assertEqual(agent_shift.new_pr_plan(started), "")
 
     def test_manual_shift_has_its_own_key_and_shares_the_timed_locks_without_replay(self):
@@ -995,7 +1002,7 @@ class Schedule(unittest.TestCase):
         self.now = dt.datetime.fromisoformat("2026-11-22T21:43:30+08:00")
         cursors = {kind: "2026-11-22T14:01:00+08:00" for kind in self.config["kinds"]}
         ready = agent_shift.scheduled_records(self.logs, self.config, self.now, cursors)
-        self.assertEqual([r["run_key"] for r in ready], ["daily-2026-11-22"])
+        self.assertEqual([r["run_key"] for r in ready if r["kind"] != "feedback"], ["daily-2026-11-22"])
 
     def test_a_deferred_weekly_review_does_not_hold_later_daily_slots(self):
         weekly = self.claim()
@@ -1085,9 +1092,11 @@ class Schedule(unittest.TestCase):
     def test_long_gap_selects_only_latest_slot_and_never_two_makeups(self):
         cursors = {kind: "2026-11-01T00:00:00+08:00" for kind in self.config["kinds"]}
         ready = agent_shift.scheduled_records(self.logs, self.config, self.now, cursors)
-        self.assertEqual([r["run_key"] for r in ready], ["weekly-2026-W47"])
+        self.assertEqual([r["run_key"] for r in ready if r["kind"] != "feedback"], ["weekly-2026-W47"])
+        self.assertLessEqual(sum(r["kind"] == "feedback" for r in ready), 1, "the feedback group also selects at most one make-up")
         records = agent_shift.read_records(self.logs)
-        self.assertEqual(sum(r["status"] == "claimed" for r in records), 1)
+        self.assertEqual(sum(r["status"] == "claimed" and r["kind"] != "feedback" for r in records), 1)
+        self.assertLessEqual(sum(r["status"] == "claimed" and r["kind"] == "feedback" for r in records), 1)
         self.assertTrue(all(r["reason"].startswith("missed") for r in records if r["status"] == "skipped"))
         self.assertEqual(agent_shift.scheduled_records(self.logs, self.config, self.now, cursors), [])
 

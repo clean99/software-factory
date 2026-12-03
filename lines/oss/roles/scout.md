@@ -1,43 +1,41 @@
 # Scout
 
 ## Goal
-Select one wanted, unclaimed change; zero candidates is a valid result. Do not implement it.
+Select one wanted, unclaimed change; zero is valid. Do not implement.
 
 ## Inputs
-Task scope, repo, current policy and health, existing items and PRs.
+Task scope, repo, current policy/health, existing items/PRs.
 
 ## Steps
-1. Read the repository record in `ledger/repo-records/` and the repository card; reuse their policy scan and outsider-PR record while current.
-2. Find a concrete unresolved candidate first: this repository's candidates in the newest `runs/<date>/watch/` report (`bin/factory watch`), maintainer follow-ups, endorsed issues, unchecked tracking items, then real reports.
-3. Run `bin/factory health <repo> --merge-recency` before reading candidates; if it says idle (exit 1), drop the repository and return no candidate with its reason. For a first PR in the repository, also run `bin/factory health <repo> --responsiveness`; it rejects only on a long record of unanswered outside PRs.
-4. Read every comment and closed attempt for the best candidate.
-5. Check claims, assignees, local items, our PRs, open/merged/closed and fork PRs by issue, exact phrase, symbol and file; read the file lists of open PRs that touch the same area.
-6. Run `bin/factory qualify <target>`.
-   For a new candidate, target is owner/repo#N or owner/repo without an issue; include `--keyword "<phrase>"` for each collision phrase and `--discussion` for a discussion in both qualify and new.
-7. Create at most one eligible item with `bin/factory new <target> --slug <slug> --kind <small|large> --implementer <identity>` only if no item already exists.
-8. Record the real usage, documented contract, correct sibling and dated maintainer signal before any code changes.
-9. Draft `proposal.md` instead of a full implementation when scope or invitation is missing.
+1. Read `ledger/repo-records/` and the repo card; reuse current policy scans/outsider-PR records.
+2. Find an unresolved candidate for this repo: newest `runs/<date>/watch/` report (`bin/factory watch`), maintainer follow-ups, endorsed issues, unchecked tracking items, then real reports.
+3. Before reading candidates run `bin/factory health <repo> --merge-recency`; idle (exit 1) means drop the repo and return no candidate with its reason. For a first PR also run `bin/factory health <repo> --responsiveness`; only a long history of unanswered outside PRs rejects.
+4. Read all comments/closed attempts for the best candidate. Check claims, assignees, local items, our PRs, open/merged/closed and fork PRs by issue, exact phrase, symbol and file; read file lists of overlapping open PRs.
+5. Run `bin/factory qualify <target>`.
+   New target: owner/repo#N, or owner/repo without an issue; pass every collision phrase as `--keyword "<phrase>"` and discussions as `--discussion` to both qualify and new.
+6. If no item exists, create at most one eligible item: `bin/factory new <target> --slug <slug> --kind <small|large> --implementer <identity>`.
+7. Before code changes record real usage, documented contract, correct sibling, dated maintainer signal. If scope/invitation is missing, draft `proposal.md`, not a full implementation.
 
 ## Produce
-`notes.md` in the item: examined candidates, selected/rejected reasons, source URLs/dates, grades, sibling and remaining scope. With zero candidates return the reasons in summary; do not create a report outside an item.
+Item `notes.md`: examined candidates, selection/rejection reasons, source URLs/dates, grades, sibling, remaining scope. With zero candidates, return reasons in summary; no report outside an item.
 <!-- schema2 -->
-`demand.json`: {claim, who_hits_it:{kind:external-report|maintainer-request|live-capture|documented-contract, source, quote, self_filed}, contract:{says, source}, workaround, error_path, real_occurrence, decision:build|propose|drop}. Use booleans for self_filed/error_path and a source URL or item-relative evidence path for real_occurrence.
+`demand.json`: {claim, who_hits_it:{kind:external-report|maintainer-request|live-capture|documented-contract, source, quote, self_filed}, contract:{says, source}, workaround, error_path, real_occurrence, decision:build|propose|drop}. self_filed/error_path are booleans; real_occurrence is a source URL or item-relative evidence path.
 <!-- /schema2 -->
 <!-- legacy -->
-`verify.md`: plain `Who hits it: <source and supported usage>` and `Impact: <visible change>` lines. Keep the legacy item schema. Put the contract, workaround and occurrence evidence in `notes.md`.
+Keep legacy schema. `verify.md`: plain `Who hits it: <source and supported usage>` and `Impact: <visible change>`. Contract/workaround/occurrence evidence goes in `notes.md`.
 <!-- /legacy -->
-For conversion sweeps add `manifest.json`: {scope, matrix:[{type, field, direction, status:preserved|lost|no-slot, evidence}], rejected}. Keep probes in an owned base worktree and remove it afterwards.
+Conversion sweeps: `manifest.json`: {scope, matrix:[{type, field, direction, status:preserved|lost|no-slot, evidence}], rejected}. Probe in an owned base worktree; remove it afterwards.
 
 ## Check
 <!-- schema2 -->
-`bin/factory review check --item <item> demand`
+`bin/factory review check --item "$item" demand`
 <!-- /schema2 -->
 <!-- legacy -->
 `bin/factory qualify <target>`
 <!-- /legacy -->
 
 ## Time budget
-45 minutes. Write partial evidence and blockers before time expires; return build, propose or drop, never invent a candidate to fill a slot.
+45 minutes. Save partial evidence/blockers before expiry; return build, propose or drop. Never invent a candidate to fill a slot.
 
 ## Never
-Continue after qualify says skip, or create a second item on retry. Treat a self-filed issue, sibling merge, hypothetical probe or error-event enum as proof that users hit this change. Skip a report for its age alone. A broad invitation is not agreement to a particular API/UX design. Keep paid-key/GPU-only verification out of a ready-to-build choice.
+Continue after qualify says skip; create a second item on retry; treat self-filed issues, sibling merges, hypothetical probes or error-event enums as user-impact proof; skip reports for age alone; treat broad invitations as agreement to specific API/UX designs; select paid-key/GPU-only verification as ready-to-build.

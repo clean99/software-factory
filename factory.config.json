@@ -18,6 +18,10 @@
   },
   "limits": {
     "new_prs_per_day_target": 30,
+    "concurrency": 4,
+    "global_workers": 4,
+    "execution_reserve": 1,
+    "lease_ttl_minutes": 120,
     "unresponsive_days": 30,
     "unresponsive_min_prs": 3,
     "responsiveness_record_days": 180,

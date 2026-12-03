@@ -443,7 +443,8 @@ class NextActions(unittest.TestCase):
         self.plan["repo_slots"] = [{"repo": r, "stopped": r == "o/stopped"}
                                    for r in self.lanes if r != "o/never"]
         wave = self.wave()
-        self.assertEqual(wave["concurrency"], 3)
+        # Four slots with one reserved for implementation and review (2026-12-03; formerly three, unreserved).
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (4, 1))
         self.assertEqual(wave["factory"], str(self.root))
         self.assertEqual([(t["role"], pathlib.Path(t["item"]).name) for t in wave["tasks"] if "item" in t],
                          [("fix", "fix"), ("review", "stale"), ("review", "unreviewed")])
@@ -876,7 +877,9 @@ class NextActions(unittest.TestCase):
         # The deployed value, read from factory.config.json: thirty a day (owner, 2026-12-01).
         self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_target"], 30)
         self.assertNotIn("new_prs_per_shift_target", load_config(ROOT)["limits"])
-        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30}), \
+        self.assertNotIn("new_prs_per_day_cap", load_config(ROOT)["limits"], "the daily number is a target (owner, 2026-12-03)")
+        # An explicitly configured cap keeps the former hard limit.
+        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30, "new_prs_per_day_cap": 30}), \
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: started.isoformat()}):
             for number in range(1, 31):
                 self.row(number, submitted_at=earlier.isoformat())
@@ -887,7 +890,7 @@ class NextActions(unittest.TestCase):
                     wave = self.wave()
                     tasks = wave["tasks"]
                     report, = [a for a in pending if a["kind"] == "report"]
-                    self.assertIn(f"Today (UTC+8) {number} new PRs have been opened toward the day's limit of 30, one count "
+                    self.assertIn(f"Today (UTC+8) {number} new PRs have been opened toward the day's target of 30, one count "
                                   "shared by all shifts", report["why"])
                     # Unfinished work continues on both sides of the limit.
                     self.assertIn(("implement", nextaction.item_target(building)),
@@ -902,11 +905,29 @@ class NextActions(unittest.TestCase):
                         self.assertIn("The limit is reached: no lane is scouted and no new PR is opened until the next day. "
                                       f"Built and waiting to ship then: {nextaction.item_target(ready)}.", report["why"])
 
+    def test_day_target_is_not_a_ceiling_past_thirty_scouting_and_new_prs_continue(self):
+        self.lanes = ["o/depth"]
+        ready = self.item("ready", "ship_ready")
+        earlier = shiftlock.day_start(self.clock)
+        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30}), \
+                patch.dict(os.environ, {shiftlock.RUN_STARTED: (self.clock + dt.timedelta(minutes=1)).isoformat()}):
+            for number in range(1, 34):
+                self.row(number, submitted_at=earlier.isoformat())
+            pending = self.actions()
+            report, = [a for a in pending if a["kind"] == "report"]
+            self.assertIn("Today (UTC+8) 33 new PRs have been opened toward the day's target of 30", report["why"])
+            self.assertIn("the target is not a ceiling", report["why"])
+            self.assertNotIn("The limit is reached", report["why"])
+            self.assertEqual([a["target"] for a in pending if a["kind"] == "ship"], [nextaction.item_target(ready)])
+            self.assertEqual([task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"], ["o/depth"])
+            self.assertEqual(ledger.day_limit(self.clock), (33, 30))
+            self.assertIsNone(ledger.day_limit_reason(self.clock), "submit refuses nothing at 33 of a target of 30")
+
     def test_day_limit_ignores_yesterday_and_resets_at_singapore_midnight(self):
         self.lanes = ["o/depth"]
         self.item("ready", "ship_ready")
         yesterday = shiftlock.day_start(self.clock) - dt.timedelta(minutes=1)
-        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 10}):
+        with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 10, "new_prs_per_day_cap": 10}):
             for number in range(1, 13):
                 self.row(number, submitted_at=yesterday.isoformat())
             self.assertEqual(len(self.actions("ship")), 1)
@@ -947,10 +968,13 @@ class NextActions(unittest.TestCase):
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/active"])
 
-    def test_wave_lists_every_eligible_lane_and_keeps_three_worker_slots(self):
+    def test_wave_lists_every_eligible_lane_and_keeps_the_configured_worker_slots(self):
         self.lanes = ["o/one", "o/two", "o/three", "o/four"]
         wave = self.wave()
-        self.assertEqual(wave["concurrency"], 3)
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (4, 1))
+        self.assertRegex(wave["run"], r"^all-[\w]+$", "a run name makes every stage take the shared lease")
+        with patch.dict(CONFIG["limits"], {"concurrency": 3, "execution_reserve": 0}):
+            self.assertEqual((self.wave()["concurrency"], self.wave()["reserve"]), (3, 0), "rollback: the former capacity")
         self.assertEqual([task["repo"] for task in wave["tasks"]], self.lanes)
 
     def test_stalled_legacy_item_gets_triage_before_other_repositories_scout(self):
@@ -1124,6 +1148,71 @@ class NextActions(unittest.TestCase):
         self.assertIn(first["key"], task["note"])
         self.assertIn(second["key"], task["note"])
         self.assertIn("divider becomes U+200F", task["note"])
+
+    def scoped(self, scope):
+        return patch.dict(os.environ, {nextaction.SCOPE_ENV: scope})
+
+    def mixed_queue(self):
+        """A PR with maintainer feedback and CI failing, a built item without a PR, an item to implement and a lane to scout."""
+        self.lanes = ["o/depth"]
+        pr_item = self.item("dp743", status="submitted", pr_url="https://github.com/o/r/pull/1")
+        row = self.row(item=str(pr_item.dir.relative_to(self.root)), last_check=self.clock.isoformat())
+        self.event("maintainer-comment", row, detail={"text": "MAINTAINER COMMENT by owner: please also cover the empty case", "body": "please also cover the empty case"})
+        ready = self.item("ready", "ship_ready", repo="o/other")
+        building = self.item("building", "needs_implementation", repo="o/third", schema=2,
+                             created_at=self.clock.isoformat(), updated_at=self.clock.isoformat())
+        return pr_item, ready, building
+
+    def test_feedback_scope_handles_existing_prs_only_and_never_scouts_or_opens_a_new_pr(self):
+        pr_item, ready, building = self.mixed_queue()
+        mixed = self.actions()
+        self.assertIn("ship", [a["kind"] for a in mixed])
+        self.assertIn("follow", [t["role"] for t in self.wave()["tasks"]])
+        with self.scoped("feedback"):
+            pending = self.actions()
+            tasks = self.wave()["tasks"]
+            self.assertEqual([(t["role"], t["item"]) for t in tasks], [("follow", nextaction.item_target(pr_item))])
+            self.assertNotIn("ship", [a["kind"] for a in pending], "no ship of an item without a PR")
+            self.assertFalse([a for a in pending if a["kind"] in nextaction.CONTRIBUTION_KINDS])
+            self.assertFalse([t for t in tasks if t["role"] in {"scout", "value-review", "implement"}])
+            report, = [a for a in pending if a["kind"] == "report"]
+            self.assertIn("Scope: feedback. Only existing PRs are handled: no scouting, no new item and no new PR", report["why"])
+            self.assertTrue(self.wave()["run"].startswith("feedback-"))
+
+    def test_contribution_scope_leaves_existing_pr_feedback_to_the_feedback_run(self):
+        pr_item, ready, building = self.mixed_queue()
+        with self.scoped("contribution"):
+            pending = self.actions()
+            tasks = self.wave()["tasks"]
+            self.assertNotIn(nextaction.item_target(pr_item), [t.get("item") for t in tasks])
+            self.assertIn(("implement", nextaction.item_target(building)), [(t["role"], t.get("item")) for t in tasks])
+            self.assertIn("o/depth", [t["repo"] for t in tasks if t["role"] == "scout"])
+            self.assertEqual([a["target"] for a in pending if a["kind"] == "ship"], [nextaction.item_target(ready)])
+            self.assertFalse([a for a in pending if a["kind"] in nextaction.FEEDBACK_KINDS])
+        # Every action of the mixed queue is owned by exactly one of the two scopes, or is shared bookkeeping.
+        ids = {scope: set() for scope in ("feedback", "contribution")}
+        for scope in ids:
+            with self.scoped(scope):
+                ids[scope] = {a["id"] for a in self.actions() if a["kind"] not in {"wave", "report", "commit", "push", "records", "release", "route-lessons"}}
+        self.assertFalse(ids["feedback"] & ids["contribution"], "no action is handled by both runs")
+
+    def test_drain_finishes_started_work_and_starts_nothing_new(self):
+        pr_item, ready, building = self.mixed_queue()
+        self.item("valued", "needs_value_review", repo="o/fourth", schema=2, created_at=self.clock.isoformat(), updated_at=self.clock.isoformat())
+        with patch.dict(os.environ, {nextaction.DRAIN_ENV: (self.clock - dt.timedelta(minutes=1)).isoformat()}):
+            pending = self.actions()
+            roles = [t["role"] for t in self.wave()["tasks"]]
+            self.assertNotIn("scout", roles)
+            self.assertNotIn("value-review", roles)
+            self.assertIn("implement", roles)
+            self.assertIn("follow", roles)
+            self.assertIn("ship", [a["kind"] for a in pending], "built work still ships")
+            report, = [a for a in pending if a["kind"] == "report"]
+            self.assertIn("Drain: the run is close to its deadline", report["why"])
+        with patch.dict(os.environ, {nextaction.DRAIN_ENV: (self.clock + dt.timedelta(minutes=30)).isoformat()}):
+            self.assertIn("scout", [t["role"] for t in self.wave()["tasks"]])
+        with patch.dict(os.environ, {nextaction.SCOPE_ENV: "weekly"}), self.assertRaisesRegex(ValueError, "FACTORY_SCOPE"):
+            self.actions()
 
     def test_inline_feedback_stays_owed_until_every_thread_reply_is_posted(self):
         item = self.item("dp743", status="submitted", pr_url="https://github.com/o/r/pull/1")

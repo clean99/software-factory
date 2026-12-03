@@ -12,7 +12,7 @@ from factory.core.privacy import SECRET_PATTERNS, identity_markers
 from factory.util import CONFIG, git, run
 
 TEST_PATH = re.compile(
-    r"(^|/)(__tests__|__mocks__|tests?|spec|e2e|fixtures?)/|\.(test|spec|stories)\.[a-z]+$|_test\.(go|py)$|(^|/)test_[^/]*\.py$"
+    r"(^|/)(__tests__|__mocks__|tests?|spec|e2e|fixtures?|integration[-_]tests?)/|\.(test|spec|stories)\.[a-z]+$|_test\.(go|py)$|(^|/)test_[^/]*\.py$"
 )
 DOC_PATH = re.compile(r"\.(md|mdx|rst|txt)$|(^|/)(docs?|\.changeset)/")
 SNAPSHOT_PATH = re.compile(r"__snapshots__/|\.snap$")

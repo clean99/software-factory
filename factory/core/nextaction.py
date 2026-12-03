@@ -36,9 +36,65 @@ ITEM_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 ITEM_STALL = dt.timedelta(days=5)
 HISTORY_REFRESH = dt.timedelta(hours=12)
 # Printing a brief records a worker start, not completed work; exclude role-timeline.json.
+# Scopes (2026-12-03): the feedback run owns work on existing PRs; the contribution run owns everything that can lead
+# to a new PR. "all" is the former mixed queue, used when no feedback kind is scheduled.
+SCOPE_ENV = "FACTORY_SCOPE"
+SCOPES = ("all", "feedback", "contribution")
+FEEDBACK_KINDS = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment", "owner-action"}
+CONTRIBUTION_KINDS = {"propose", "issue-taken", "issue-confirmed", "measure"}
+ITEM_KINDS = {"coordinator-review", "ship", "held", "takeover", "stalled-item", "repair"}
+FEEDBACK_ROLES = {"follow", "fix", "review", "takeover"}
+# After this time (set by the scheduler before a run's deadline) no new scouting or new-item work starts.
+DRAIN_ENV = "FACTORY_DRAIN_AT"
 PROGRESS_FILES = ("item.json", "demand.json", "value-review.json", "proposal.md", "verify.md", "validation.md",
                   "redgreen.json", "pr.md", "review.md", "review.json", "coordinator-review.md",
                   "coordinator-review.json", "takeover.json", "receipts")
+
+
+def current_scope():
+    scope = os.environ.get(SCOPE_ENV) or "all"
+    if scope not in SCOPES:
+        raise ValueError(f"{SCOPE_ENV} must be one of {', '.join(SCOPES)}, not {scope!r}")
+    return scope
+
+
+def draining(at):
+    """True once the run's drain time has passed: finish started work, start nothing new."""
+    text = os.environ.get(DRAIN_ENV)
+    if not text:
+        return False
+    try:
+        return at >= parse_iso(text)
+    except ValueError:
+        raise ValueError(f"{DRAIN_ENV} must be an ISO time with a zone offset, not {text!r}") from None
+
+
+def in_scope(entry, scope, has_pr):
+    """Whether an action belongs to the scope. Item-bound actions follow their item: an item with a PR belongs to the
+    feedback run, any other item to the contribution run. Shared bookkeeping (push, commit, records, report...) is in
+    both; each is idempotent and closes by observed state."""
+    if scope == "all":
+        return True
+    kind = entry["kind"]
+    if kind in FEEDBACK_KINDS:
+        return scope == "feedback"
+    if kind in CONTRIBUTION_KINDS:
+        return scope == "contribution"
+    if kind in ITEM_KINDS:
+        owned = has_pr(entry["target"])
+        if owned is None:
+            return True
+        return owned == (scope == "feedback")
+    return True
+
+
+def task_in_scope(task, scope, has_pr):
+    if scope == "all":
+        return True
+    owned = bool(task.get("item")) and bool(has_pr(task["item"]))
+    if scope == "feedback":
+        return owned and task["role"] in FEEDBACK_ROLES
+    return not owned
 
 
 def identifier(kind, target, inputs):
@@ -658,7 +714,7 @@ def push_action():
 
 def commit_action():
     """Project changes since shift start; unchanged inherited records do not belong to this shift."""
-    state = shiftlock.live(shiftlock.load(ROOT / shiftlock.STATE), now())
+    state = shiftlock.live(shiftlock.load(shiftlock.state_path()), now())
     baseline = state.get("commit_baseline") if state else None
     records, left_alone = commit_changes(include_runs=baseline is not None)
     inputs = [[name, value] for name, value in records.items() if baseline is None or baseline.get(name) != value]
@@ -1151,9 +1207,9 @@ def actions(observe=True, include_release=True):
         item = load_item(target)
         if item is not None and not inactive(item, by_url):
             items[target] = item
-    lock = shiftlock.live(shiftlock.load(ROOT / shiftlock.STATE), at)
+    lock = shiftlock.live(shiftlock.load(shiftlock.state_path()), at)
     shift = lock.get("generation") if lock else at.astimezone(ZONE).date().isoformat()
-    start = shiftlock.window_start(at, ROOT / shiftlock.STATE)
+    start = shiftlock.window_start(at, shiftlock.state_path())
     unfinished, hunted, stalled = set(unobserved_repos), set(), set()
     last_empty = scout_history(acks)
     last_scout = dict(last_empty)
@@ -1162,10 +1218,11 @@ def actions(observe=True, include_release=True):
     in_progress = set(unobserved_repos)
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
-    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). Once it is reached no new
-    # PR is opened and no lane is scouted until the next day; feedback, CI repairs and unfinished items continue.
+    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The daily number is a target,
+    # not a ceiling (owner, 2026-12-03); only an explicitly configured cap holds scouting and new-PR shipping.
     opened_today, day_target = ledger.day_limit(at, rows)
-    day_full = bool(day_target) and opened_today >= day_target
+    _, day_cap = ledger.day_cap(at, rows)
+    day_full = bool(day_cap) and opened_today >= day_cap
     for path in sorted(path_from_config("runs_dir").rglob("item.json")):
         item = load_item(path.parent)
         if item is None:
@@ -1251,14 +1308,29 @@ def actions(observe=True, include_release=True):
             -standing[task["repo"].lower()]["merged"], -standing[task["repo"].lower()]["outside_merges"],
             last_scout.get(task["repo"].lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc))))
     depth = {canonical(repo).lower() for repo in active["depth"]}
+    scope, drain = current_scope(), draining(at)
+
+    def has_pr(target):
+        item = items.get(target) or load_item(target)
+        return None if item is None else bool(item.meta.get("pr_url"))
+
+    tasks = [task for task in tasks if task_in_scope(task, scope, has_pr)]
+    if drain:
+        # Close to the deadline: finish what has started (implementation, review, fixes, feedback); no new value
+        # reviews or scouting, which would only be cut at the deadline.
+        tasks = [task for task in tasks if task["role"] != "value-review"]
     # No cooldown and no count cap (owner, 2026-11-22): each active lane is scouted at most once per shift,
     # depth lanes first, then every active exploration lane once each depth lane is cleared.
-    if not day_full:
+    if not day_full and scope != "feedback" and not drain:
         tasks += candidates["depth"]
         if depth <= depth_cleared:
             tasks += candidates["explore"]
     if tasks:
-        args = {"factory": str(ROOT), "concurrency": CONFIG.get("limits", {}).get("concurrency", 3), "tasks": tasks}
+        limits = CONFIG.get("limits", {})
+        # Every stage takes the machine-wide lease under this run name, so two waves or runs never write one repository.
+        run_name = f"{scope}-{lock['generation'][:12]}" if lock and lock.get("generation") else f"{scope}-{at.astimezone(ZONE):%Y%m%d%H%M}"
+        args = {"factory": str(ROOT), "concurrency": limits.get("concurrency", 4), "reserve": limits.get("execution_reserve", 1),
+                "run": run_name, "tasks": tasks}
         renew = command("lock", "renew", "--owner", lock["owner"] if lock else "<owner>", "--generation", lock["generation"] if lock else "<generation from shift start>", "--ttl-hours", 8)
         cmds = [renew]
         if any(t["role"] == "scout" for t in tasks) and not watched_since(start):
@@ -1311,8 +1383,10 @@ def actions(observe=True, include_release=True):
     sentence = report_line(rows, at)
     why = "Ledger totals use UTC+8 calendar days; owner actions count only open entries."
     if day_target:
-        why += (f"\nToday (UTC+8) {opened_today} new PRs have been opened toward the day's limit of {day_target}, one "
-                "count shared by all shifts; a shortfall is reported with its count and reason.")
+        why += (f"\nToday (UTC+8) {opened_today} new PRs have been opened toward the day's target of {day_target}, one "
+                "count shared by all shifts; the target is not a ceiling, and a shortfall is reported with its count and reason.")
+    if day_cap:
+        why += f"\nA hard cap of {day_cap} new PRs per day is configured."
         if day_full:
             # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
             held = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
@@ -1338,6 +1412,17 @@ def actions(observe=True, include_release=True):
             return at < parse_iso(ack["at"]) + dt.timedelta(hours=12)
         return entry["kind"] in ACKABLE
 
+    result = [entry for entry in result if in_scope(entry, scope, has_pr)]
+    if scope != "all" or drain:
+        for entry in result:
+            if entry["kind"] == "report":
+                if scope != "all":
+                    entry["why"] += f"\nScope: {scope}. " + (
+                        "Only existing PRs are handled: no scouting, no new item and no new PR; replies answer only a problem, "
+                        "question or change request a maintainer, community member or bot raised." if scope == "feedback" else
+                        "Existing-PR feedback is handled by the separate feedback run.")
+                if drain:
+                    entry["why"] += "\nDrain: the run is close to its deadline; finish started work and start nothing new."
     unique = {entry["id"]: entry for entry in result if not acknowledged(entry)}
     # Close-of-session records: refresh the saved history, then publish the profile once from it.
     history_pending = any(entry["kind"] == "records" and entry["target"] == "history" for entry in unique.values())
@@ -1435,6 +1520,8 @@ def cmd_next(args):
     def progress(message):
         print("refresh: " + message, file=sys.stderr, flush=True)
 
+    if getattr(args, "scope", None):
+        os.environ[SCOPE_ENV] = args.scope
     try:
         if args.refresh:
             progress("checking PR observations")
@@ -1506,6 +1593,7 @@ def register(sub):
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--refresh", action="store_true", help="explicitly run followup and waiting-issue observations")
+    parser.add_argument("--scope", choices=SCOPES, help="feedback: existing PRs only; contribution: everything else (default: FACTORY_SCOPE or all)")
     parser.set_defaults(fn=cmd_next)
     parser = sub.add_parser("ack", help="close an unobservable result for the current action ID only")
     parser.add_argument("id")

@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 
-from factory.core import clones, ledger, lessons, review, timeline, verdicts
+from factory.core import clones, leases, ledger, lessons, review, timeline, verdicts
 from factory.util import CONFIG, ROOT, CommandError, Item, clone_dir, now, path_from_config, read_json, run
 
 BUDGET = 16000
@@ -364,6 +364,13 @@ def cmd_brief(args):
             raise ValueError("--pr differs from item.json; use the item's pull request")
         if item and args.repo and args.repo != item.meta["repo"]:
             raise ValueError("--repo differs from item.json; use the item's repository")
+        holder = getattr(args, "lease", None)
+        if holder:
+            lease = leases.acquire(holder, args.role, item.meta["repo"] if item else args.repo, str(args.item).rstrip("/") if args.item else None)
+            if not lease["ok"]:
+                print(f"LEASE BUSY: {lease['reason']}.\nDo no work on this task now. Return verdict 'deferred' with summary "
+                      f"'lease busy: {lease['reason']}', the item you were given (or an empty item) and an empty head; the wave retries it later.")
+                return 75
         if item and args.role in {"implement", "review", "fix", "follow", "coordinator-review", "takeover"}:
             clones.ensure(item)
         elif args.role == "scout" and args.repo and not item:
@@ -373,6 +380,12 @@ def cmd_brief(args):
         raise SystemExit(str(exc)) from exc
     if item:
         timeline.mark(item, f"{args.role}-started", head=item.head_sha())
+    if holder:
+        leases.record_event("stage-start", holder=holder, role=args.role, item=str(args.item).rstrip("/") if args.item else None,
+                            repo=leases.repo_key(item.meta["repo"] if item else args.repo))
+        # Outside the brief budget on purpose: a short fixed note, so the largest briefs still compose.
+        text += (f"\n## Work lease\nHeld as `{holder}`. Last step before returning: `bin/factory lease release --holder {holder}`. "
+                 "LEASE BUSY or a GitHub rate-limit pause: save progress and return verdict 'deferred', never 'drop'.\n")
     print(text, end="")
 
 
@@ -384,6 +397,7 @@ def register(sub):
     parser.add_argument("--repo")
     parser.add_argument("--pr")
     parser.add_argument("--task")
+    parser.add_argument("--lease", help="wave holder name: take the shared worker, repository and item lease before the brief")
     parser.set_defaults(fn=cmd_brief)
     from factory.core import provenance
     provenance.register(sub)

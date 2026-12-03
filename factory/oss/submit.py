@@ -8,11 +8,12 @@ opens a duplicate). There is no other count cap: the per-shift number is a targe
 """
 import copy
 import hashlib
+import os
 import pathlib
 import tempfile
 import time
 
-from factory.core import clone_heal, gate, ledger, privacy_git, publication, published
+from factory.core import clone_heal, gate, leases, ledger, privacy_git, publication, published
 from factory.core.repos import canonical
 from factory.core.slop import parse_pr_md
 from factory.oss import disclosure, health, plan, qualify
@@ -78,6 +79,9 @@ def preconditions(item):
 
     Both callers reach this only for an item with no PR yet: ship before it opens the issue, and run after it found
     no PR for the branch. A follow-up push to an open PR goes through update_existing and never comes here."""
+    # The feedback run handles existing PRs only; it never opens a new one (owner, 2026-12-03).
+    if os.environ.get("FACTORY_SCOPE") == "feedback":
+        return "the feedback scope handles existing PRs only and never opens a new PR; the contribution run ships this item"
     # A silent PR still owes a lesson, but one PR's silence is no reason to stop other submissions (owner, 2026-11-22).
     full = ledger.day_limit_reason(now())
     if full:
@@ -253,6 +257,23 @@ def update_existing(item, pr, dry_run=False):
 
 
 def run(item, dry_run=False, draft=False):
+    """Publish under the repository's publication lock: two processes never both look up, push and create a PR for one
+    branch. Publication reads may spend the GitHub budget reserved for feedback and publication checks."""
+    previous = os.environ.get("FACTORY_GH_PRIORITY")
+    os.environ["FACTORY_GH_PRIORITY"] = previous or "publish"
+    try:
+        with leases.publication(item.meta["repo"]):
+            result = _run(item, dry_run=dry_run, draft=draft)
+    finally:
+        if previous is None:
+            os.environ.pop("FACTORY_GH_PRIORITY", None)
+    if result.get("ok") and result.get("url") and not dry_run:
+        leases.record_event("publish-complete", url=result["url"], item=str(item.dir), repo=leases.repo_key(item.meta["repo"]),
+                            update=bool(result.get("updated")))
+    return result
+
+
+def _run(item, dry_run=False, draft=False):
     meta = item.meta
     me = CONFIG["github_user"]
     repo, branch = meta["repo"], meta["branch"]

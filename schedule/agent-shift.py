@@ -30,7 +30,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from factory.core import privacy, shiftlock
-from factory.util import CONFIG, load_config, path_from_config, write_json
+from factory.util import CONFIG, github_paused_until, load_config, path_from_config, write_json
 
 HOME = pathlib.Path.home()
 SCHEDULE = ROOT / "schedule" / "schedule.json"
@@ -53,6 +53,27 @@ PUBLIC_TIMEOUT = 30 * 60
 # The evening slot ran alone until 2026-11-21 under the plain daily-YYYY-MM-DD key. It keeps that key, so its
 # saved claims still dedupe; every other daily slot appends its local time (daily-YYYY-MM-DD-0543).
 PLAIN_KEY_TIME = "21:43"
+# The feedback kind (2026-12-03) runs on its own thread, lock and shift lease beside contribution runs.
+FEEDBACK = "feedback"
+KINDS = ({"daily", "weekly"}, {"daily", "weekly", FEEDBACK})
+# Continuation segments: a run cut at its deadline, or stopped by a GitHub quota pause, continues later under the
+# same logical run (key suffix -sN, same run start) instead of a new run that would rescout.
+DEFAULT_DRAIN_MINUTES = 30
+DEFAULT_MAX_SEGMENTS = 2
+DEFAULT_CONTINUATION_GAP = 10
+MIN_SEGMENT_MINUTES = 30
+FEEDBACK_PROMPT = (
+    "跑一班开源工厂的反馈班，会话名用 {name}。先读 AGENTS.md 和 schedule/session-shift.md。"
+    "这一班只处理已有 PR：运行 `bin/factory shift start --owner {name}`，然后 `bin/factory next --refresh --scope feedback`，"
+    "之后循环 `bin/factory next --scope feedback`，完成每个动作：采集反馈、CI 分类、跟进修复（follow/fix）、独立评审、协调者复核，"
+    "再经 `bin/factory submit` 推送更新，以及按常设批准经 `bin/factory reply` / `thread-reply` 回复。"
+    "本班绝不 scout、不建新条目、不开新 PR（submit 会拒绝新 PR）。只回复维护者、社区成员或 bot 提出的实质问题、疑问或修改请求；"
+    "外部、base、授权类 CI 状态只在 ack 里内部分类，不发公开说明，不催维护者。"
+    "本人要求工厂记录直接在 main 上用 `bin/factory commit` 提交，不建临时分支。全程无人值守：需要本人的事记入 docs/owner-actions.md 后继续。"
+    "收班用 `bin/factory shift end --owner {name}`，并用中文汇报：处理了哪些 PR 反馈；卡在哪里；哪些命令或文档让你走了弯路。"
+)
+CONTINUE_NOTE = (" 这是同一逻辑班次 {base} 的第 {segment} 段续跑：上一段因{reason}结束，已完成的探索和条目都已保存。"
+                 "先运行 `bin/factory next` 从保存的进度接着做，不重新探索本窗口已探索过的仓库；已有 PR 的分支由 submit 按分支找回，不会重复开 PR。")
 RESUME = ("继续这一班（会话名 {name}）：上一段因为推理服务报错中断。先运行 `bin/factory next` 接着做；"
           "如果租约已过期，按 schedule/session-shift.md 重新开班。"
           "本人要求工厂记录直接在 main 上用 `bin/factory commit` 提交，不建临时分支。收班后的汇报要求不变。")
@@ -235,8 +256,8 @@ def load_schedule(path=SCHEDULE, environ=None):
     config = json.loads(path.read_text())
     if not isinstance(config, dict) or not isinstance(config.get("kinds"), dict):
         raise ValueError("schedule must contain a kinds object")
-    if type(config.get("enabled")) is not bool or set(config.get("kinds", {})) != {"daily", "weekly"}:
-        raise ValueError("schedule needs enabled and daily/weekly kinds")
+    if type(config.get("enabled")) is not bool or set(config.get("kinds", {})) not in KINDS:
+        raise ValueError("schedule needs enabled and daily/weekly kinds, plus an optional feedback kind")
     for kind, spec in config["kinds"].items():
         if not isinstance(spec, dict) or type(spec.get("enabled")) is not bool:
             raise ValueError(f"{kind}.enabled must be boolean")
@@ -262,6 +283,15 @@ def load_schedule(path=SCHEDULE, environ=None):
             raise ValueError(f"{kind}.new_pr_targets was replaced by limits.new_prs_per_day_target in factory.config.json")
         if not all(isinstance(spec[field], str) and spec[field].strip() for field in ("main_model", "subagent_model")):
             raise ValueError(f"{kind} needs main_model and subagent_model")
+        drain = spec.get("drain_minutes", 0)
+        if not isinstance(drain, (int, float)) or isinstance(drain, bool) or not 0 <= drain < spec["minutes"]:
+            raise ValueError(f"{kind}.drain_minutes must be at least 0 and less than minutes")
+        segments = spec.get("max_segments", 0)
+        if type(segments) is not int or not 0 <= segments <= 6 or (segments and kind == "weekly"):
+            raise ValueError(f"{kind}.max_segments must be an integer 0..6; weekly reviews do not continue")
+        gap = spec.get("continuation_gap_minutes", DEFAULT_CONTINUATION_GAP)
+        if not isinstance(gap, (int, float)) or isinstance(gap, bool) or not 0 <= gap <= 720:
+            raise ValueError(f"{kind}.continuation_gap_minutes must be 0..720")
     switch = environ.get("FACTORY_SHIFT_DISABLED", "0").lower()
     if switch not in {"0", "1", "false", "true"}:
         raise ValueError("FACTORY_SHIFT_DISABLED must be 0, 1, false or true")
@@ -295,6 +325,34 @@ def utcnow():
     return dt.datetime.now(dt.timezone.utc)
 
 
+def group(kind):
+    """Runs of one group exclude each other; the feedback group runs beside the contribution group."""
+    return FEEDBACK if kind == FEEDBACK else "main"
+
+
+def group_of_name(name):
+    return FEEDBACK if name.startswith("auto-feedback-") else "main"
+
+
+def active_lock(directory, kind):
+    return directory / ("active-feedback.lock" if group(kind) == FEEDBACK else "active.lock")
+
+
+def lease_scope(kind):
+    return FEEDBACK if group(kind) == FEEDBACK else None
+
+
+def record_event(directory, event, **fields):
+    """Scheduler lifecycle events (enqueue, start, end, pause, resume, skip) in the logs directory, one JSON line each."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / "run-events.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"at": utcnow().isoformat(timespec="seconds"), "event": event, **fields},
+                                    ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
 def slot_at(now, spec, upcoming=False):
     if now.tzinfo is None:
         raise ValueError("time must include a zone offset")
@@ -317,6 +375,8 @@ def run_key(kind, slot, manual=False):
         return "manual-" + slot.strftime("%Y-%m-%d-%H%M")
     if kind == "weekly":
         return "weekly-" + slot.strftime("%G-W%V")
+    if kind == FEEDBACK:
+        return "feedback-" + slot.strftime("%Y-%m-%d-%H%M")
     key = "daily-" + slot.date().isoformat()
     return key if slot.strftime("%H:%M") == PLAIN_KEY_TIME else key + "-" + slot.strftime("%H%M")
 
@@ -395,16 +455,24 @@ def file_lock(path):
         yield stream
 
 
-def busy_reason(directory, recover_auto=False):
-    """Read the lease without creating its sidecar; a live runner wins even after lease expiry."""
+def busy_reason(directory, recover_auto=False, kind="daily"):
+    """Read the lease without creating its sidecar; a live runner wins even after lease expiry. Only runners and the
+    lease of the kind's own group count: a feedback run never blocks a contribution run, nor the reverse."""
+    with shiftlock.scoped(lease_scope(kind)):
+        return _busy_reason(directory, recover_auto, group(kind))
+
+
+def _busy_reason(directory, recover_auto, own):
     for path in directory.glob("*/runner.lock"):
+        if group_of_name(path.parent.name) != own:
+            continue
         try:
             with file_lock(path):
                 pass
         except BlockingIOError:
             return "runner alive: " + path.parent.name
     try:
-        state = shiftlock.load(shiftlock.ROOT / shiftlock.STATE)
+        state = shiftlock.load(shiftlock.state_path())
         held = shiftlock.live(state, utcnow())
         if held and recover_auto and held["owner"].startswith("auto-") and pathlib.Path(held["owner"]).name == held["owner"]:
             previous = directory / held["owner"]
@@ -633,15 +701,20 @@ def launch_status(kind, slot, deadline):
 
 
 def new_pr_plan(started):
-    """The day's new-PR limit, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26)."""
-    target = CONFIG.get("limits", {}).get("new_prs_per_day_target")
-    if target is None:
+    """The day's new-PR target, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26); a
+    target and not a ceiling since 2026-12-03 unless limits.new_prs_per_day_cap is configured."""
+    limits = CONFIG.get("limits", {})
+    target, cap = limits.get("new_prs_per_day_target"), limits.get("new_prs_per_day_cap")
+    if target is None and cap is None:
         return ""
-    return (f" New-PR plan: the day's limit is {target} qualified new PRs in total across all of the day's shifts, "
-            "counted per Asia/Singapore calendar day and not per shift; this shift started at "
-            f"{started.isoformat()} and works toward what is left of it. Feedback on existing PRs and failing CI come "
-            "before new work. bin/factory next reports today's count; once it reaches the limit, start no new "
-            "contribution and open no new PR until the next day: submit refuses one, and built work ships then. A "
+    goal = (f"the day's target is {target} qualified new PRs in total across all of the day's shifts, counted per "
+            "Asia/Singapore calendar day and not per shift; it is a target and not a ceiling, so qualified work keeps "
+            "shipping after it is reached" if target is not None else "")
+    limit = (f"; a hard cap of {cap} new PRs per day is configured: once bin/factory next reports it reached, start no "
+             "new contribution and open no new PR until the next day, submit refuses one and built work ships then"
+             if cap is not None else "")
+    return (f" New-PR plan: {goal or 'the day has no target'}{limit}; this shift started at {started.isoformat()}. "
+            "Feedback on existing PRs and failing CI come before new work. bin/factory next reports today's count. A "
             "repository is passed over only for an objective reason (the issue is fixed or claimed, an explicit "
             "upstream policy, failing tests or review, or a long record of maintainers not answering outside "
             "contributions), and that reason is recorded. Report a shortfall with its count and reason; never fill "
@@ -649,7 +722,21 @@ def new_pr_plan(started):
             "PRs. GitHub rate limits pace the work; they never disqualify a repository.")
 
 
-def run_session(name, out, deadline, spec=None, kind="daily", key=None, slot=None, started=None):
+def session_scope(kind, config=None):
+    """FACTORY_SCOPE for a session: feedback for the feedback kind; contribution for the daily kind while an enabled
+    feedback kind owns existing-PR feedback; none (the mixed queue) otherwise."""
+    if kind == FEEDBACK:
+        return FEEDBACK
+    if kind != "daily":
+        return None
+    try:
+        config = config or load_schedule()
+    except (OSError, ValueError, KeyError):
+        return None
+    return "contribution" if FEEDBACK in config["kinds"] and enabled(config, FEEDBACK) else None
+
+
+def run_session(name, out, deadline, spec=None, kind="daily", key=None, slot=None, started=None, note=""):
     spec = spec or load_schedule()["kinds"][kind]
     started = started or utcnow()
     router = None
@@ -658,18 +745,29 @@ def run_session(name, out, deadline, spec=None, kind="daily", key=None, slot=Non
     key = key or name
     try:
         router, port = start_router(spec)
-        prompt = (WEEKLY_PROMPT if weekly else PROMPT).format(name=name, key=key)
+        prompt = (WEEKLY_PROMPT if weekly else FEEDBACK_PROMPT if kind == FEEDBACK else PROMPT).format(name=name, key=key)
         if slot:
             label = "Manual start, requested by the owner" if key.startswith("manual-") else "Scheduled slot"
             prompt += f" {label}: {slot.isoformat()}."
             if weekly:
                 prompt += " Use this slot date for the retrospective."
-        if not weekly:
+        if kind == "daily":
             prompt += new_pr_plan(started)
+        prompt += note
         command, env = session_command(spec, port, prompt, WEEKLY_SYSTEM.format(key=key) if weekly else SYSTEM_PROMPT)
         if not weekly:
-            # Submit and next count this shift's new PRs from here, across resumes and a re-taken lease.
+            # Submit and next count this shift's new PRs from here, across resumes, a re-taken lease and continuation
+            # segments of the same logical run.
             env[shiftlock.RUN_STARTED] = started.isoformat(timespec="seconds")
+            scope = session_scope(kind)
+            if scope:
+                env["FACTORY_SCOPE"] = scope
+            if kind == FEEDBACK:
+                env["FACTORY_GH_PRIORITY"] = FEEDBACK
+            drain = spec.get("drain_minutes", 0)
+            if drain:
+                # Stop taking new work before the deadline so started work finishes instead of being cut.
+                env["FACTORY_DRAIN_AT"] = dt.datetime.fromtimestamp(deadline - drain * 60, dt.timezone.utc).isoformat(timespec="seconds")
         transcript = out / "transcript.jsonl"
         resume_prompt = WEEKLY_RESUME if weekly else RESUME
         for attempt in range(1, ATTEMPTS + 1):
@@ -773,7 +871,18 @@ def notify(text, dry_run=False):
         print("notify failed: " + text[:160], file=sys.stderr)
 
 
-def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None):
+def prs_created(start, end):
+    """PRs created in other people's repositories between start and end, from the ledger: delivered output, not a
+    running service, is what a run summary reports."""
+    try:
+        from factory.core import ledger
+
+        return sum(1 for at in ledger.opened_since(start).values() if at <= end)
+    except Exception:
+        return None
+
+
+def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None, run_started=None, note=""):
     spec = spec or load_schedule()["kinds"][kind]
     if not name or pathlib.Path(name).name != name or name in {".", ".."}:
         raise ValueError("shift name must be a directory name")
@@ -798,14 +907,14 @@ def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None):
                 status = "blocked: GitHub unavailable before session start; " + access["reason"]
             else:
                 blocked = launch_status(kind, slot, started + minutes * 60)
-                if not blocked and kind == "daily":
+                if not blocked and kind in {"daily", FEEDBACK}:
                     blocked, stale = prepare_shift(name, out.parent)
                 if blocked:
                     status = blocked
                 else:
                     admitted = True
-                    status, attempts = run_session(name, out, started + minutes * 60, spec, kind, key, slot,
-                                                   dt.datetime.fromtimestamp(int(started), dt.timezone.utc))
+                    begun = dt.datetime.fromisoformat(run_started) if run_started else dt.datetime.fromtimestamp(int(started), dt.timezone.utc)
+                    status, attempts = run_session(name, out, started + minutes * 60, spec, kind, key, slot, begun, note)
         except (OSError, ValueError) as error:
             status = f"could not start: {error}"
         finally:
@@ -821,6 +930,7 @@ def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None):
                    "attempts": attempts, "minutes": minutes, "dry_run": False,
                    "wall_minutes": round((time.time() - started) / 60, 1),
                    "ended_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                   "prs_created": prs_created(dt.datetime.fromtimestamp(int(started), dt.timezone.utc), dt.datetime.now(dt.timezone.utc)),
                    **summarize(out / "transcript.jsonl")}
         if access is not None:
             summary["github_access"] = access
@@ -828,7 +938,7 @@ def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None):
             summary["stale_lease_released"] = stale
         write_json(out / "summary.json", summary)
         (out.parent / "latest.json").write_text(json.dumps({"name": name, "summary": str(out / "summary.json")}) + "\n")
-        if kind == "daily" and attempts:
+        if kind in {"daily", FEEDBACK} and attempts:
             summary["public_refresh"] = refresh_public(out)
         elif kind == "weekly":
             summary["public_refresh"] = {"ok": True, "skipped": "weekly owner review required"}
@@ -892,8 +1002,8 @@ def execute_locked_claim(directory, record, config, dry_run=False):
     if not dry_run and missed(slot, spec, utcnow()):
         return finish_record(directory, record, spec, "skipped", "missed", dry_run)
     try:
-        with file_lock(directory / "active.lock"):
-            reason = busy_reason(directory, recover_auto=kind == "daily")
+        with file_lock(active_lock(directory, kind)), shiftlock.scoped(lease_scope(kind)):
+            reason = busy_reason(directory, recover_auto=kind in {"daily", FEEDBACK}, kind=kind)
             if reason:
                 if kind == "weekly":
                     return defer_record(directory, record, spec, reason, dry_run)
@@ -911,12 +1021,21 @@ def execute_locked_claim(directory, record, config, dry_run=False):
                         return finish_record(directory, record, spec, "finished", "dry-run; no session launched", True)
                     finally:
                         close_router(router)
-            summary = run_shift(record["name"], spec["minutes"], spec, kind, record["run_key"], slot)
+            note = ""
+            if record.get("continues"):
+                note = CONTINUE_NOTE.format(base=record["continues"], segment=record["segment"], reason=record.get("continue_reason", "中断"))
+                record_event(directory, "resume", run_key=record["run_key"], continues=record["continues"], segment=record["segment"])
+            record_event(directory, "start", run_key=record["run_key"], kind=kind)
+            extra = {key: value for key, value in (("run_started", record.get("run_started")), ("note", note)) if value}
+            summary = run_shift(record["name"], spec["minutes"], spec, kind, record["run_key"], slot, **extra)
             if summary["status"] == "deferred" and not summary["attempts"]:
                 return defer_record(directory, record, spec, summary["reason"])
             status = {"exited 0": "finished", "missed": "skipped", "disabled": "skipped"}.get(summary["status"], "failed")
             # The runner and active.lock were held until now, including the public refresh after the session.
             transition(directory, record, status, summary["reason"], ended_at=utcnow().isoformat())
+            record_event(directory, "end", run_key=record["run_key"], kind=kind, status=summary["status"], prs_created=summary.get("prs_created"))
+            if summary.get("attempts"):
+                summary["continuation"] = continue_later(directory, record, config, summary, utcnow())
             return summary
     except BlockingIOError:
         if kind == "weekly" and record["status"] == "claimed":
@@ -924,6 +1043,50 @@ def execute_locked_claim(directory, record, config, dry_run=False):
         return finish_record(directory, record, spec, "skipped", "another runner is active", dry_run)
     except (OSError, ValueError, SystemExit) as error:
         return finish_record(directory, record, spec, "failed", str(error), dry_run)
+
+
+def continue_later(directory, record, config, summary, now):
+    """Claim the next segment of a logical run that was cut at its deadline or stopped while a GitHub quota pause was
+    active. It starts once the pause has ended (or after the gap), keeps the original run start so scouting already
+    done in the window is not repeated, and must end before the kind's next slot. Returns the new key, or why not."""
+    kind = record["kind"]
+    spec = config["kinds"][kind]
+    limit = spec.get("max_segments", 0)
+    segment = int(record.get("segment", 1))
+    cut = summary["status"] == "stopped at the time limit"
+    paused = github_paused_until()
+    if not limit or (not cut and not paused):
+        return None
+    base = record.get("continues") or record["run_key"]
+    if segment > limit:
+        record_event(directory, "continuation-skipped", run_key=record["run_key"], reason=f"{limit} continuation segments used")
+        return {"skipped": f"{limit} continuation segments used"}
+    not_before = max(now + dt.timedelta(minutes=spec.get("continuation_gap_minutes", DEFAULT_CONTINUATION_GAP)), paused or now)
+    upcoming = slot_at(not_before, spec, upcoming=True)
+    room = (upcoming - not_before).total_seconds() / 60 - PUBLIC_TIMEOUT / 60 - spec["grace_minutes"]
+    minutes = min(spec["minutes"], room)
+    if minutes < MIN_SEGMENT_MINUTES:
+        record_event(directory, "continuation-skipped", run_key=record["run_key"], reason="no room before the next slot")
+        return {"skipped": "no room before the next slot"}
+    reason = "到达截止时间" if cut else "GitHub 配额暂停"
+    key = f"{base}-s{segment + 1}"
+    started = record.get("run_started") or record.get("started_at") or now.isoformat()
+    runs = directory / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    entry = {"kind": kind, "run_key": key, "slot": not_before.isoformat(), "name": "auto-" + key, "dry_run": False,
+             "status": "claimed", "reason": "continuation", "claimed_at": now.isoformat(), "updated_at": now.isoformat(),
+             "continues": base, "segment": segment + 1, "run_started": started, "minutes_override": round(minutes, 1),
+             "continue_reason": reason}
+    try:
+        with (runs / (key + ".json")).open("x") as stream:
+            json.dump(entry, stream)
+            stream.write("\n")
+    except FileExistsError:
+        return {"skipped": f"{key} already claimed"}
+    record_event(directory, "pause", run_key=record["run_key"], reason="deadline" if cut else "github-quota",
+                 resume_at=not_before.isoformat(), next_key=key)
+    record_event(directory, "enqueue", run_key=key, kind=kind, slot=not_before.isoformat(), continues=base)
+    return {"run_key": key, "not_before": not_before.isoformat(), "minutes": round(minutes, 1)}
 
 
 def read_records(directory, dry_run=False):
@@ -941,13 +1104,13 @@ def read_records(directory, dry_run=False):
 
 def recover_abandoned(directory, config, now):
     for record in read_records(directory):
-        if record["status"] not in {"claimed", "running"} or (record["status"] == "claimed" and record.get("deferred_at")):
+        if record["status"] not in {"claimed", "running"} or (record["status"] == "claimed" and (record.get("deferred_at") or record.get("continues"))):
             continue
         if record["status"] == "claimed" and now - dt.datetime.fromisoformat(record["claimed_at"]) < dt.timedelta(minutes=5):
             continue
         try:
-            with file_lock(directory / "runs" / (record["run_key"] + ".lock")), file_lock(directory / "active.lock"):
-                if busy_reason(directory):
+            with file_lock(directory / "runs" / (record["run_key"] + ".lock")), file_lock(active_lock(directory, record["kind"])):
+                if busy_reason(directory, kind=record["kind"]):
                     continue
                 current = json.loads((directory / "runs" / (record["run_key"] + ".json")).read_text())
                 if current["status"] in {"claimed", "running"}:
@@ -991,11 +1154,11 @@ def heartbeat(config, directory, now, error=None):
     return result
 
 
-def running_at(directory, slot, key):
+def running_at(directory, slot, key, kind="daily"):
     """The run that held the runner when this slot arrived, even if the daemon only claims the slot afterwards."""
     for record in read_records(directory):
         started, ended = record.get("started_at"), record.get("ended_at")
-        if record["run_key"] == key or not started or slot < dt.datetime.fromisoformat(started):
+        if group(record["kind"]) != group(kind) or record["run_key"] == key or not started or slot < dt.datetime.fromisoformat(started):
             continue
         if not ended or slot < dt.datetime.fromisoformat(ended):
             return record["run_key"]
@@ -1016,24 +1179,31 @@ def scheduled_records(directory, config, now, cursors):
                 finish_record(directory, record, spec, "skipped", "disabled")
             elif slot != slots[-1] or missed(slot, spec, now):
                 finish_record(directory, record, spec, "skipped", "missed")
-            elif kind == "daily" and (holder := running_at(directory, slot, record["run_key"])):
+            elif kind in {"daily", FEEDBACK} and (holder := running_at(directory, slot, record["run_key"], kind)):
                 finish_record(directory, record, spec, "skipped", "arrived during " + holder)
             else:
+                record_event(directory, "enqueue", run_key=record["run_key"], kind=kind, slot=slot.isoformat())
                 ready.append(record)
         cursors[kind] = now.isoformat()
     ready.sort(key=lambda r: dt.datetime.fromisoformat(r["slot"]), reverse=True)
-    for record in ready[1:]:
-        finish_record(directory, record, config["kinds"][record["kind"]], "skipped", "missed; newer slot selected")
-    return ready[:1]
+    chosen, seen = [], set()
+    for record in ready:
+        if group(record["kind"]) in seen:
+            finish_record(directory, record, config["kinds"][record["kind"]], "skipped", "missed; newer slot selected")
+        else:
+            seen.add(group(record["kind"]))
+            chosen.append(record)
+    return chosen
 
 
 def daemon():
     directory = logs_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    with file_lock(directory / "scheduler.lock"), concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    # One worker per group: a feedback run never waits behind a long contribution run, and neither group overlaps itself.
+    with file_lock(directory / "scheduler.lock"), concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         cursor_path = directory / "scheduler-state.json"
         cursors = json.loads(cursor_path.read_text()) if cursor_path.exists() else {}
-        active = None
+        active = {}
         while True:
             now = utcnow()
             try:
@@ -1044,19 +1214,26 @@ def daemon():
                 notify("scheduler idle: invalid schedule: " + str(error))
                 time.sleep(30)
                 continue
-            if active and active.done():
-                active.result()
-                active = None
+            for name, future in list(active.items()):
+                if future.done():
+                    future.result()
+                    del active[name]
             recover_abandoned(directory, config, now)
             ready = scheduled_records(directory, config, now, cursors)
             atomic_json(cursor_path, cursors)
-            pending = [r for r in read_records(directory) if r["status"] == "claimed" and r.get("deferred_at")]
-            for record in pending + ready:
+            records = [r for r in read_records(directory) if r["kind"] in config["kinds"]]
+            pending = [r for r in records if r["status"] == "claimed" and r.get("deferred_at")]
+            # Continuation segments wait, durably, until their resume time; before it they are left alone.
+            due = [r for r in records if r["status"] == "claimed" and r.get("continues") and dt.datetime.fromisoformat(r["slot"]) <= now]
+            for record in pending + due + ready:
                 spec = config["kinds"][record["kind"]]
-                if active or not enabled(config, record["kind"]) or missed(dt.datetime.fromisoformat(record["slot"]), spec, now):
+                busy = group(record["kind"]) in active
+                if busy and record.get("continues") and not missed(dt.datetime.fromisoformat(record["slot"]), spec, now):
+                    continue
+                if busy or not enabled(config, record["kind"]) or missed(dt.datetime.fromisoformat(record["slot"]), spec, now):
                     hold_pending(directory, record, config, now)
-                elif not record.get("deferred_at") or not busy_reason(directory):
-                    active = pool.submit(execute_claim, directory, record, config)
+                elif not record.get("deferred_at") or not busy_reason(directory, kind=record["kind"]):
+                    active[group(record["kind"])] = pool.submit(execute_claim, directory, record, config)
             atomic_json(directory / "scheduler.json", heartbeat(config, directory, now))
             time.sleep(30)
 
@@ -1190,7 +1367,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     actions = parser.add_subparsers(dest="action", required=True)
     run = actions.add_parser("run")
-    run.add_argument("--kind", choices=("daily", "weekly"), default="daily")
+    run.add_argument("--kind", choices=("daily", "weekly", FEEDBACK), default="daily")
     run.add_argument("--minutes", type=float)
     run.add_argument("--force-key", action="store_true", help="claim a new audited attempt, retaining the original key")
     run.add_argument("--manual", action="store_true",
@@ -1199,7 +1376,7 @@ def main():
     inspect = actions.add_parser("plan")
     inspect.add_argument("--now", help="ISO timestamp with offset")
     check = actions.add_parser("probe")
-    check.add_argument("--kind", choices=("daily", "weekly"), required=True)
+    check.add_argument("--kind", choices=("daily", "weekly", FEEDBACK), required=True)
     actions.add_parser("daemon")
     actions.add_parser("status")
     actions.add_parser("doctor")

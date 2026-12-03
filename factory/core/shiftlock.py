@@ -4,6 +4,7 @@ import datetime as dt
 import fcntl
 import os
 import secrets
+from threading import local as thread_state
 
 from factory.util import ROOT, iso, now, parse_iso, read_json, write_json
 
@@ -13,12 +14,39 @@ SIDECAR = ".shift-lock.lock"
 RUN_STARTED = "FACTORY_RUN_STARTED_AT"
 
 
+_local = thread_state()
+
+
+@contextlib.contextmanager
+def scoped(scope):
+    """Use `scope`'s lease in this thread: the scheduler runs feedback and contribution runs on separate threads."""
+    previous = getattr(_local, "scope", None)
+    _local.scope = scope
+    try:
+        yield
+    finally:
+        _local.scope = previous
+
+
+def current_scope():
+    return getattr(_local, "scope", None) or os.environ.get("FACTORY_SCOPE") or "all"
+
+
+def state_path():
+    """The lease file of the current scope: the feedback run holds its own lease, so it runs beside a contribution
+    shift; every other scope shares the original lease."""
+    if current_scope() == "feedback":
+        return ROOT / STATE.replace(".json", "-feedback.json")
+    return ROOT / STATE
+
+
 @contextlib.contextmanager
 def locked():
-    with open(ROOT / SIDECAR, "w") as handle:
+    path = state_path()
+    with open(path.with_suffix(".lock"), "w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
-            yield ROOT / STATE
+            yield path
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
 

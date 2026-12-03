@@ -42,13 +42,17 @@ def isolated_config():
     if health.merge_recency is not active_repository:
         active_repository.read = health.merge_recency
 
-    # A test run inside a contribution shift inherits the scheduler's run start; tests that need one set it themselves.
+    # A test run inside a shift inherits the scheduler's run start, scope, drain time and API priority; tests that need
+    # one set it themselves.
+    inherited = {"FACTORY_RUN_STARTED_AT", "FACTORY_SCOPE", "FACTORY_DRAIN_AT", "FACTORY_GH_PRIORITY"}
     environment = {k: v for k, v in os.environ.items()
-                   if not k.startswith(("GIT_", "GH_")) and k != "FACTORY_RUN_STARTED_AT"}
+                   if not k.startswith(("GIT_", "GH_")) and k not in inherited}
     with tempfile.TemporaryDirectory() as home:
         # Keep workstation Git settings out without weakening publication's GIT_CONFIG_* guard.
         environment.update(HOME=home, XDG_CONFIG_HOME=str(pathlib.Path(home) / ".config"), GIT_TERMINAL_PROMPT="0",
-                           FACTORY_GH_PAUSE=str(pathlib.Path(home) / "github-pause.json"))
+                           FACTORY_GH_PAUSE=str(pathlib.Path(home) / "github-pause.json"),
+                           FACTORY_LEASE_DIR=str(pathlib.Path(home) / "leases"),
+                           FACTORY_RUN_EVENTS=str(pathlib.Path(home) / "run-events.jsonl"))
         with patch.dict(CONFIG, copy.deepcopy(DEFAULTS), clear=True), \
                 patch.object(privacy, "identity_markers", return_value=[]), \
                 patch.object(slop, "identity_markers", return_value=[]), \

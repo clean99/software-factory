@@ -9,6 +9,7 @@ MODULES = (
     "factory.core.lessons",
     "factory.core.evals",
     "factory.core.nextaction",
+    "factory.core.leases",
     "factory.oss.lanes",
     "factory.oss.sync",
 )
