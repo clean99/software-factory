@@ -551,6 +551,17 @@ def observe_issues(watches, me, progress):
     return results, observed_events
 
 
+def watched_issues(item):
+    """Issues an item still waits on, as {(repo, number): posted comment ids or None}: its own issue until its PR is
+    pushed, and other people's issues where we posted a proposal or a later comment until the item settles."""
+    issue, repo, status = item.get("issue"), item.get("repo"), item.get("status")
+    watched = posted_comments(item) if status not in SETTLED else {}
+    if status in WAITING and isinstance(issue, int) and repo and not item.get("pushed_head") \
+            and (repo.lower(), issue) not in {(r.lower(), n) for r, n in watched}:
+        watched = {(repo, issue): None, **watched}
+    return watched
+
+
 def waiting_issues(runs=None, progress=None):
     """Issues an item still waits on: our own issues whose PR is not out yet, and other people's issues where we
     posted a proposal or a later comment. Each watched issue is read once per sweep."""
@@ -569,12 +580,7 @@ def waiting_issues(runs=None, progress=None):
             action(actions, {"item": str(path.parent)}, f"FOLLOWUP ERROR {path.parent}: {' '.join(str(error).split())}", kind="followup-error")
             results.append((order, actions))
             continue
-        issue, repo, status = item.get("issue"), item.get("repo"), item.get("status")
-        watched = posted_comments(item) if status not in SETTLED else {}
-        if status in WAITING and isinstance(issue, int) and repo and not item.get("pushed_head") \
-                and (repo.lower(), issue) not in {(r.lower(), n) for r, n in watched}:
-            watched = {(repo, issue): None, **watched}
-        for (repo, number), posted in watched.items():
+        for (repo, number), posted in watched_issues(item).items():
             row = {"url": f"https://github.com/{repo}/issues/{number}", "repo": repo, "number": number, "item": str(path.parent)}
             groups.setdefault(repo.lower(), []).append((order, path, row, posted))
     with ThreadPoolExecutor(max_workers=OBSERVATION_WORKERS) as pool:

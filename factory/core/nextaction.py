@@ -451,10 +451,24 @@ def item_status(value):
     return str(data.get("status") or "") if isinstance(data, dict) else ""
 
 
+def still_watched(value, url):
+    """False when the owning item no longer waits on this issue (for example its PR is out), so no sweep will read it
+    again; None when the item cannot be read."""
+    try:
+        data = read_json(local_path(value) / "item.json")
+    except (OSError, ValueError):
+        return None
+    match = re.search(r"github\.com/([^/]+/[^/]+)/issues/(\d+)$", url)
+    if not isinstance(data, dict) or not match:
+        return None
+    return (match[1].lower(), int(match[2])) in {(r.lower(), n) for r, n in followup.watched_issues(data)}
+
+
 def issue_events(events):
     """Issues have no ledger row, so current_event cannot retire their observations. A failed read ends with a later
-    complete read of the same issue or with its item parked, blocked or finished; a proposal reply ends once a later
-    read finds our comment after it; replies and takeovers end with a finished item, not with a parked one."""
+    complete read of the same issue, with its item parked, blocked or finished, or once the item no longer watches the
+    issue; a proposal reply ends once a later read finds our comment after it; replies and takeovers end with a finished
+    item, not with a parked one."""
     reads = {e["url"]: e for e in events if e["kind"] == "issue-read"}
     kept = []
     for event in events:
@@ -466,6 +480,8 @@ def issue_events(events):
             if status is None or status in (plan.INACTIVE if error else plan.INACTIVE - plan.PARKED):
                 continue
             if error and read and parse_iso(read["at"]) > parse_iso(event["at"]):
+                continue
+            if error and event.get("item") and still_watched(event["item"], url) is False:
                 continue
             pending = detail(read).get("pending") if read else None
             if kind in PROPOSAL_REPLIES and isinstance(pending, list) and parse_iso(read["at"]) >= parse_iso(event["at"]) \
