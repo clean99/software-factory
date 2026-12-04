@@ -11,9 +11,24 @@ from factory.core import privacy, published
 from factory.core.privacy import SECRET_PATTERNS, identity_markers
 from factory.util import CONFIG, git, run
 
-TEST_PATH = re.compile(
+# Scheme libraries keep their suite as a sibling library named exactly test.sld (chibi-scheme: lib/srfi/41/test.sld).
+_TEST_PATH = re.compile(
     r"(^|/)(__tests__|__mocks__|tests?|spec|e2e|fixtures?|integration[-_]tests?)/|\.(test|spec|stories)\.[a-z]+$|_test\.(go|py)$|(^|/)test_[^/]*\.py$"
+    r"|(^|/)test\.sld\Z"
 )
+# chibi's lib/chibi/test.sld is the (chibi test) framework that every suite imports, wherever a copy of it sits (also
+# under tests/ or fixtures/): a change there is source that red-to-green must revert, never the regression test.
+TEST_FRAMEWORK = re.compile(r"(^|/)lib/chibi/test\.sld\Z")
+
+
+class _TestPath:
+    """TEST_PATH.search(path): a test file, except that a test framework never counts as one."""
+
+    def search(self, path):
+        return None if TEST_FRAMEWORK.search(path) else _TEST_PATH.search(path)
+
+
+TEST_PATH = _TestPath()
 DOC_PATH = re.compile(r"\.(md|mdx|rst|txt)$|(^|/)(docs?|\.changeset)/")
 SNAPSHOT_PATH = re.compile(r"__snapshots__/|\.snap$")
 GENERATED_PATH = re.compile(r"(^|/)(generated|__generated__)/|\.generated\.[a-z]+$|\.gen\.[a-z]+$")
