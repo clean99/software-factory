@@ -31,6 +31,8 @@ A failed recent-mergers read can misclassify a private maintainer as a community
 
 If the read still fails, use the observation action's printed `ack` command with the actual failure evidence. This defers the repository's currently pending warnings for twelve hours, including failures added by the printed refresh, not completion. A later new failure returns immediately. The affected repository's code work and scouting stay withheld; unrelated repositories and records continue. Ordinary item repairs and release gates cannot be acknowledged away.
 
+A GraphQL pause that never clears may come from a stale gh cache rather than from GitHub (L-123). Suspect it when `gh api graphql -f query='query{rateLimit{remaining}}'` reports budget while `gh pr list -R <repo> --search <term>` keeps failing with `API rate limit already exceeded`. `gh pr list --search` first runs a cached SearchType introspection query. If that query was ever answered with RATE_LIMIT, gh replays the failure from `~/.cache/gh` until the entry expires. Run `grep -rl SearchType ~/.cache/gh`; if the matching file's body carries `RATE_LIMIT` and an `X-Ratelimit-Reset` already in the past, copy it to the shift's scratch directory as evidence and delete only that file. Then rerun the same `gh pr list --search` command. Do not delete other cache entries or the pause file; the next real rate limit still pauses work as usual.
+
 ## CI triage
 
 Read every failing job log, including its matrix version, before editing code. Compare the same job and error signature on the current base branch and other PRs. Preserve CLA as a separate owner blocker. Record one line per job in the ack note: `JOB: ours|external — log URL/run, version, error and base comparison`. An incomplete investigation stays pending.

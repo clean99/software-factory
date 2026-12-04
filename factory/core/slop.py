@@ -12,8 +12,10 @@ from factory.core.privacy import SECRET_PATTERNS, identity_markers
 from factory.util import CONFIG, git, run
 
 # Scheme libraries keep their suite as a sibling library named exactly test.sld (chibi-scheme: lib/srfi/41/test.sld).
+# A whole test/tests directory segment counts in any ASCII case (PolyML: Tests/Succeed/Test224.ML); re.I is not used,
+# since it would fold non-ASCII letters too and widen every other alternative.
 _TEST_PATH = re.compile(
-    r"(^|/)(__tests__|__mocks__|tests?|spec|e2e|fixtures?|integration[-_]tests?)/|\.(test|spec|stories)\.[a-z]+$|_test\.(go|py)$|(^|/)test_[^/]*\.py$"
+    r"(^|/)(__tests__|__mocks__|[Tt][Ee][Ss][Tt][Ss]?|spec|e2e|fixtures?|integration[-_]tests?)/|\.(test|spec|stories)\.[a-z]+$|_test\.(go|py)$|(^|/)test_[^/]*\.py$"
     r"|(^|/)test\.sld\Z"
 )
 # chibi's lib/chibi/test.sld is the (chibi test) framework that every suite imports, wherever a copy of it sits (also
