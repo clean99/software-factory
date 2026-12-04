@@ -611,10 +611,27 @@ def follow_prepared(item, events):
                 and item.file(result["source"]).stat().st_mtime_ns >= inputs_at)
 
 
+def settled_without_reply(item, data):
+    """A recorded no-reply disposition settles feedback only while the published head is unchanged."""
+    if data.get("reply_required") is not False or data.get("reply_file") or data.get("replies"):
+        return False
+    requests = data.get("requests") or []
+    if not isinstance(requests, list) or not requests or not all(
+            isinstance(r, dict) and r.get("request") and r.get("disposition") and r.get("evidence") for r in requests):
+        return False
+    try:
+        head = item.head_sha()
+    except (CommandError, OSError, KeyError):
+        return False
+    return bool(head) and data.get("head") == head == item.meta.get("pushed_head")
+
+
 def follow_replied(item, events):
     data = object_data(item.file("follow.json"))
     if not {e["key"] for e in events}.issubset(set(data.get("event_keys", []))):
         return False
+    if settled_without_reply(item, data):
+        return True
     replies = item.meta.get("replies", []) + item.meta.get("thread_replies", [])
     # Every destination must be posted; a failed or missing post keeps the feedback owed.
     return all(any(r.get("file") == name and r.get("url") and r.get("at")

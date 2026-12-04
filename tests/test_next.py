@@ -1132,6 +1132,33 @@ class NextActions(unittest.TestCase):
         write_json(self.ledger, [{**row, "status": "merged", "merged_at": self.clock.isoformat()}])
         self.assertIsNone(self.wave())
 
+    def test_no_reply_disposition_on_the_unchanged_published_head_settles_feedback(self):
+        OTHER = "b" * 40
+        item = self.item("notice", status="submitted", pr_url="https://github.com/o/r/pull/1", pushed_head=HEAD)
+        row = self.row(item=str(item.dir.relative_to(self.root)))
+        event = self.event("bot-comment", row)
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+        saved = {"head": HEAD, "event_keys": [event["key"]], "reply_file": None, "reply_only": True, "reply_required": False,
+                 "requests": [{"request": "install notice", "disposition": "informational-no-action", "evidence": ["receipt"]}]}
+        unsettled = ({"reply_required": None}, {"reply_file": "reply.md"}, {"head": OTHER}, {"event_keys": []},
+                     {"requests": []}, {"requests": [{"request": "install notice", "disposition": "no-action"}]})
+        for change in unsettled:
+            with self.subTest(change=change):
+                write_json(item.file("follow.json"), {**saved, **change})
+                self.assertFalse(nextaction.follow_replied(item, [event]))
+                self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+        item.meta["pushed_head"] = OTHER
+        item.save()
+        write_json(item.file("follow.json"), saved)
+        self.assertFalse(nextaction.follow_replied(item, [event]))
+        item.meta["pushed_head"] = HEAD
+        item.save()
+        self.assertTrue(nextaction.follow_replied(item, [event]))
+        self.assertIsNone(self.wave())
+        self.assertEqual(self.actions("ship") + self.actions("coordinator-review"), [])
+        self.event("maintainer-review", row, key="new-review")
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+
     def inline(self, row, comment_id, kind="community-inline", body="formatToParts aborts V8 for ksh"):
         return self.event(kind, row, key=f"{row['url']}#{kind}#{comment_id}",
                           detail={"text": f"COMMUNITY INLINE {row['url']} by bardrop", "body": body, "author_login": "bardrop",

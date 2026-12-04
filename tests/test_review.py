@@ -1220,6 +1220,28 @@ class ReviewProtocol(unittest.TestCase):
                                   (10, "review-started", {"head": HEAD}))
                 self.assertTrue(review.needs_takeover(self.item))
 
+    def test_follow_on_the_published_head_begins_a_new_review_cycle(self):
+        self.item.meta["review_budget_minutes"] = 5
+        events = ((20000, "review-started", {"head": HEAD}), (200, "follow-started", {"head": HEAD}),
+                  (100, "review-started", {"head": HEAD}))
+        for pushed, expected in ((HEAD, False), (None, True), (OLD, True)):
+            with self.subTest(pushed=pushed):
+                self.item.meta["pushed_head"] = pushed
+                current = self.cycle_events(*events)
+                os.utime(self.item.file("review.json"), (current - 10, current - 10))
+                self.assertEqual(review.needs_takeover(self.item), expected)
+        self.item.meta["pushed_head"] = HEAD
+        self.cycle_events((20000, "review-started", {"head": HEAD}), (200, "follow-started", {"head": OLD}),
+                          (100, "review-started", {"head": HEAD}))
+        self.assertTrue(review.needs_takeover(self.item))
+        current = self.cycle_events((20000, "review-started", {"head": HEAD}), (200, "follow-started", {"head": HEAD}),
+                                    (100, "follow-started", {"head": HEAD}))
+        self.assertFalse(review.needs_takeover(self.item))
+        current = self.cycle_events((20000, "review-started", {"head": HEAD}), (2000, "follow-started", {"head": HEAD}),
+                                    (1000, "review-started", {"head": HEAD}))
+        self.item.file("review.json").unlink()
+        self.assertTrue(review.needs_takeover(self.item))
+
     def test_record_round_records_a_timeline_cycle_boundary(self):
         self.review["verdict"] = "fix-needed"
         self.save()

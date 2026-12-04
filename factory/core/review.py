@@ -612,6 +612,9 @@ def _review_start(item):
             start = None
         elif event == "takeover-decided" and row.get("head") == head and _text(row.get("decision")):
             cycle, start = (head, cycle[1]), None
+        elif event == "follow-started" and row.get("head") == head and item.meta.get("pushed_head") == head:
+            # Feedback on the published head is a new review occasion, not a continuation of the pre-publication review.
+            cycle, start = (head, cycle[1]), None
         elif event == "review-started":
             identity = (row["head"], row.get("failed_rounds", cycle[1]))
             if identity != cycle:

@@ -77,9 +77,10 @@ RULES = {
 }
 
 
-AI = r"(?:(?<![A-Za-z0-9])AI(?![A-Za-z0-9])|\bLLMs?\b|artificial intelligence|large language models?|ChatGPT|Copilot|Claude|Codex|Cursor|automated (?:agents?|contributions?|pull requests?))"
+AI = r"(?:(?<![A-Za-z0-9])AI(?![A-Za-z0-9])|\bLLMs?\b|artificial intelligence|large language models?|ChatGPT|Copilot|Claude|Codex|Cursor|automated (?:agents?|contributions?|pull requests?)|autonomous (?:AI )?agents?)"
 AI_BAN = re.compile(
     rf"\b(?:do not|don't|won't|will not|never|not)\s+(?:accept|allow|merge|review|submit|use)\b[^.\n]{{0,140}}{AI}"
+    rf"|\b(?:do not|don't|never)\s+(?:open|send|create|file|raise)\s+(?:a\s+|any\s+)?(?:pull requests?|PRs?)\b[^.\n]{{0,140}}{AI}"
     rf"|\bno\s+(?:{AI}|(?:part|portion|use|usage|contributions?|code)\b[^.\n]{{0,140}}{AI})"
     rf"|\b(?:ban\w*|prohibit\w*|forbid\w*|reject\w*|declin\w*|refus\w*|refrain from)\b[^.\n]{{0,140}}{AI}"
     rf"|{AI}[^.\n]{{0,140}}\b(?:not (?:currently )?(?:accepted|allowed|permitted|welcome|used)|do not accept|don't accept|banned|prohibited|forbidden|will be closed|rejected|declined)\b"
