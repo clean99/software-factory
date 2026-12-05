@@ -25,6 +25,8 @@ REPRO = re.compile(r"https?://(?:www\.)?(?:stackblitz\.com|codesandbox\.io|codep
 FAMILY = re.compile(r"^(?:adapters?|providers?|plugins?|parsers?|converters?|resolvers?)$", re.I)
 REF = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)|(?<![\w/])([\w.-]+/[\w.-]+)#(\d+)", re.I)
 LOCAL_REF = re.compile(r"(?<![\w/#])#([1-9]\d*)\b")
+# Budget overflows keep the cursor, so another scan reads the same oversized delta and fails the same way.
+OVERFLOW = re.compile(r"exceeds? the \d+-(?:result|file) budget; cursor retained$")
 REFERENCE_KEY = re.compile(r"(?:^|_)(?:pr|prs|issue|issues|number|numbers|related)(?:_|$)")
 MAX_DIRECTORIES = 30
 QUERY = """query($merged:String!,$issues:String!,$own:String!){
@@ -307,17 +309,22 @@ def scan(repo, since, until, known):
             "sibling_directories_omitted": max(0, len(targets) - MAX_DIRECTORIES) if fixes else 0}
 
 
-def run(repos=None, since=None, dry_run=False):
-    until = now().replace(microsecond=0)
-    override = timestamp(since) if since else None
-    if override and override >= until:
-        raise ValueError("--since must be before the scan start")
+def shortlist():
+    """The watched repositories: lines/oss/watch.json when it lists any, otherwise every lane in depth order."""
     watchlist = read_json(ROOT / "lines" / "oss" / "watch.json")
     if isinstance(watchlist, dict):
         watchlist = watchlist.get("repos")
     if not watchlist:
         watchlist = [{"repo": repo, "tier": 1} for repo in lanes.order()]
-    watchlist = [{"tier": 1, **({"repo": entry} if isinstance(entry, str) else entry)} for entry in watchlist]
+    return [{"tier": 1, **({"repo": entry} if isinstance(entry, str) else entry)} for entry in watchlist]
+
+
+def run(repos=None, since=None, dry_run=False):
+    until = now().replace(microsecond=0)
+    override = timestamp(since) if since else None
+    if override and override >= until:
+        raise ValueError("--since must be before the scan start")
+    watchlist = shortlist()
     selected = {repo.lower() for repo in repos or []}
     available = {entry["repo"].lower() for entry in watchlist}
     if selected - available:
@@ -360,6 +367,11 @@ def run(repos=None, since=None, dry_run=False):
             write_json(temporary, current)
             temporary.replace(state_path)
     return report
+
+
+def rerun_needed(row):
+    """Whether a scanned repository's failure can clear on another scan: rate limits and timeouts can, overflows cannot."""
+    return row.get("status") != "ok" and not OVERFLOW.search(row.get("error") or "")
 
 
 def summary(report):

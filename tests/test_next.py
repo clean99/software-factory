@@ -114,7 +114,7 @@ class NextActions(unittest.TestCase):
                    patch.dict(CONFIG, {"runs_dir": str(self.runs), "ledger_file": str(self.ledger), "repos_dir": str(self.root / "repos"),
                                       "limits": {**CONFIG["limits"], "review_budget_minutes": 120}}),
                    patch.object(nextaction, "ROOT", self.root), patch.object(shiftlock, "ROOT", self.root),
-                   patch.object(nextaction.clean, "ROOT", self.root),
+                   patch.object(nextaction.clean, "ROOT", self.root), patch.object(nextaction.watch, "ROOT", self.root),
                    patch.object(profile_readme, "ROOT", self.root),
                    patch.object(profile_readme, "gh_json", side_effect=AssertionError("no profile network lookup")),
                    patch.object(nextaction, "now", side_effect=lambda: self.clock),
@@ -954,9 +954,36 @@ class NextActions(unittest.TestCase):
             failed = {"at": (self.clock + dt.timedelta(minutes=1)).isoformat(), "dry_run": False,
                       "repos": [{"repo": "o/depth", "status": "error", "error": "GitHub rate limit"}]}
             write_json(folder / "failed.json", failed)
-            self.assertIn("bin/factory watch", self.actions("wave")[0]["commands"], "a failed scan runs again")
+            self.assertIn("bin/factory watch --repo o/depth", self.actions("wave")[0]["commands"], "a failed scan runs again")
             write_json(folder / "after.json", {**failed, "repos": [{"repo": "o/depth", "status": "ok"}]})
             self.assertNotIn("bin/factory watch", self.actions("wave")[0]["commands"])
+
+    def test_watch_budget_overflow_does_not_rerun_the_scan(self):
+        # A busy repository whose delta exceeds the scan's result budget fails the same way on every rerun, because its
+        # cursor is retained; rerunning the whole shortlist for it only spends the shared GraphQL quota (2026-12-05).
+        self.lanes = ["o/depth"]
+        self.exploration = ["o/busy", "o/files", "o/late"]
+        with patch.dict(os.environ, {shiftlock.RUN_STARTED: self.clock.isoformat()}):
+            folder = self.runs / self.clock.date().isoformat() / "watch"
+            folder.mkdir(parents=True)
+            scan = {"at": (self.clock + dt.timedelta(minutes=1)).isoformat(), "dry_run": False,
+                    "repos": [{"repo": "o/depth", "status": "ok"},
+                              {"repo": "o/busy", "status": "error", "error": "watch merged exceeds the 100-result budget; cursor retained"},
+                              {"repo": "o/files", "status": "error", "error": "watch PR #7 exceeds the 100-file budget; cursor retained"}]}
+            write_json(folder / "overflow.json", scan)
+            self.assertNotIn("bin/factory watch", self.actions("wave")[0]["commands"])
+            limited = {**scan, "repos": scan["repos"] + [{"repo": "o/late", "status": "error", "error": "GitHub rate limit: graphql reads pause"}]}
+            write_json(folder / "overflow.json", limited)
+            self.assertIn("bin/factory watch --repo o/late", self.actions("wave")[0]["commands"],
+                          "only the rate-limited repository is scanned again")
+            write_json(folder / "rest.json", {**scan, "repos": [{"repo": "o/late", "status": "ok"}]})
+            self.assertNotIn("bin/factory watch --repo o/late", self.actions("wave")[0]["commands"],
+                             "reads across this shift's scans add up")
+            self.assertFalse(any(text.startswith("bin/factory watch") for text in self.actions("wave")[0]["commands"]))
+            write_json(folder / "rest.json", {**scan, "repos": [{"repo": "o/late", "status": "error", "error": "read timed out"}]})
+            self.exploration = ["o/busy", "o/files"]
+            self.assertFalse(any(text.startswith("bin/factory watch") for text in self.actions("wave")[0]["commands"]),
+                             "a repository that left the watch list is no longer owed a read")
 
     def test_unresponsive_ledger_history_skips_only_that_repository_scout(self):
         self.lanes = ["o/silent", "o/active"]

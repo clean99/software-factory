@@ -118,6 +118,7 @@ class Watch(unittest.TestCase):
         self.gh.side_effect = fail_one
         report = watch.run()
         self.assertEqual([row["status"] for row in report["repos"]], ["error", "ok"])
+        self.assertEqual([watch.rerun_needed(row) for row in report["repos"]], [True, False], "a timeout can clear on a rerun")
         self.assertEqual(read_json(self.state), {"o/r": OLD, "o/s": iso(AT)})
         self.assertIn("ERROR read timed out", watch.summary(report)[0])
 
@@ -209,6 +210,7 @@ class Watch(unittest.TestCase):
         self.search["merged"]["pageInfo"]["hasNextPage"] = True
         report = watch.run(repos=["o/r"])
         self.assertEqual(report["repos"][0]["status"], "error")
+        self.assertFalse(watch.rerun_needed(report["repos"][0]), "an overflow fails the same way on every rerun")
         self.assertFalse(self.state.exists())
         self.assertEqual(self.gh.call_count, 1)
 
@@ -217,6 +219,7 @@ class Watch(unittest.TestCase):
         self.comments = [comment(1)] * 101
         report = watch.run(repos=["o/r"])
         self.assertIn("100-result budget", report["repos"][0]["error"])
+        self.assertFalse(watch.rerun_needed(report["repos"][0]))
         self.assertFalse(self.state.exists())
 
     def test_old_comment_history_does_not_count_as_delta_overflow(self):
@@ -248,6 +251,7 @@ class Watch(unittest.TestCase):
         self.gh.side_effect = truncate_files
         report = watch.run(repos=["o/r"])
         self.assertIn("100-file budget", report["repos"][0]["error"])
+        self.assertFalse(watch.rerun_needed(report["repos"][0]))
         self.assertFalse(self.state.exists())
 
     def test_report_write_failure_does_not_advance_cursor(self):
@@ -434,12 +438,14 @@ class Watch(unittest.TestCase):
                         self.own[0][field] = thread
                 report = watch.run(repos=["o/r"])
                 self.assertEqual(report["repos"][0]["status"], "error")
+                self.assertFalse(watch.rerun_needed(report["repos"][0]))
                 self.assertFalse(self.state.exists())
 
     def test_reference_overflow_keeps_cursor(self):
         self.issues = [node(1, issue=True, references={"nodes": [], "pageInfo": {"hasPreviousPage": True}})]
         report = watch.run(repos=["o/r"])
         self.assertEqual(report["repos"][0]["status"], "error")
+        self.assertFalse(watch.rerun_needed(report["repos"][0]))
         self.assertFalse(self.state.exists())
 
     def test_default_watchlist_comes_from_depth_order(self):

@@ -14,7 +14,7 @@ import sys
 from factory.core import clean, clones, ledger, lessons, metrics, metrics_history, review, shiftlock, verdicts
 from factory.core.commit import LIMIT, LOG_POLICY
 from factory.core.repos import canonical
-from factory.oss import followup, lanes, plan, profile_readme, sync
+from factory.oss import followup, lanes, plan, profile_readme, sync, watch
 from factory.util import CONFIG, ROOT, CommandError, Item, iso, now, parse_iso, path_from_config, read_json, run, write_json
 
 ZONE = dt.timezone(dt.timedelta(hours=8))
@@ -532,18 +532,27 @@ def owner_count():
     return count
 
 
-def watched_since(start):
-    """Whether a real watch scan, the shortlist's delta scan for new and updated issues and PRs, ran since start and
-    read every repository it covered; a scan with a failed repository (a rate limit, say) is run again."""
+def unread_since(start):
+    """Watched repositories still owed a read since start, or None when no real scan ran since start. A repository
+    counts as read once any scan since then read it; a rate limit or timeout leaves it owed, so the next scan covers only
+    the remainder. A result-budget overflow keeps its cursor and would fail the same way on every rerun, so it counts as
+    read. A repository that has left the watch list since is no longer owed."""
+    seen, read, scanned = set(), set(), False
     for path in path_from_config("runs_dir").glob("*/watch/*.json"):
         try:
             data = read_json(path) or {}
-            if (not data.get("dry_run") and parse_iso(data["at"]) >= start and data["repos"]
-                    and all(row["status"] == "ok" for row in data["repos"])):
-                return True
+            if data.get("dry_run") or parse_iso(data["at"]) < start or not data["repos"]:
+                continue
+            rows = {row["repo"]: watch.rerun_needed(row) for row in data["repos"]}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    return False
+        scanned = True
+        seen.update(rows)
+        read.update(repo for repo, owed in rows.items() if not owed)
+    if not scanned:
+        return None
+    watched = {entry["repo"].lower() for entry in watch.shortlist()}
+    return sorted(repo for repo in seen - read if repo.lower() in watched)
 
 
 def report_line(rows=None, at=None):
@@ -1366,9 +1375,18 @@ def actions(observe=True, include_release=True):
                 "run": run_name, "tasks": tasks}
         renew = command("lock", "renew", "--owner", lock["owner"] if lock else "<owner>", "--generation", lock["generation"] if lock else "<generation from shift start>", "--ttl-hours", 8)
         cmds = [renew]
-        if any(t["role"] == "scout" for t in tasks) and not watched_since(start):
-            # The opportunity layer (2026-11-22): one bounded delta scan of the shortlist per shift feeds the scouts.
-            cmds += [command("watch"), "Scouts start from their repository's candidates in the newest runs/<date>/watch/ report."]
+        # The opportunity layer (2026-11-22): one bounded delta scan of the shortlist per shift feeds the scouts.
+        # A rerun reads only the repositories an earlier scan this shift could not, so a quota pause partway through
+        # never sends the whole shortlist through GraphQL again.
+        unread = unread_since(start) if any(t["role"] == "scout" for t in tasks) else []
+        if unread is None:
+            scan = command("watch")
+        elif unread:
+            scan = command("watch", *[part for repo in unread for part in ("--repo", repo)])
+        else:
+            scan = None
+        if scan:
+            cmds += [scan, "Scouts start from their repository's candidates in the newest runs/<date>/watch/ report."]
         cmds += [f"Call Workflow with scriptPath {ROOT / 'schedule/oss-wave.js'} and the following args:", json.dumps(args, ensure_ascii=False)]
         for target in sorted({t["item"] for t in tasks if t.get("item")}):
             cmds.append(command("provenance", "--item", target, "--transcripts", "<transcript dir>"))
