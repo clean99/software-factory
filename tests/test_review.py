@@ -536,6 +536,39 @@ class ReviewProtocol(unittest.TestCase):
             self.assertProblem("coordinator", "rerun-adjudication.isolated_pass")
             self.assertProblem("coordinator", "verdict: fix-needed")
 
+    def test_adjudication_accepts_a_shell_wrapped_regression_command(self):
+        # A redgreen.json command with shell operators is recorded as `bash -c '<command>'`, as test receipts are.
+        command = "python -m unittest tests.test_parser || exit 1"
+        shell = ["bash", "-c", command]
+        self.item.meta.update(test_cmd=command, required_checks=[{"label": "regression", "argv": shell, "cwd": "."}])
+        self.write("item.json", self.item.meta)
+        self.write("redgreen.json", {"cmd": command, "cwd": ".", "head_sha": HEAD, "ok": True})
+        for rid in ("test", "test-rerun"):
+            self.store[rid]["argv"] = shell
+        self.adjudicate()
+        self.assertEqual(self.problems("coordinator"), [])
+        # The isolation must still set exactly the named variables.
+        for argv in (["env", "REGISTRY_URL=http://127.0.0.1:18950/r", "EXTRA=1", *shell],
+                     ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", "bash", "-c", "true"]):
+            self.store["regression-red"]["argv"] = self.store["regression-green"]["argv"] = argv
+            self.assertProblem("coordinator", "regression_red and regression_green")
+
+    def test_isolated_pass_keeps_an_empty_probe_argument(self):
+        self.adjudicate()
+        probe = ["bash", "run-probe.sh", "probe.ts", ""]
+        self.receipt("probe", probe)
+        self.receipt("probe-rerun", probe, rerun_of="probe", exit=1, match={"exit": False, "output": False})
+        self.receipt("probe-pass", probe, rerun_of="probe", match={"exit": True, "output": True})
+        self.coordinator["reruns"] += ["probe-rerun", "probe-pass"]
+        self.adjudication["reruns"].append("probe-rerun")
+        self.adjudication["isolated_pass"] = ["isolated-pass", "probe-isolated"]
+        self.write(review.ADJUDICATION, self.adjudication)
+        with patch.object(review, "_review_ids", return_value=["test", "probe"]):
+            self.receipt("probe-isolated", ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", *probe[:-1]])
+            self.assertProblem("coordinator", "isolated_pass: the command of probe-rerun")
+            self.receipt("probe-isolated", ["env", "REGISTRY_URL=http://127.0.0.1:18950/r", *probe])
+            self.assertEqual(self.problems("coordinator"), [])
+
     def test_adjudication_cannot_come_from_the_coordinator_or_the_implementer(self):
         self.adjudicate(reviewer="Coordinator Lead")
         self.assertProblem("coordinator", "the coordinator cannot adjudicate its own reruns")

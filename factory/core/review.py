@@ -302,8 +302,9 @@ def _review_ids(data):
 
 
 def _env_split(argv):
-    """The variables an `env` prefix sets and the command it runs."""
-    if not _argv(argv):
+    """The variables an `env` prefix sets and the command it runs. An empty argument, such as a probe's omitted
+    optional config, is still part of the command; only a missing command or a non-string argument is rejected."""
+    if not (isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv) and _text(argv[0])):
         return {}, []
     index = 1 if argv[0] == "env" else 0
     start = index
@@ -318,6 +319,18 @@ def _isolated(receipt, like_argv, names):
     like_env, like_command = _env_split(like_argv)
     changed = {name for name, value in env.items() if like_env.get(name) != value}
     return bool(command) and command == like_command and set(like_env) <= set(env) and changed == set(names)
+
+
+def _isolated_regression(receipt, command, names):
+    """Whether receipt ran the redgreen.json command text with exactly the named variables set by an `env` prefix.
+    The command may be recorded as its own argv or, like the test receipts, as `bash -c '<command>'`."""
+    try:
+        if _isolated(receipt, shlex.split(command), names):
+            return True
+    except ValueError:
+        pass
+    env, run = _env_split(receipt.get("argv"))
+    return bool(run) and set(env) == set(names) and receipts.command_matches(run, command)
 
 
 def _ancestor(item, sha, head):
@@ -385,12 +398,12 @@ def adjudicated_reruns(item, head, mismatched, coordinator, problems):
     if red is not None and green is not None:
         try:
             command, _ = receipts.redgreen_command(item)
-            regression = shlex.split(receipts.scrub_home(command))
+            regression = receipts.scrub_home(command)
         except (OSError, ValueError, CommandError):
-            regression = []
+            regression = ""
         red_exit = red.get("exit")
         if (type(red_exit) is not int or red_exit <= 0 or green.get("exit") != 0 or red.get("argv") != green.get("argv")
-                or red.get("cwd") != green.get("cwd") or not _isolated(green, regression, names)):
+                or red.get("cwd") != green.get("cwd") or not regression or not _isolated_regression(green, regression, names)):
             found.append(f"Add {name}.regression_red and regression_green: the redgreen.json command under the isolation "
                          "variables, failing without the fix and passing at the head.")
     problems.extend(found)
