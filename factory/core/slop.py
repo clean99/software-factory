@@ -4,6 +4,7 @@ Each rule encodes a concrete reason maintainers reject or distrust a PR. Hard ru
 gate; soft rules warn and fail only when they pile up.
 """
 import io
+import pathlib
 import re
 import tokenize
 
@@ -206,25 +207,125 @@ def go_assertions(text):
     return re.compile(ASSERTION.pattern + rf"|\bt\.(?:Fatal|Error)f?\s*\(|\b(?:{names})\.(?:{methods})f?\s*\(")
 
 
-def weak_tests(files):
+RUST_NON_CODE = re.compile(r'//[^\n]*|/\*|(?:br|cr|r)(#*)"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', re.S)
+RUST_FUNCTION = re.compile(r"\bfn\s+([A-Za-z_]\w*)\s*(?:<[^{};]*>)?\s*\([^{};]*\)[^{};]*\{")
+RUST_CALL = re.compile(r"(?<![\w.:])([A-Za-z_]\w*)\s*\(")
+RUST_ASSERTION = re.compile(r"\b(?:assert\w*|panic)\s*!\s*[(\[{]")
+
+
+def rust_code(text):
+    """Mask literals and nested comments, preserving newlines and brace positions."""
+    at, parts = 0, []
+    while match := RUST_NON_CODE.search(text, at):
+        start, end = match.span()
+        if match[0] == "/*":
+            depth = 1
+            while depth and end < len(text):
+                token = re.search(r"/\*|\*/", text[end:])
+                if not token:
+                    end = len(text)
+                    break
+                depth += 1 if token[0] == "/*" else -1
+                end += token.end()
+        elif match.group(1) is not None:
+            closing = '"' + match.group(1)
+            close = text.find(closing, end)
+            end = len(text) if close < 0 else close + len(closing)
+        parts.extend((text[at:start], re.sub(r"[^\n]", " ", text[start:end])))
+        at = end
+    return "".join(parts) + text[at:]
+
+
+def rust_functions(code):
+    """Read free-function bodies only; nested modules, methods and declarations are not helpers."""
+    at = depth = 0
+    for token in re.finditer(RUST_FUNCTION.pattern + r"|[{}]", code):
+        if token.start() < at:
+            continue
+        if token.group(1) and depth == 0:
+            end, braces = token.end(), 1
+            for brace in re.finditer(r"[{}]", code[end:]):
+                braces += 1 if brace[0] == "{" else -1
+                if braces == 0:
+                    at = end + brace.end()
+                    yield token.group(1), code[end:at - 1]
+                    break
+        elif token[0] == "}":
+            depth -= 1
+        else:
+            depth += 1
+
+
+def rust_asserting_helpers(sources):
+    bodies, duplicates = {}, set()
+    for source in sources:
+        for name, body in rust_functions(rust_code(source)):
+            if name in bodies:
+                duplicates.add(name)
+            bodies[name] = body
+    # Do not credit uncalled nested definitions or ambiguous names.
+    bodies = {name: body for name, body in bodies.items()
+              if name not in duplicates and not re.search(r"\bfn\b|\bmacro_rules\s*!", body)}
+    asserting = {name for name, body in bodies.items() if RUST_ASSERTION.search(body)}
+    calls = {name: set(RUST_CALL.findall(body)) for name, body in bodies.items()}
+    while expanded := {name for name, called in calls.items() if called & asserting} - asserting:
+        asserting |= expanded
+    return asserting
+
+
+def rust_helper_sources(clone, ref, path, cache):
+    """Use only the scanned ref's file and ancestor test modules, never sibling crates or dirty files."""
+    def read(candidate):
+        name = str(candidate)
+        if name not in cache:
+            proc = run(["git", "-C", str(clone), "show", f"{ref}:{name}"], check=False)
+            cache[name] = proc.stdout if proc.returncode == 0 else ""
+        return cache[name]
+
+    file = pathlib.PurePosixPath(path)
+    sources = [read(file)]
+    for parent in file.parents:
+        if read(parent / "Cargo.toml"):
+            break
+        module = parent / "mod.rs"
+        if module != file:
+            sources.append(read(module))
+        if parent.name.lower() in {"test", "tests"}:
+            break
+    return sources
+
+
+def weak_tests(files, *, clone=None, ref="HEAD"):
     """New tests that cannot fail for the right reason: no assertion, or only existence checks."""
-    out = []
+    out, rust_sources = [], {}
     for path, d in files.items():
         if not TEST_PATH.search(path) or SNAPSHOT_PATH.search(path):
             continue
-        added = "\n".join(d["added"])
+        added = source = "\n".join(d["added"])
         is_rust, is_go = path.endswith(".rs"), path.endswith(".go")
+        if is_rust:
+            added = rust_code(added)
         pattern = RUST_TEST if is_rust else GO_TEST if is_go else TEST_BLOCK
         matches = list(pattern.finditer(added))
         if not matches:
             continue
         assertion = go_assertions(added) if is_go else ASSERTION
+        if is_rust:
+            sources = rust_helper_sources(clone, ref, path, rust_sources) if clone else [source]
+            helpers = rust_asserting_helpers(sources)
+            pattern = ASSERTION.pattern + "|" + RUST_ASSERTION.pattern
+            if helpers:
+                names = "|".join(re.escape(name) for name in sorted(helpers))
+                pattern += rf"|(?<![\w.:])(?:{names})\s*\("
+            assertion = re.compile(pattern)
         blocks = [added]
         if is_rust or is_go:
             blocks = [added[m.end():matches[i + 1].start() if i + 1 < len(matches) else len(added)] for i, m in enumerate(matches)]
         for block in blocks:
-            if is_rust and re.search(r"#\[\s*should_panic\b", block):
-                continue
+            if is_rust:
+                if re.search(r"#\[\s*should_panic\b", block):
+                    continue
+                block = next(rust_functions(block), (None, block))[1]
             if not assertion.search(block):
                 out.append(f"{path}: new test cases without any assertion")
                 continue
@@ -372,7 +473,7 @@ def check(item):
             if is_test and re.search(r"\b(it|test|describe)(?:\s*\.\s*\w+)*?\s*\.\s*only\s*(?:\(|\.)|\b(fit|fdescribe)\s*(?:\(|\.)", line):
                 fails.append(f"{path}: focused test left in: {s[:100]}")
 
-    weak = weak_tests(files)
+    weak = weak_tests(files, clone=clone, ref=branch)
     stats["weak_test_files"] = len(weak)
     fails.extend(weak)
 

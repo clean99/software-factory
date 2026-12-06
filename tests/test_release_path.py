@@ -325,6 +325,36 @@ class SubmitPreview(ReleaseCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["body"], "Fixes #2\n", "no upstream disclosure rule, so no factory footer")
 
+    def test_model_disclosure_passes_gate_preview_and_rechecks_body_edit_provenance(self):
+        from factory.core import publication
+        self.prs.clear()
+        flags, formats = policy.automation_rules({"AGENTS.md": "Disclose AI model and reasoning effort."})
+        write_json(self.item.file("policy.json"), {"version": policy.VERSION, "at": iso(),
+                                                  "flags": flags, "disclosure_formats": formats})
+        rows = [{"role": "implement", "model": "model-v1", "effort": "high"}]
+        write_json(self.item.file("provenance.json"), rows)
+        before = self.item.file("pr.md").read_bytes()
+        report, _ = gate.run(self.item, mode="prepare")
+        self.assertTrue(self.row(report, "AI disclosure prepared")["ok"], report.text())
+        result = submit.run(self.item, dry_run=True)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("model-v1 (implement, effort high)", result["body"])
+        self.assertEqual(self.item.file("pr.md").read_bytes(), before)
+        self.process.assert_not_called()
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        outgoing = self.root / "body.txt"
+        outgoing.write_text(result["body"])
+        args = ["pr", "edit", URL, "--body-file", str(outgoing)]
+        with patch.object(publication, "gh_json", return_value={"headRefOid": HEAD, "createdAt": self.created_at}):
+            with patch.object(publication, "release_gate", return_value=[]):
+                self.assertEqual(publication.gh_release(args, self.clone, self.folder), [])
+            def refresh(*args):
+                write_json(self.item.file("provenance.json"), [{**rows[0], "effort": "low"}])
+                return []
+            with patch.object(publication, "release_gate", side_effect=refresh):
+                self.assertTrue(publication.gh_release(args, self.clone, self.folder))
+
     def test_body_edits_keep_disclosure_only_for_post_cutoff_prs(self):
         from factory.core import publication
         outgoing = self.root / "body.txt"

@@ -109,6 +109,40 @@ class Body(unittest.TestCase):
 
     REQUIRED = "Please disclose AI usage in your PR."
 
+    MODELS = ("Disclose AI usage - Contributors must disclose when AI tools were used and include "
+              "the model name, version, and reasoning effort level in issues and PRs to reduce maintainer fatigue. "
+              "If the exact model or reasoning effort level is unavailable, state that rather than guessing.")
+
+    def test_models_render_distinct_roles_efforts_and_ids_deterministically(self):
+        rows = [{"role": "review", "agent": "second", "model": "model-b-v2"},
+                {"role": "implement", "agent": "first", "model": "model-a-v1", "effort": "high"},
+                {"role": "implement", "agent": "retry", "model": "model-a-v1", "effort": "high"},
+                {"role": "review", "agent": "third", "model": "model-a-v1", "effort": "low"}]
+        scanned = rules(self.MODELS, "AGENTS.md")
+        body = disclosure.new_pr_body("Fixes #7\n", scanned, at=DATE, provenance=rows)
+        expected = ("Fixes #7\n\nAI disclosure: prepared by an automated contribution pipeline "
+                    "(https://github.com/example/factory); models: model-a-v1 (implement, effort high; "
+                    "review, effort low), model-b-v2 (review, reasoning effort not recorded).\n")
+        self.assertEqual(body, expected)
+        self.assertEqual(disclosure.new_pr_body(body, scanned, at=DATE, provenance=rows), body)
+        self.assertEqual(disclosure.new_pr_body("Fixes #7\n", scanned, at=DATE,
+                                              provenance=list(reversed(rows))), body)
+        self.assertEqual(disclosure.existing_pr_body("Fixes #7\n", scanned, DATE.isoformat(),
+                                                    provenance=rows), body)
+        self.assertEqual(disclosure.existing_pr_body("Fixes #7\n", scanned, "2026-11-19T00:00:00Z"),
+                         "Fixes #7\n")
+
+    def test_models_refuse_without_provenance_and_preserve_attestation_guards(self):
+        for rows in (None, [], [{"role": "implement", "model": ""}]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "provenance"):
+                disclosure.new_pr_body("Fixes #7\n", rules(self.MODELS), at=DATE, provenance=rows)
+        for word in ("human", "personally", "manually"):
+            scanned = {"flags": {}, "disclosure_formats": [
+                {"kind": "models", "text": f"Disclose the model and confirm {word} review."}]}
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, "human attestation"):
+                disclosure.new_pr_body("Fixes #7\n", scanned, at=DATE,
+                                       provenance=[{"role": "implement", "model": "model-v1"}])
+
     def test_no_rule_adds_no_footer_and_rerendering_never_restores_it(self):
         self.assertEqual(self.render(), "Fixes #7\n")
         footed = "Fixes #7\n\n" + disclosure.default_line() + "\n"

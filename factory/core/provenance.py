@@ -261,12 +261,15 @@ def collect(item, transcripts, diagnostics=None):
                                  "role": role, "reason": reason})
                 return
             found["item_segments"] += 1
-            for model in models:
-                key = (role, identity, model)
+            for model, effort in models:
+                key = (role, identity, model, effort)
                 if key in seen:
                     continue
                 seen.add(key)
-                result.append(dict(zip(("role", "agent", "model"), key)))
+                entry = {"role": role, "agent": identity, "model": model}
+                if effort:
+                    entry["effort"] = effort
+                result.append(entry)
 
         with path.open(errors="replace") as stream:
             for line in stream:
@@ -338,7 +341,8 @@ def collect(item, transcripts, diagnostics=None):
                         if _new_call(block):
                             new_calls.add(block.get("id"))
                     if isinstance(model, str) and model:
-                        models.append(model)
+                        effort = row.get("effort")
+                        models.append((model, effort.strip() if isinstance(effort, str) else ""))
                 if scout and _target_matches(target, item):
                     if kind == "tool":
                         outputs = [message]

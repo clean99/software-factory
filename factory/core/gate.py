@@ -347,7 +347,8 @@ def oss_checks(item, rep):
         from factory.core.slop import parse_pr_md
 
         try:
-            new_pr_body(parse_pr_md(item.file("pr.md").read_text())[1], p)
+            new_pr_body(parse_pr_md(item.file("pr.md").read_text())[1], p,
+                        provenance=read_json(item.file("provenance.json"), []))
             problem = ""
         except (OSError, ValueError) as error:
             problem = str(error)

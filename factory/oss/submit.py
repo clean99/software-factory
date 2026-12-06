@@ -302,7 +302,8 @@ def _run(item, dry_run=False, draft=False):
 
     title, body = parse_pr_md(text.decode("utf-8"))
     try:
-        body = disclosure.new_pr_body(body, read_json(item.file("policy.json")) or {})
+        body = disclosure.new_pr_body(body, read_json(item.file("policy.json")) or {},
+                                      provenance=read_json(item.file("provenance.json"), []))
     except ValueError as error:
         return {"ok": False, "reason": str(error)}
     _, _, context = publication.context(item.dir)

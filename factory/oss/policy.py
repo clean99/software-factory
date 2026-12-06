@@ -11,7 +11,7 @@ import re
 from factory.oss import community, records
 from factory.util import CONFIG, ROOT, CommandError, gh_json, iso, parse_iso, read_json, write_json
 
-VERSION = 12
+VERSION = 13
 
 FILES = [
     "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst",
@@ -89,7 +89,11 @@ AI_RESTRICTION = re.compile(
     rf"{AI}[^.\n]{{0,180}}\b(?:discouraged|restricted|prior (?:approval|permission)|explicit (?:approval|permission)|only (?:for|to|if|when|be used|used)|must (?:obtain|get|seek|be approved)|human (?:oversight|review)|reviewed by (?:a )?human)\b"
     rf"|\b(?:discourage\w*|restrict\w*|prior approval|explicit permission|human review)[^.\n]{{0,140}}{AI}"
     rf"|{AI}[^.\n]{{0,100}}\b(?:requires?|needs?)[^.\n]{{0,40}}\b(?:approval|permission)\b", re.I)
-FORMAT = re.compile(r"last line|final line|checkbox|section|following format|exact(?:ly)? (?:text|wording)|trailer|footer|`|\b(?:model|version|prompts?|tools?|extent|scope)\b", re.I)
+FORMAT = re.compile(r"last line|final line|checkbox|section|following format|exact(?:ly)? (?:text|wording)|trailer|footer|`|\b(?:models?|versions?|prompts?|tools?|extent|scope|reasoning effort)\b", re.I)
+MODEL_FIELDS = {"model": r"\bmodels?\b", "version": r"\bversions?\b", "effort": r"\breasoning effort\b"}
+MODEL_EXTRA_FORMAT = re.compile(
+    r"<[^>]+>|\{[^}]+\}|[`\"“]|\b(?:last line|final line|checkbox|section|format|exact(?:ly)? (?:text|wording)"
+    r"|trailer|footer|prompts?|extent|scope)\b", re.I)
 DISCLOSE = re.compile(
     r"^(?:[-*] )?(?:please )?(?:disclos\w*|declar\w*|indicat\w*|mention|state|include|write|use|add|label|specify|list)\b"
     r"|\b(?:must|should|required to)\s+(?:be |clearly )?(?:disclos\w*|declar\w*|indicat\w*|mention|state|include|write|use|add|label|specify|list)\b"
@@ -167,8 +171,8 @@ def states_rule(pattern, clause):
 def automation_rules(texts):
     """Quote restrictions and bind each supported format to its own instruction.
 
-    Only simple generic declarations are renderable. A heading or checkbox never
-    satisfies a separate instruction to supply models, prompts or other details.
+    Generic declarations and recorded model details are renderable. A heading or
+    checkbox never satisfies a separate instruction to supply other details.
     """
     flags, formats = {}, []
     for path, text in texts.items():
@@ -207,6 +211,10 @@ def automation_rules(texts):
                     continue
                 rule = f"{source}: {clause}"
                 flags.setdefault("ai_disclosure_format", []).append(rule)
+                fields = [field for field, pattern in MODEL_FIELDS.items() if re.search(pattern, clause, re.I)]
+                if fields and not MODEL_EXTRA_FORMAT.search(clause):
+                    formats.append({"kind": "models", "text": clause, "source": source, "rule": rule, "fields": fields})
+                    continue
                 if re.search(r"<[^>]+>|\{[^}]+\}|\b(?:model|version|prompts?|tool)\b", clause, re.I):
                     continue
                 for literal in re.findall(r"`([^`\n]+)`|[\"“]([^\"”\n]+)[\"”]", clause):

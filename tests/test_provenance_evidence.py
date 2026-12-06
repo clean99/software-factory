@@ -29,6 +29,28 @@ class ProvenanceEvidence(unittest.TestCase):
         result = provenance.collect(self.item, self.directory, diagnostics)
         return result, diagnostics["rejected"]
 
+    def test_effort_belongs_to_observed_model_and_assignment_segment(self):
+        rows = [
+            {"message": {"role": "user", "content": f"role=implement item={self.itemdir}"}},
+            {"effort": "high", "requestedModel": "requested-route",
+             "message": {"role": "assistant", "model": "actual-v1"}},
+            {"effort": "high", "message": {"role": "assistant", "model": "actual-v1"}},
+            {"effort": "low", "message": {"role": "assistant", "model": "actual-v1"}},
+            {"message": {"role": "user", "content": f"role=review item={self.itemdir}"}},
+            {"message": {"role": "assistant", "model": "actual-v1"}},
+            {"message": {"role": "user", "content": "role=fix item=/other/item"}},
+            {"effort": "max", "message": {"role": "assistant", "model": "other-v2"}},
+        ]
+        (self.directory / "worker.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        result, _ = self.collect()
+        self.assertEqual(result, [
+            {"role": "implement", "agent": "worker", "model": "actual-v1", "effort": "high"},
+            {"role": "implement", "agent": "worker", "model": "actual-v1", "effort": "low"},
+            {"role": "review", "agent": "worker", "model": "actual-v1"},
+        ])
+        write_json(self.item.file("provenance.json"), result)
+        self.assertEqual(provenance.models(self.item), {"implement": "actual-v1", "review": "actual-v1"})
+
     def test_whole_session_does_not_attribute_scouts_from_shared_context(self):
         context = (f"<system-reminder>role=follow item={self.itemdir}\n"
                    f"bin/factory brief follow --item {self.itemdir}</system-reminder>\n")

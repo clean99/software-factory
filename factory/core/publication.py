@@ -626,7 +626,8 @@ def gh_release(args, cwd, item_dir):
         body = cwd / body_options[0][1]
         observed = gh_json("pr", "view", url, "--json", "headRefOid,createdAt", timeout=GH_READ_TIMEOUT) or {}
         try:
-            public_body = existing_pr_body(reviewed_body, read_json(item.file("policy.json"), {}), observed.get("createdAt"))
+            public_body = existing_pr_body(reviewed_body, read_json(item.file("policy.json"), {}), observed.get("createdAt"),
+                                           provenance=read_json(item.file("provenance.json"), []))
         except ValueError as error:
             return [str(error)]
         if read_file(body) != public_body.encode("utf-8"):
@@ -643,7 +644,8 @@ def gh_release(args, cwd, item_dir):
         return ["PR head differs from the release gate head; use bin/factory submit first"]
     if body_options:
         try:
-            current_body = existing_pr_body(reviewed_body, read_json(item.file("policy.json"), {}), pr.get("createdAt"))
+            current_body = existing_pr_body(reviewed_body, read_json(item.file("policy.json"), {}), pr.get("createdAt"),
+                                           provenance=read_json(item.file("provenance.json"), []))
         except ValueError as error:
             return [str(error)]
         if current_body != public_body or read_file(body) != public_body.encode("utf-8"):

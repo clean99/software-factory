@@ -24,7 +24,7 @@ def generic_attestation(text):
     return bool(GENERIC_USE.fullmatch(statement))
 
 
-def existing_pr_body(body, rules, created_at):
+def existing_pr_body(body, rules, created_at, *, provenance=None):
     """Use GitHub's creation time, not today's date or mutable item metadata."""
     try:
         at = parse_iso(created_at)
@@ -32,7 +32,7 @@ def existing_pr_body(body, rules, created_at):
             raise ValueError("missing timezone")
     except (AttributeError, TypeError, ValueError) as error:
         raise ValueError("PR creation date is required to preserve disclosure on body edits") from error
-    return new_pr_body(body, rules, at=at)
+    return new_pr_body(body, rules, at=at, provenance=provenance)
 
 
 def default_line():
@@ -70,7 +70,31 @@ def without_default_line(body):
     return result
 
 
-def new_pr_body(body, rules, *, at=None):
+def models_line(provenance):
+    """Use observed IDs verbatim, grouping distinct role/effort pairs without agent identities."""
+    if not isinstance(provenance, list) or not provenance:
+        raise ValueError("model disclosure requires provenance rows from transcripts")
+    models = {}
+    for row in provenance:
+        if not isinstance(row, dict):
+            raise ValueError("invalid model disclosure provenance row")
+        model, role, effort = (row.get(key) for key in ("model", "role", "effort"))
+        if any(not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value
+               for value in (model, role)):
+            raise ValueError("model disclosure provenance must record a model and role")
+        if effort is not None and (not isinstance(effort, str) or "\n" in effort or "\r" in effort):
+            raise ValueError("invalid reasoning effort in provenance")
+        models.setdefault(model.strip(), set()).add((role.strip(), (effort or "").strip()))
+    details = []
+    for model, roles in sorted(models.items()):
+        uses = "; ".join(f"{role}, " + (f"effort {effort}" if effort else "reasoning effort not recorded")
+                         for role, effort in sorted(roles))
+        details.append(f"{model} ({uses})")
+    repo = "https://github.com/" + public_destinations(CONFIG)[0]
+    return f"AI disclosure: prepared by an automated contribution pipeline ({repo}); models: {', '.join(details)}."
+
+
+def new_pr_body(body, rules, *, at=None, provenance=None):
     """Add the disclosure an upstream rule requires, after review, without rewriting the approved draft.
 
     Explicit upstream formats take precedence; a generic requirement without a format gets
@@ -107,7 +131,7 @@ def new_pr_body(body, rules, *, at=None):
     if len(literals) > 1:
         raise ValueError("conflicting disclosure footer formats: " + "; ".join(sorted(literals)))
     # Literal footers must remain last when a template also has a section.
-    formats = sorted(formats, key=lambda spec: spec["kind"] == "literal")
+    formats = sorted(formats, key=lambda spec: {"models": 1, "literal": 2}.get(spec["kind"], 0))
     for spec in formats:
         kind, text = spec["kind"], spec["text"]
         if kind == "checkbox":
@@ -127,6 +151,10 @@ def new_pr_body(body, rules, *, at=None):
                     body = body[:match.end()] + "\n\n" + default_line() + "\n" + following
             else:
                 body = body.rstrip() + "\n\n" + text + "\n\n" + default_line() + "\n"
+        elif kind == "models":
+            line = models_line(provenance)
+            if line not in body.splitlines():
+                body = body.rstrip() + "\n\n" + line + "\n"
         elif kind == "literal":
             # A prescribed final line stays final, including on a second render.
             body = "\n".join(line for line in body.splitlines() if line != text).rstrip()

@@ -169,7 +169,8 @@ class Ship:
     def disclosure(self):
         rules = repository_policy(self.item)
         _, body = parse_pr_md(read(self.item.file("pr.md")))
-        self.out["pr_body"] = disclosure.new_pr_body(body, rules)
+        self.out["pr_body"] = disclosure.new_pr_body(body, rules,
+                                                  provenance=read_json(self.item.file("provenance.json"), []))
         return "disclosure rendered from repository policy; pr.md and review bindings unchanged"
 
     def preconditions(self):

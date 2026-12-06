@@ -46,6 +46,32 @@ class CommunityDefaults(unittest.TestCase):
         with patch.object(policy, "gh_json", side_effect=self.lookup):
             return policy.run("example/project")
 
+    def test_model_disclosure_spec_binds_the_exact_flag_rule(self):
+        clause = ("Disclose AI usage - Contributors must disclose when AI tools were used and include "
+                  "the model name, version, and reasoning effort level in issues and PRs to reduce maintainer fatigue.")
+        self.files["example/project"]["AGENTS.md"] = "\n" * 10 + clause + (
+            " If the exact model or reasoning effort level is unavailable, state that rather than guessing.")
+        result = self.run_policy()
+        self.assertEqual(result["disclosure_formats"], [{
+            "kind": "models", "text": clause, "source": "AGENTS.md:11",
+            "rule": result["flags"]["ai_disclosure_format"][0], "fields": ["model", "version", "effort"]}])
+        self.assertEqual(result["flags"]["ai_disclosure_format"], ["AGENTS.md:11: " + clause])
+
+    def test_model_and_effort_requirements_do_not_resolve_other_details(self):
+        for clause, fields in (("Disclose AI model names and versions.", ["model", "version"]),
+                               ("Disclose AI reasoning effort level.", ["effort"])):
+            with self.subTest(clause=clause):
+                flags, formats = policy.automation_rules({"AGENTS.md": clause})
+                self.assertEqual(formats[0]["fields"], fields)
+                self.assertEqual(formats[0]["rule"], flags["ai_disclosure_format"][0])
+        for clause in ("Disclose AI model, version and prompts.",
+                       "Disclose AI model and scope of use.",
+                       "Disclose AI using the following format: <model>, <version>."):
+            with self.subTest(clause=clause):
+                flags, formats = policy.automation_rules({"AGENTS.md": clause})
+                self.assertTrue(flags["ai_disclosure_format"])
+                self.assertEqual(formats, [])
+
     def test_shared_contribution_rules_include_first_hand_source_paths(self):
         self.files["example/.github"]["CONTRIBUTING.md"] = "Discuss the issue before starting work.\nAdd tests.\n"
         result = self.run_policy()
