@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-07T17:51:38+00:00",
+  "generated_at": "2026-12-08T01:51:51+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-07T14:00:43+00:00",
@@ -227,14 +227,14 @@
     "prs_opened": {
       "label": "PRs opened",
       "group": "Output",
-      "value": 230,
+      "value": 231,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct pull request URLs in the ledger, including all outcomes.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": null
@@ -248,8 +248,8 @@
       "definition": "Distinct PRs with a saved merged outcome.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": "Saved state only; this command does not refresh GitHub."
@@ -257,14 +257,14 @@
     "prs_open": {
       "label": "PRs open",
       "group": "Output",
-      "value": 94,
+      "value": 95,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved open outcome. Open sub-states: awaiting-cla is agreement; otherwise no-reply requires silent status or explicit responded.maintainer=false and responded.community=false, with neither a true human response flag nor in-review/community-review status. A human response flag or in-review/community-review status is in-review; other submissions are unchecked. Source: factory/oss/followup.py:341-351,394-409; factory/oss/submit.py:336-339.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": "Saved state only; this command does not refresh GitHub."
@@ -278,8 +278,8 @@
       "definition": "Distinct PRs with a saved closed outcome.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": "Saved state only; this command does not refresh GitHub."
@@ -287,42 +287,42 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.735,
+      "value": 0.638,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 147,
-        "total": 147
+        "covered": 174,
+        "total": 174
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
-      "numerator": 108,
-      "denominator": 147,
+      "numerator": 111,
+      "denominator": 174,
       "interval": [
-        0.658,
-        0.7994
+        0.5643,
+        0.7056
       ],
-      "open": 29,
+      "open": 53,
       "closed": 10
     },
     "merged_no_rework_share": {
       "label": "Merged without rework",
       "group": "Outcome",
-      "value": 0.722,
+      "value": 0.73,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged without rework: merged with no formal change request, no content change pushed by the author after opening, and no repair by a maintainer before merging / merged. Uses cohort merges with complete cached histories. Unclassified maintainer edits count against the share. Maintainer scope changes, refactors, style changes, tests, release notes, bot commits and base merges are recorded and do not count; merge-from-base commits are excluded.",
       "source": "Saved role-only PR history; validated outcome classifications",
       "coverage": {
-        "covered": 108,
-        "total": 108
+        "covered": 111,
+        "total": 111
       },
       "reason": null,
       "note": "Incomplete merged histories are excluded from this denominator and reduce coverage. Commit dates proxy ordinary push times; force-push times are exact.",
-      "numerator": 78,
-      "denominator": 108,
+      "numerator": 81,
+      "denominator": 111,
       "unclassified_edits": 1
     },
     "decided_merge_rate": {
@@ -335,7 +335,7 @@
       "source": "PR ledger: saved outcomes",
       "coverage": {
         "covered": 136,
-        "total": 230
+        "total": 231
       },
       "reason": null,
       "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
@@ -352,7 +352,7 @@
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
         "covered": 229,
-        "total": 230
+        "total": 231
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
@@ -368,7 +368,7 @@
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
         "covered": 229,
-        "total": 230
+        "total": 231
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
@@ -384,7 +384,7 @@
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
         "covered": 229,
-        "total": 230
+        "total": 231
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
@@ -394,14 +394,14 @@
     "median_lead_hours": {
       "label": "Median candidate-to-PR lead time",
       "group": "Factory speed",
-      "value": 1.989,
+      "value": 1.96,
       "unit": "hours",
       "status": "tracked",
       "definition": "Median hours from the persisted candidate item's creation to PR submission; scouting before item creation is not recorded. Date-only, naive and reversed timestamps are excluded.",
       "source": "Item metadata: created_at; PR ledger: submitted_at",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": null
@@ -431,7 +431,7 @@
       "source": "PR ledger: checks; follow-up events: ci-failing",
       "coverage": {
         "covered": 165,
-        "total": 230
+        "total": 231
       },
       "reason": null,
       "note": "Observed minimum only. Successful latest checks do not prove that earlier runs passed; failures on the base or infrastructure are not attributed to the PR."
@@ -469,14 +469,14 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.45,
+      "value": 1.448,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 229,
-        "total": 230
+        "covered": 230,
+        "total": 231
       },
       "reason": null,
       "note": "Pre-publication independent reviews, not upstream maintainer rounds. Missing or overwritten archives undercount rounds."
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 425,
+      "value": 430,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 425,
-        "total": 425
+        "covered": 430,
+        "total": 430
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -499,14 +499,14 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 178,
+      "value": 182,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 425,
-        "total": 425
+        "covered": 430,
+        "total": 430
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 420,
-        "total": 425
+        "covered": 425,
+        "total": 430
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 238,
-        "total": 425
+        "covered": 243,
+        "total": 430
       },
       "reason": null,
       "note": null
@@ -544,14 +544,14 @@
     "sent_back_review": {
       "label": "Sent back by independent review",
       "group": "Filtering",
-      "value": 73,
+      "value": 74,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 270,
-        "total": 425
+        "covered": 273,
+        "total": 430
       },
       "reason": null,
       "note": null
@@ -566,7 +566,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 230
+        "total": 231
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -581,7 +581,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 230
+        "total": 231
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 70
+        "total": 71
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 84
+        "total": 85
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 1623.4,
+      "value": 1662.7,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 45,
-        "total": 70
+        "covered": 46,
+        "total": 71
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 7267,
+      "value": 7451,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 45,
-        "total": 70
+        "covered": 46,
+        "total": 71
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.243,
+      "value": 0.239,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 70,
-        "total": 70
+        "covered": 71,
+        "total": 71
       },
       "reason": null,
       "note": null,
       "numerator": 17,
-      "denominator": 70,
+      "denominator": 71,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -886,16 +886,16 @@
       },
       {
         "week": "2026-12-07",
-        "opened": 5,
+        "opened": 6,
         "merged": 0,
         "cohort_merged": 0,
         "cohort_no_rework": 0,
         "cohort_closed": 0,
-        "cohort_open": 5,
+        "cohort_open": 6,
         "history_covered": 4,
-        "history_total": 5,
-        "median_lead_hours": 1.046,
-        "lead_time_samples": 5,
+        "history_total": 6,
+        "median_lead_hours": 1.092,
+        "lead_time_samples": 6,
         "review_fix_hours": null,
         "review_fix_samples": 0,
         "owner_interventions": null
@@ -903,8 +903,8 @@
     ],
     "coverage": {
       "submission_dates": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "merge_dates": {
         "covered": 123,
@@ -915,19 +915,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-07",
-    "cutoff": "2026-11-23",
-    "n": 147,
+    "as_of": "2026-12-08",
+    "cutoff": "2026-11-24",
+    "n": 174,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-11-23",
-    "merged": 108,
-    "merged_no_rework": 78,
+    "last_opened": "2026-11-24",
+    "merged": 111,
+    "merged_no_rework": 81,
     "merged_reworked": 30,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 18,
     "closed": 10,
-    "open": 29,
-    "excluded_recent": 83,
+    "open": 53,
+    "excluded_recent": 57,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -965,17 +965,17 @@
     },
     {
       "repository": "react-hook-form/resolvers",
-      "opened": 8,
-      "merged": 8,
-      "merged_no_rework": 8,
+      "opened": 9,
+      "merged": 9,
+      "merged_no_rework": 9,
       "closed": 0,
       "open": 0
     },
     {
       "repository": "mantinedev/mantine",
-      "opened": 7,
-      "merged": 6,
-      "merged_no_rework": 5,
+      "opened": 8,
+      "merged": 7,
+      "merged_no_rework": 6,
       "closed": 0,
       "open": 1
     },
@@ -1004,13 +1004,21 @@
       "open": 1
     },
     {
+      "repository": "vuejs/eslint-plugin-vue",
+      "opened": 5,
+      "merged": 0,
+      "merged_no_rework": 0,
+      "closed": 0,
+      "open": 5
+    },
+    {
       "repository": "other",
-      "repositories": 37,
-      "opened": 56,
-      "merged": 23,
-      "merged_no_rework": 16,
+      "repositories": 44,
+      "opened": 76,
+      "merged": 24,
+      "merged_no_rework": 17,
       "closed": 6,
-      "open": 27
+      "open": 46
     }
   ],
   "pull_requests": [
@@ -2853,9 +2861,9 @@
       "repository": "csstree/stylelint-validator",
       "number": 65,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
-      "reason": "no-reply",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -2865,7 +2873,7 @@
       "repository": "iarna/iarna-toml",
       "number": 68,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2877,7 +2885,7 @@
       "repository": "iarna/iarna-toml",
       "number": 69,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2889,7 +2897,7 @@
       "repository": "mantinedev/mantine",
       "number": 9487,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -2901,7 +2909,7 @@
       "repository": "mysqljs/mysql",
       "number": 2593,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2913,7 +2921,7 @@
       "repository": "npkgz/cli-progress",
       "number": 167,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2925,7 +2933,7 @@
       "repository": "npkgz/cli-progress",
       "number": 168,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2937,7 +2945,7 @@
       "repository": "oazapfts/oazapfts",
       "number": 890,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2949,7 +2957,7 @@
       "repository": "oazapfts/oazapfts",
       "number": 891,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2961,7 +2969,7 @@
       "repository": "postcss/postcss-font-variant",
       "number": 30,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -2973,7 +2981,7 @@
       "repository": "react-component/select",
       "number": 1263,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -2985,7 +2993,7 @@
       "repository": "react-hook-form/resolvers",
       "number": 903,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -2997,7 +3005,7 @@
       "repository": "rehype-pretty/rehype-pretty-code",
       "number": 280,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3009,7 +3017,7 @@
       "repository": "RobinBlomberg/kysely-codegen",
       "number": 330,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3021,7 +3029,7 @@
       "repository": "RobinBlomberg/kysely-codegen",
       "number": 331,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3033,7 +3041,7 @@
       "repository": "simonwep/pickr",
       "number": 367,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3045,7 +3053,7 @@
       "repository": "sveltejs/prettier-plugin-svelte",
       "number": 568,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3057,7 +3065,7 @@
       "repository": "sveltejs/prettier-plugin-svelte",
       "number": 569,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3069,7 +3077,7 @@
       "repository": "sveltejs/prettier-plugin-svelte",
       "number": 570,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3081,7 +3089,7 @@
       "repository": "Swatinem/rollup-plugin-dts",
       "number": 424,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3093,7 +3101,7 @@
       "repository": "upstash/context7",
       "number": 3936,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3105,7 +3113,7 @@
       "repository": "vuejs/core",
       "number": 16433,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3117,7 +3125,7 @@
       "repository": "vuejs/eslint-plugin-vue",
       "number": 3276,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3129,7 +3137,7 @@
       "repository": "vuejs/eslint-plugin-vue",
       "number": 3277,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3141,7 +3149,7 @@
       "repository": "vuejs/eslint-plugin-vue",
       "number": 3279,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3153,7 +3161,7 @@
       "repository": "wojtekmaj/react-date-picker",
       "number": 743,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -3165,7 +3173,7 @@
       "repository": "wojtekmaj/react-date-picker",
       "number": 744,
       "opened": "2026-11-24",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3826,7 +3834,7 @@
       "opened": "2026-12-07",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -3851,6 +3859,18 @@
       "in_cohort": false,
       "bucket": "open",
       "reason": "no-reply",
+      "flags": [],
+      "evidence": null,
+      "edit_class": null
+    },
+    {
+      "url": "https://github.com/visjs/vis-timeline/pull/2187",
+      "repository": "visjs/vis-timeline",
+      "number": 2187,
+      "opened": "2026-12-08",
+      "in_cohort": false,
+      "bucket": "open",
+      "reason": "unchecked",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -3975,7 +3995,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 25,
+        "n": 47,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/cline/cline/pull/15325",
@@ -3985,33 +4005,57 @@
           "https://github.com/graffle-js/graffle/pull/1508",
           "https://github.com/iarna/iarna-toml/pull/66",
           "https://github.com/iarna/iarna-toml/pull/67",
+          "https://github.com/iarna/iarna-toml/pull/68",
+          "https://github.com/iarna/iarna-toml/pull/69",
           "https://github.com/justin-chu/react-fast-marquee/pull/142",
           "https://github.com/langchain-ai/langchainjs/pull/12033",
           "https://github.com/langfuse/langfuse/pull/19340",
           "https://github.com/langgenius/dify/pull/44921",
           "https://github.com/mantinedev/mantine/pull/9387",
+          "https://github.com/mysqljs/mysql/pull/2593",
           "https://github.com/npkgz/cli-progress/pull/166",
+          "https://github.com/npkgz/cli-progress/pull/167",
+          "https://github.com/npkgz/cli-progress/pull/168",
+          "https://github.com/oazapfts/oazapfts/pull/890",
+          "https://github.com/oazapfts/oazapfts/pull/891",
           "https://github.com/oxc-project/oxc/pull/28150",
           "https://github.com/postcss/postcss-font-variant/pull/29",
+          "https://github.com/postcss/postcss-font-variant/pull/30",
+          "https://github.com/rehype-pretty/rehype-pretty-code/pull/280",
           "https://github.com/robinblomberg/kysely-codegen/pull/329",
+          "https://github.com/robinblomberg/kysely-codegen/pull/330",
+          "https://github.com/robinblomberg/kysely-codegen/pull/331",
+          "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/solidjs/solid-router/pull/747",
           "https://github.com/sveltejs/kit/pull/17616",
+          "https://github.com/sveltejs/prettier-plugin-svelte/pull/568",
+          "https://github.com/sveltejs/prettier-plugin-svelte/pull/569",
+          "https://github.com/sveltejs/prettier-plugin-svelte/pull/570",
+          "https://github.com/swatinem/rollup-plugin-dts/pull/424",
           "https://github.com/tambo-ai/tambo/pull/3041",
+          "https://github.com/upstash/context7/pull/3936",
           "https://github.com/valentinh/react-easy-crop/pull/672",
           "https://github.com/vercel/ai/pull/24322",
           "https://github.com/vuejs/core/pull/16074",
+          "https://github.com/vuejs/core/pull/16433",
           "https://github.com/vuejs/eslint-plugin-vue/pull/3274",
-          "https://github.com/vuejs/eslint-plugin-vue/pull/3275"
+          "https://github.com/vuejs/eslint-plugin-vue/pull/3275",
+          "https://github.com/vuejs/eslint-plugin-vue/pull/3276",
+          "https://github.com/vuejs/eslint-plugin-vue/pull/3277",
+          "https://github.com/vuejs/eslint-plugin-vue/pull/3279",
+          "https://github.com/wojtekmaj/react-date-picker/pull/744"
         ]
       },
       {
         "key": "in-review",
-        "n": 4,
+        "n": 6,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
+          "https://github.com/csstree/stylelint-validator/pull/65",
           "https://github.com/meta/lexical/pull/9676",
           "https://github.com/meta/lexical/pull/9677",
-          "https://github.com/tanstack/virtual/pull/1360"
+          "https://github.com/tanstack/virtual/pull/1360",
+          "https://github.com/wojtekmaj/react-date-picker/pull/743"
         ]
       }
     ]
@@ -4132,12 +4176,12 @@
     "invalid_improvements": 0
   },
   "population": {
-    "prs": 230,
-    "items": 425,
-    "shift_summaries": 70,
+    "prs": 231,
+    "items": 430,
+    "shift_summaries": 71,
     "projects": 81,
     "merged_projects": 29,
-    "command_receipts": 10978
+    "command_receipts": 11314
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
