@@ -1,29 +1,23 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-09T17:16:23+00:00",
+  "generated_at": "2026-12-10T09:43:44+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-09T06:13:58+00:00",
-    "as_of_local_date": "2026-12-09",
+    "as_of": "2026-12-10T01:27:59+00:00",
+    "as_of_local_date": "2026-12-10",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-09T06:13:58+00:00",
+      "checked_at": "2026-12-10T01:27:59+00:00",
       "error": null
     },
     "today": {
-      "date": "2026-12-09",
+      "date": "2026-12-10",
       "opened": 0,
-      "merged": 3,
+      "merged": 0,
       "closed_unmerged": 0,
       "partial": true
     },
     "days": [
-      {
-        "date": "2026-11-12",
-        "opened": 1,
-        "merged": 1,
-        "closed_unmerged": 0
-      },
       {
         "date": "2026-11-13",
         "opened": 1,
@@ -185,6 +179,12 @@
         "opened": 0,
         "merged": 3,
         "closed_unmerged": 0
+      },
+      {
+        "date": "2026-12-10",
+        "opened": 0,
+        "merged": 0,
+        "closed_unmerged": 0
       }
     ],
     "window_days": 28,
@@ -287,24 +287,24 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.612,
+      "value": 0.596,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 188,
-        "total": 188
+        "covered": 193,
+        "total": 193
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
       "numerator": 115,
-      "denominator": 188,
+      "denominator": 193,
       "interval": [
-        0.5405,
-        0.6785
+        0.5254,
+        0.6626
       ],
-      "open": 63,
+      "open": 68,
       "closed": 10
     },
     "merged_no_rework_share": {
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 449,
+      "value": 457,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 449,
-        "total": 449
+        "covered": 457,
+        "total": 457
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -499,14 +499,14 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 195,
+      "value": 199,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 449,
-        "total": 449
+        "covered": 457,
+        "total": 457
       },
       "reason": null,
       "note": null
@@ -514,14 +514,14 @@
     "dropped_qualify": {
       "label": "Rejected at qualification",
       "group": "Filtering",
-      "value": 13,
+      "value": 14,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 444,
-        "total": 449
+        "covered": 452,
+        "total": 457
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 261,
-        "total": 449
+        "covered": 269,
+        "total": 457
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 273,
-        "total": 449
+        "total": 457
       },
       "reason": null,
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 76
+        "total": 78
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 86
+        "total": 87
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 1792.3,
+      "value": 2071.0,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 51,
-        "total": 76
+        "covered": 53,
+        "total": 78
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 8188,
+      "value": 8453,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 51,
-        "total": 76
+        "covered": 53,
+        "total": 78
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.263,
+      "value": 0.269,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 76,
-        "total": 76
+        "covered": 78,
+        "total": 78
       },
       "reason": null,
       "note": null,
-      "numerator": 20,
-      "denominator": 76,
+      "numerator": 21,
+      "denominator": 78,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -915,19 +915,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-09",
-    "cutoff": "2026-11-25",
-    "n": 188,
+    "as_of": "2026-12-10",
+    "cutoff": "2026-11-26",
+    "n": 193,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-11-25",
+    "last_opened": "2026-11-26",
     "merged": 115,
     "merged_no_rework": 83,
     "merged_reworked": 32,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 18,
     "closed": 10,
-    "open": 63,
-    "excluded_recent": 43,
+    "open": 68,
+    "excluded_recent": 38,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1030,11 +1030,11 @@
     {
       "repository": "other",
       "repositories": 51,
-      "opened": 80,
+      "opened": 85,
       "merged": 28,
       "merged_no_rework": 19,
       "closed": 6,
-      "open": 46
+      "open": 51
     }
   ],
   "pull_requests": [
@@ -3374,7 +3374,7 @@
       "repository": "kristiandupont/kanel",
       "number": 825,
       "opened": "2026-11-26",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3386,7 +3386,7 @@
       "repository": "QuiiBz/next-international",
       "number": 465,
       "opened": "2026-11-26",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3398,7 +3398,7 @@
       "repository": "scottrippey/next-router-mock",
       "number": 156,
       "opened": "2026-11-26",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3410,7 +3410,7 @@
       "repository": "xiaoluoboding/vue-sonner",
       "number": 170,
       "opened": "2026-11-26",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3422,7 +3422,7 @@
       "repository": "zenstackhq/zenstack",
       "number": 2932,
       "opened": "2026-11-26",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4020,7 +4020,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 57,
+        "n": 62,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/cline/cline/pull/15325",
@@ -4035,6 +4035,7 @@
           "https://github.com/iarna/iarna-toml/pull/70",
           "https://github.com/justin-chu/react-fast-marquee/pull/142",
           "https://github.com/kristiandupont/kanel/pull/824",
+          "https://github.com/kristiandupont/kanel/pull/825",
           "https://github.com/langchain-ai/langchainjs/pull/12033",
           "https://github.com/langfuse/langfuse/pull/19340",
           "https://github.com/langgenius/dify/pull/44921",
@@ -4049,11 +4050,13 @@
           "https://github.com/postcss/postcss-font-variant/pull/29",
           "https://github.com/postcss/postcss-font-variant/pull/30",
           "https://github.com/quiibz/next-international/pull/464",
+          "https://github.com/quiibz/next-international/pull/465",
           "https://github.com/rehype-pretty/rehype-pretty-code/pull/280",
           "https://github.com/robinblomberg/kysely-codegen/pull/329",
           "https://github.com/robinblomberg/kysely-codegen/pull/330",
           "https://github.com/robinblomberg/kysely-codegen/pull/331",
           "https://github.com/scottrippey/next-router-mock/pull/155",
+          "https://github.com/scottrippey/next-router-mock/pull/156",
           "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/solidjs/solid-router/pull/747",
           "https://github.com/sveltejs/kit/pull/17616",
@@ -4078,7 +4081,9 @@
           "https://github.com/vuejs/eslint-plugin-vue/pull/3279",
           "https://github.com/withastro/prettier-plugin-astro/pull/508",
           "https://github.com/wojtekmaj/react-date-picker/pull/744",
-          "https://github.com/xiaoluoboding/vue-sonner/pull/169"
+          "https://github.com/xiaoluoboding/vue-sonner/pull/169",
+          "https://github.com/xiaoluoboding/vue-sonner/pull/170",
+          "https://github.com/zenstackhq/zenstack/pull/2932"
         ]
       },
       {
@@ -4096,7 +4101,7 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-09T06:13:58+00:00",
+    "checked_at": "2026-12-10T01:27:59+00:00",
     "github": 231,
     "ledger": 231,
     "github_only": 0,
@@ -4212,11 +4217,11 @@
   },
   "population": {
     "prs": 231,
-    "items": 449,
-    "shift_summaries": 76,
+    "items": 457,
+    "shift_summaries": 78,
     "projects": 81,
     "merged_projects": 30,
-    "command_receipts": 11808
+    "command_receipts": 12110
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
