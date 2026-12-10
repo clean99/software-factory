@@ -105,6 +105,8 @@ TOOL_PATH = re.compile(r"\]\([^)\s]*\)|(?<![\w/])(?:[\w.-]+/)*\.[\w-]+/[\w./-]*"
 # A file path or URL in a code span (`media/header_ai.png`) is not an AI term, and a rule cannot sit wholly inside one name (`ai-rejected`).
 CODE_PATH = re.compile(r"`[^`\s]*(?:/[^`\s]*|\.\w{1,5})`|https?://[^\s)`]+")
 CODE_NAME = re.compile(r"`[^`\s]+`")
+# A tool's file name in a heading (`# CLAUDE.md`) names that file; it does not open an AI section.
+FILE_NAME = re.compile(r"(?<![\w/.-])[\w.-]+\.(?:md|mdc|txt|ya?ml|json)\b", re.I)
 SECTION = re.compile(r"#{1,6}\s+(?:AI|LLM|automation)(?:[- ]assistance)?\s+(?:usage|use|disclosure|declaration)|#{1,6}\s+AI assistance", re.I)
 
 # An instruction to disclose AI use: a disclose, declare, indicate, mention or label verb and an AI term in one clause, not negated.
@@ -184,7 +186,7 @@ def automation_rules(texts):
             flat = " ".join(paragraph.split())
             if re.match(r"#{1,6} ", flat):
                 heading = flat
-            context = (heading + ": " if re.search(AI, heading, re.I) and heading != flat else "") + flat
+            context = (heading + ": " if re.search(AI, FILE_NAME.sub(" ", heading), re.I) and heading != flat else "") + flat
             quote, source = f"{path}:{n}: {context}", f"{path}:{n}"
             if NO_AI_ATTRIBUTION.search(context):
                 flags.setdefault("no_ai_attribution", []).append(quote)

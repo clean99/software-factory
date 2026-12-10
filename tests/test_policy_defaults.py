@@ -177,6 +177,19 @@ class CommunityDefaults(unittest.TestCase):
         })
         self.assertIn("ai_disclosure_format", flags)
 
+    def test_a_tool_file_name_heading_does_not_make_an_ai_section(self):
+        # node-saml/node-saml CLAUDE.md only points to AGENTS.md (2026-12-10).
+        rules = policy.automation_rules({
+            "CLAUDE.md": "# CLAUDE.md\n\nThe instructions for working in this repository live in @AGENTS.md. Read that file and\n"
+                         "follow it.\n\nThis file exists only to point there, so that guidance stays in one place for every\n"
+                         "tool. Add new rules to `AGENTS.md`, not here.\n",
+        })
+        self.assertEqual(rules, ({}, []))
+        flags, _ = policy.automation_rules({
+            "CONTRIBUTING.md": "## Claude and Copilot\n\nAdd the trailer `Assisted-by: <tool>` to each commit.",
+        })
+        self.assertIn("ai_disclosure_format", flags)
+
     def test_label_and_file_names_in_code_spans_are_not_an_ai_ban(self):
         flags, _ = policy.automation_rules({
             "CONTRIBUTING.md": "- `ai-rejected` — the change is not useful, or it does not fix the claimed bug."
