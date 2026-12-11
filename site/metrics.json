@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-11T09:53:18+00:00",
+  "generated_at": "2026-12-11T11:38:23+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-11T02:30:12+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 473,
+      "value": 475,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 473,
-        "total": 473
+        "covered": 475,
+        "total": 475
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -499,14 +499,14 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 211,
+      "value": 214,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 473,
-        "total": 473
+        "covered": 475,
+        "total": 475
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 468,
-        "total": 473
+        "covered": 470,
+        "total": 475
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 282,
-        "total": 473
+        "covered": 284,
+        "total": 475
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 280,
-        "total": 473
+        "total": 475
       },
       "reason": null,
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 82
+        "total": 83
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 93
+        "total": 95
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 2143.1,
+      "value": 2176.3,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 57,
-        "total": 82
+        "covered": 58,
+        "total": 83
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 8986,
+      "value": 9111,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 57,
-        "total": 82
+        "covered": 58,
+        "total": 83
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.256,
+      "value": 0.265,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 82,
-        "total": 82
+        "covered": 83,
+        "total": 83
       },
       "reason": null,
       "note": null,
-      "numerator": 21,
-      "denominator": 82,
+      "numerator": 22,
+      "denominator": 83,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -4263,11 +4263,11 @@
   },
   "population": {
     "prs": 235,
-    "items": 473,
-    "shift_summaries": 82,
+    "items": 475,
+    "shift_summaries": 83,
     "projects": 83,
     "merged_projects": 31,
-    "command_receipts": 12816
+    "command_receipts": 12869
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
