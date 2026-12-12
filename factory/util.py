@@ -208,13 +208,26 @@ def rate_limit_snapshot():
     return snapshot
 
 
+def _window_reset(snapshot, resource, at):
+    """The reset of `resource`'s current hourly window from a snapshot, when it lies within the next hour. GET
+    /rate_limit can report GraphQL points left while every GraphQL request answers "API rate limit already exceeded"
+    with x-ratelimit-remaining: 0 and the same reset (2026-12-12: 3684 left by the snapshot, 0 by the headers), so a
+    primary refusal is believed over the snapshot's count but not over its reset."""
+    try:
+        reset = dt.datetime.fromtimestamp(snapshot["resources"][resource]["reset"], dt.timezone.utc)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+    return reset if at + dt.timedelta(seconds=60) < reset <= at + dt.timedelta(minutes=61) else None
+
+
 def pause_github(reason, resource=None):
     """Record a rate-limit refusal so other workers wait instead of sending doomed requests; returns when `resource`
     (or everything, for a secondary limit) may be read again.
 
     Primary exhaustion pauses each exhausted resource until its own reset from GET /rate_limit; other resources go
     on. A secondary limit pauses every read until Retry-After, else 60 seconds doubling per consecutive hit up to
-    SECONDARY_MAX_SECONDS. A refusal whose resource the snapshot does not show exhausted waits a minute."""
+    SECONDARY_MAX_SECONDS. A primary refusal whose resource the snapshot does not show exhausted pauses that resource
+    until the snapshot's reset for it when that lies within the hour, else a minute."""
     refusal = classify_refusal(reason) or {"kind": "secondary", "retry_after": None}
     snapshot = rate_limit_snapshot()
     state = quota_state()
@@ -248,7 +261,8 @@ def pause_github(reason, resource=None):
         # Readers from before per-resource pacing understand only the top-level pause.
         state["until"] = iso(until)
     elif resource and resource not in exhausted:
-        resources[resource] = {"until": iso(minute), "at": iso(at), "kind": "primary", "reason": note}
+        until = _window_reset(snapshot, resource, at) or minute
+        resources[resource] = {"until": iso(until), "at": iso(at), "kind": "primary", "reason": note}
     state["events"] = (state.get("events") or [])[-49:] + [{"at": iso(at), "event": "pause", "kind": refusal["kind"],
                                                              "resource": resource, "exhausted": sorted(exhausted)}]
     _write_quota(state)
