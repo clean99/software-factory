@@ -102,20 +102,31 @@ def preconditions(item):
 
 
 def ensure_fork(repo, me):
+    """Our fork of repo. GitHub names a fork <name>-1, <name>-2... when we already own an unrelated <name>
+    (factory-owner/core is a vuejs/core fork; flydrive-js/core forked as factory-owner/core-1), so a repository is accepted
+    only when its parent is repo, before and after forking."""
     name = repo.split("/")[1]
-    try:
-        data = gh_json("api", f"repos/{me}/{name}")
-        if (data.get("parent") or {}).get("full_name", "").lower() == repo.lower():
-            return data["full_name"]
-    except CommandError:
-        pass
+    candidates = [name] + [f"{name}-{n}" for n in range(1, 10)]
+
+    def ours():
+        for candidate in candidates:
+            try:
+                data = gh_json("api", f"repos/{me}/{candidate}")
+            except CommandError:
+                continue
+            if (data.get("parent") or {}).get("full_name", "").lower() == repo.lower():
+                return data["full_name"]
+        return None
+
+    found = ours()
+    if found:
+        return found
     sh(["gh", "repo", "fork", repo, "--clone=false", "--default-branch-only"])
     for _ in range(30):
-        try:
-            data = gh_json("api", f"repos/{me}/{name}")
-            return data["full_name"]
-        except CommandError:
-            time.sleep(2)
+        found = ours()
+        if found:
+            return found
+        time.sleep(2)
     raise SystemExit(f"fork of {repo} did not appear under {me}")
 
 
@@ -324,8 +335,12 @@ def _run(item, dry_run=False, draft=False):
         return {"ok": False, "reason": reason}
     fork = ensure_fork(repo, me)
     remotes = git(item.clone, "remote").split()
+    url = f"https://github.com/{fork}.git"
     if "fork" not in remotes:
-        git(item.clone, "remote", "add", "fork", f"https://github.com/{fork}.git")
+        git(item.clone, "remote", "add", "fork", url)
+    elif not git(item.clone, "remote", "get-url", "fork").strip().lower().removesuffix(".git").endswith(fork.lower()):
+        # An earlier run may have pointed 'fork' at an unrelated same-name repository.
+        git(item.clone, "remote", "set-url", "fork", url)
     args = ["fork", f"{head}:refs/heads/{branch}"]
     found = push_privacy(item, args, public)
     if found:
