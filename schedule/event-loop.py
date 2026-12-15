@@ -219,7 +219,7 @@ def maybe_trigger_feedback(*, dry_run=False, checker=None, launcher=None):
             return {"triggered": False, "reason": f"next-exit-{proc.returncode}"}
         try:
             data = json.loads(proc.stdout or "{}")
-            actions = data.get("actions") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            actions = (data.get("actions") or []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
         except ValueError:
             actions = []
         actionable = [a for a in actions if isinstance(a, dict) and a.get("kind") not in {"report", "idle", "commit", "push"}]

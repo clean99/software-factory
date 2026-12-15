@@ -102,5 +102,13 @@ class EventLoopTests(unittest.TestCase):
         self.assertEqual(p2["reason"], "unchanged")
 
 
+    def test_feedback_checker_handles_null_actions_json(self):
+        with patch.object(EVENT_LOOP.subprocess, "run") as mock_run:
+            mock_run.return_value.returncode = 0
+            mock_run.return_value.stdout = json.dumps({"actions": None})
+            res = EVENT_LOOP.maybe_trigger_feedback(dry_run=True)
+        self.assertEqual(res, {"triggered": False, "reason": "no-feedback-owed"})
+
+
 if __name__ == "__main__":
     unittest.main()
