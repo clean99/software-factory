@@ -420,17 +420,84 @@ WAITING = {"awaiting-maintainer", "issue-only", "ready", "preparing"}
 SETTLED = {"dropped", "closed", "abandoned", "merged"}
 
 
-def posted_comments(item):
-    """Issue comments the item records as posted by us, as {(repo, issue number): {comment ids}}."""
+def posted_urls(item):
+    """The proposal and later comment URLs the item records as posted by us."""
     later = item.get("issue_comments")
-    urls = [item.get("proposal_url")] + [c.get("url") for c in (later if isinstance(later, list) else []) if isinstance(c, dict)]
+    return [item.get("proposal_url")] + [c.get("url") for c in (later if isinstance(later, list) else []) if isinstance(c, dict)]
+
+
+def posted_comments(item):
+    """Issue and discussion comments the item records as posted by us, as {(repo, number): {comment ids}}."""
+    urls = posted_urls(item)
     found = {}
     for url in urls:
         match = GITHUB_URL.match(url) if isinstance(url, str) else None
         comment = url.rsplit("#issuecomment-", 1)[-1] if match else ""
         if match and f"/issues/{match[2]}#issuecomment-" in url and comment.isdigit():
             found.setdefault((match[1], int(match[2])), set()).add(int(comment))
+        comment = url.rsplit("#discussioncomment-", 1)[-1] if match else ""
+        if match and f"/discussions/{match[2]}#discussioncomment-" in url and comment.isdigit():
+            found.setdefault((match[1], int(match[2])), set()).add(int(comment))
     return found
+
+
+def discussion_threads(item):
+    """(repo, number) pairs, repository lowercased, where the item posted in a discussion rather than an issue."""
+    urls = posted_urls(item)
+    found = set()
+    for url in urls:
+        match = GITHUB_URL.match(url) if isinstance(url, str) else None
+        if match and f"/discussions/{match[2]}#discussioncomment-" in url:
+            found.add((match[1].lower(), int(match[2])))
+    return found
+
+
+DISCUSSION_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$before:String){repository(owner:$owner,name:$name){discussion(number:$number){"
+    "closed closedAt stateReason comments(last:100,before:$before){pageInfo{hasPreviousPage startCursor} nodes{databaseId createdAt url "
+    "body authorAssociation author{__typename login} replies(last:100){pageInfo{hasPreviousPage} nodes{databaseId createdAt url body "
+    "authorAssociation author{__typename login}}}}}}}}")
+DISCUSSION_PAGES = 20
+
+
+def discussion_events(repo, number):
+    """A discussion's comments and threaded replies, and its close, in the shape of issue timeline events. GitHub
+    exposes no timeline for discussions, so another contributor's PR cannot be seen here. A discussion too long to
+    read completely raises instead of returning a partial thread, which could hide a reply after our comment."""
+    owner, name = repo.split("/", 1)
+
+    def entry(node):
+        author = node.get("author") or {}
+        return {"event": "commented", "id": node.get("databaseId"), "created_at": node.get("createdAt"),
+                "html_url": node.get("url"), "body": node.get("body"), "author_association": node.get("authorAssociation"),
+                "user": {"login": author.get("login"), "type": "Bot" if author.get("__typename") == "Bot" else "User"}}
+
+    pages, before, discussion = [], None, None
+    for _ in range(DISCUSSION_PAGES):
+        args = ["api", "graphql", "-f", f"query={DISCUSSION_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]
+        data = gh_json(*args, *(["-f", f"before={before}"] if before else []), timeout=GH_READ_TIMEOUT) or {}
+        discussion = ((data.get("data") or {}).get("repository") or {}).get("discussion")
+        if data.get("errors") or not isinstance(discussion, dict):
+            raise ValueError(f"discussion {repo}#{number} missing from the GraphQL response")
+        comments = discussion.get("comments") or {}
+        pages.insert(0, comments.get("nodes") or [])
+        info = comments.get("pageInfo") or {}
+        if not info.get("hasPreviousPage"):
+            break
+        before = info.get("startCursor")
+    else:
+        raise ValueError(f"discussion {repo}#{number} has more than {DISCUSSION_PAGES * 100} comments; read it by hand")
+    events = []
+    for comment in (node for page in pages for node in page):
+        replies = comment.get("replies") or {}
+        if (replies.get("pageInfo") or {}).get("hasPreviousPage"):
+            raise ValueError(f"discussion {repo}#{number} has a comment with more than 100 replies; read it by hand")
+        events.append(entry(comment))
+        events.extend(entry(reply) for reply in replies.get("nodes") or [])
+    if discussion.get("closed"):
+        events.append({"event": "closed", "id": f"closed-{discussion.get('closedAt')}", "created_at": discussion.get("closedAt"),
+                       "state_reason": (discussion.get("stateReason") or "").lower()})
+    return events
 
 
 def issue_read(row, **detail):
@@ -450,7 +517,9 @@ def own_issue(path, row, me, actions):
         events = gh_paginate(f"repos/{repo}/issues/{issue}/timeline?per_page=100")
     except Exception as error:
         if "Could not resolve to an issue" in str(error):
-            return  # a discussion number; discussions have no issue timeline
+            # A discussion number: discussions have no issue timeline, but the read itself completed.
+            issue_read(row, state="DISCUSSION")
+            return
         action(actions, row, f"FOLLOWUP ERROR {url}: {' '.join(str(error).split())}")
         return
     others = sorted({
@@ -479,7 +548,10 @@ def proposal_issue(path, row, posted, me, actions):
     (inokawa/virtua #1053 waited six days for an answer, 2026-11-30)."""
     url, repo, name = row["url"], row["repo"], path.parent.name
     try:
-        events = gh_paginate(f"repos/{repo}/issues/{row['number']}/timeline?per_page=100")
+        if row.get("discussion"):
+            events = discussion_events(repo, row["number"])
+        else:
+            events = gh_paginate(f"repos/{repo}/issues/{row['number']}/timeline?per_page=100")
     except Exception as error:
         action(actions, row, f"FOLLOWUP ERROR {url}: {' '.join(str(error).split())}")
         return
@@ -580,8 +652,11 @@ def waiting_issues(runs=None, progress=None):
             action(actions, {"item": str(path.parent)}, f"FOLLOWUP ERROR {path.parent}: {' '.join(str(error).split())}", kind="followup-error")
             results.append((order, actions))
             continue
+        discussions = discussion_threads(item)
         for (repo, number), posted in watched_issues(item).items():
             row = {"url": f"https://github.com/{repo}/issues/{number}", "repo": repo, "number": number, "item": str(path.parent)}
+            if posted is not None and (repo.lower(), number) in discussions:
+                row.update(url=f"https://github.com/{repo}/discussions/{number}", discussion=True)
             groups.setdefault(repo.lower(), []).append((order, path, row, posted))
     with ThreadPoolExecutor(max_workers=OBSERVATION_WORKERS) as pool:
         for observed, observed_events in pool.map(lambda group: observe_issues(group, me, progress), groups.values()):

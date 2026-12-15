@@ -458,7 +458,7 @@ def still_watched(value, url):
         data = read_json(local_path(value) / "item.json")
     except (OSError, ValueError):
         return None
-    match = re.search(r"github\.com/([^/]+/[^/]+)/issues/(\d+)$", url)
+    match = re.search(r"github\.com/([^/]+/[^/]+)/(?:issues|discussions)/(\d+)$", url)
     if not isinstance(data, dict) or not match:
         return None
     return (match[1].lower(), int(match[2])) in {(r.lower(), n) for r, n in followup.watched_issues(data)}
@@ -469,13 +469,17 @@ def issue_events(events):
     complete read of the same issue, with its item parked, blocked or finished, or once the item no longer watches the
     issue; a proposal reply ends once a later read finds our comment after it; replies and takeovers end with a finished
     item, not with a parked one."""
-    reads = {e["url"]: e for e in events if e["kind"] == "issue-read"}
+    def thread(url):
+        # An issue and a discussion share one number space, so a read of either supersedes a failure saved for the other.
+        return re.sub(r"^(https?://github\.com/[^/]+/[^/]+)/discussions/(\d+)$", r"\1/issues/\2", url)
+
+    reads = {thread(e["url"]): e for e in events if e["kind"] == "issue-read"}
     kept = []
     for event in events:
         kind, url = event["kind"], event["url"]
-        error = kind == "followup-error" and re.search(r"/issues/\d+$", url)
+        error = kind == "followup-error" and re.search(r"/(?:issues|discussions)/\d+$", url)
         if error or kind in PROPOSAL_REPLIES or (kind == "issue-taken" and detail(event).get("proposal")):
-            read = reads.get(url)
+            read = reads.get(thread(url))
             status = item_status(event["item"]) if event.get("item") else ""
             if status is None or status in (plan.INACTIVE if error else plan.INACTIVE - plan.PARKED):
                 continue
@@ -498,7 +502,9 @@ def proposal_action(url, replies, target, source=""):
     quotes = "\n".join(f"{detail(e).get('author_login') or '[deleted]'}"
                        f"{' (maintainer)' if e['kind'] == 'proposal-maintainer-reply' else ''}: "
                        f"{' '.join(detail(e).get('body', '').split())[:300]}" for e in replies)
-    cmds = [command("gh", "--", "issue", "view", url, "--json", "state,comments"),
+    read = (f"Read the discussion and its threaded replies at {url}" if "/discussions/" in url
+            else command("gh", "--", "issue", "view", url, "--json", "state,comments"))
+    cmds = [read,
             "Read docs/repairs.md#proposal-replies and the whole thread before deciding. "
             + ("Answer the maintainer's question truthfully and briefly; an invitation resumes the item through its normal reviews."
                if maintainer else "A reporter's or bystander's reply may need an answer, a narrower proposal, or nothing."),
@@ -1193,7 +1199,10 @@ def actions(observe=True, include_release=True):
                 if item is None or (inactive(item, by_url) and not (data.get("proposal") and item.meta.get("status") in plan.PARKED)):
                     continue
                 target = item_target(item)
-            cmd = [command("gh", "--", "pr" if name == "stale-head" else "issue", "view", url, "--json", "state,headRefOid" if name == "stale-head" else "state,comments")]
+            if "/discussions/" in url:
+                cmd = [f"Read the discussion, its threaded replies and its state at {url}"]
+            else:
+                cmd = [command("gh", "--", "pr" if name == "stale-head" else "issue", "view", url, "--json", "state,headRefOid" if name == "stale-head" else "state,comments")]
             section = "stale-pr-head" if name == "stale-head" else "waiting-issues"
             cmd.append(f"Read docs/repairs.md#{section} and verify the live evidence before acting. " + data.get("text", ""))
             if name == "stale-head" and target:
