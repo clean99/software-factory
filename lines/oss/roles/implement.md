@@ -16,6 +16,7 @@ Evidence: `bin/factory run --item "$item" --cwd "$clone" -- <command>`; add `--e
 6. Iterate focused tests/lint to green (not evidence). Set test_cmd/test_cwd/test_files; item.json required_checks lists the repository's CI commands and must include the exact regression command recorded by bin/factory redgreen.
 7. Commit in repository message style; at that head run all required checks via the evidence command: owning CI lint, format, typecheck, full package tests, build. Any fix requires a new commit/fresh proofs before handoff.
 8. Run `bin/factory redgreen "$item"`; write deliverables; run `bin/factory slop "$item"`.
+9. Docs-only branch: redgreen records `kind: docs-only` (`docs/repairs.md` "Docs-only change"). A rerun failure not caused by the change (env, base-flaky, workspace-hygiene) is adjudicated by an independent reviewer per "Failed rerun not caused by the change"; keep its receipts.
 
 ## Produce
 `item.json` fields above; `diff.patch`; `validation.md`: reproduction, CI commands/receipt links, redgreen.json reference, demo or infeasibility reason, collision check; `pr.md`: `# <title>` then exact repo template; Chinese `interview.md`: problem/users, root cause, change, proof, engineering lesson, benefit, live status.

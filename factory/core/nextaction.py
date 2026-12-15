@@ -966,7 +966,16 @@ def wave_task(item, role, facts, feedback=()):
 
 def item_actions(item, bucket, entry, feedback):
     target = item_target(item)
-    if bucket in {"needs_value_review", "needs_implementation", "proposal_ready"}:
+    # A repeated fix-needed review escalates even while verify.md still asks for implementation (typia #2565, L-132).
+    takeover = False
+    if bucket not in {"needs_value_review", "proposal_ready"}:
+        item.meta.setdefault("review_budget_minutes", CONFIG.get("limits", {}).get("review_budget_minutes", 120))
+        with evidence_file(item.file(review.timeline.FILE_NAME)):
+            history = read_json(item.file(review.timeline.FILE_NAME), [])
+            if not isinstance(history, list) or not all(isinstance(event, dict) for event in history):
+                raise ValueError("expected a JSON array of timeline events")
+            takeover = review.needs_takeover(item)
+    if not takeover and bucket in {"needs_value_review", "needs_implementation", "proposal_ready"}:
         facts = {"demand_sha256": verdicts.demand_sha256(item), "value_review": object_data(item.file("value-review.json"))}
         if bucket == "needs_value_review":
             return [], wave_task(item, "value-review", facts)
@@ -987,12 +996,6 @@ def item_actions(item, bucket, entry, feedback):
                           "The item leaves proposal_ready after the posted proposal and waiting status are recorded, or it is parked with a reason.")
         return [proposal], None
     facts = fingerprint(item)
-    item.meta.setdefault("review_budget_minutes", CONFIG.get("limits", {}).get("review_budget_minutes", 120))
-    with evidence_file(item.file(review.timeline.FILE_NAME)):
-        history = read_json(item.file(review.timeline.FILE_NAME), [])
-        if not isinstance(history, list) or not all(isinstance(event, dict) for event in history):
-            raise ValueError("expected a JSON array of timeline events")
-        takeover = review.needs_takeover(item)
     if takeover:
         brief = command("brief", "takeover", "--item", target)
         return [action("takeover", target, [facts, review.rounds(item)], f"Take over {item.dir.name}",
@@ -1074,6 +1077,10 @@ def stalled_action(item, at):
                    "If finishing needs a missing clone, follow docs/repairs.md#clone-recovery; do not restore code merely to park or drop the item.",
                    parking(item), command("next")],
                   "New work evidence advances the item, or it is explicitly parked, blocked or dropped with a reason. Triage cannot be acknowledged away.")
+
+
+def own_repositories():
+    return {canonical(name).lower() for name in CONFIG.get("own_repositories", []) if isinstance(name, str)}
 
 
 def scout_history(acks):
@@ -1269,11 +1276,18 @@ def actions(observe=True, include_release=True):
     in_progress = set(unobserved_repos)
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
-    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The daily number is a target,
-    # not a ceiling (owner, 2026-12-03); only an explicitly configured cap holds scouting and new-PR shipping.
+    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The target alone is not a
+    # ceiling (owner, 2026-12-03); the steady-pulse cap (2026-12-15) holds scouting, new work and new-PR shipping.
     opened_today, day_target = ledger.day_limit(at, rows)
     _, day_cap = ledger.day_cap(at, rows)
     day_full = bool(day_cap) and opened_today >= day_cap
+    active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
+    depth = {canonical(repo).lower() for repo in active["depth"]}
+    # The exploration budget counts, per Asia/Singapore ISO week, every item created and every empty scout acknowledged
+    # in a repository outside the active Core Pool and the owner's own repositories (2026-12-15).
+    week, inside = at.astimezone(ZONE).isocalendar()[:2], depth | own_repositories()
+    explored = sum(1 for key, ack in acks.items() if key.startswith("scout-") and ack.get("repo")
+                   and canonical(ack["repo"]).lower() not in inside and parse_iso(ack["at"]).astimezone(ZONE).isocalendar()[:2] == week)
     for path in sorted(path_from_config("runs_dir").rglob("item.json")):
         item = load_item(path.parent)
         if item is None:
@@ -1293,6 +1307,8 @@ def actions(observe=True, include_release=True):
                         last_scout[repo] = created
                     if created >= start:
                         hunted.add(repo)
+                    if repo not in inside and created.astimezone(ZONE).isocalendar()[:2] == week:
+                        explored += 1
             if unfinished_item and repo not in unobserved_repos:
                 triage = stalled_action(item, at)
                 if triage:
@@ -1327,7 +1343,6 @@ def actions(observe=True, include_release=True):
     tasks.sort(key=lambda task: task["role"] != "follow")
     slots = {canonical(s["repo"]).lower(): s for s in state.get("repo_slots", [])}
     grouped = plan.by_repo(rows)
-    active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
     candidates = {lane: [] for lane in active}
     standing = {}
     depth_cleared = set()
@@ -1358,7 +1373,6 @@ def actions(observe=True, include_release=True):
         candidates[lane].sort(key=lambda task: (
             -standing[task["repo"].lower()]["merged"], -standing[task["repo"].lower()]["outside_merges"],
             last_scout.get(task["repo"].lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc))))
-    depth = {canonical(repo).lower() for repo in active["depth"]}
     scope, drain = current_scope(), draining(at)
 
     def has_pr(target):
@@ -1370,12 +1384,17 @@ def actions(observe=True, include_release=True):
         # Close to the deadline: finish what has started (implementation, review, fixes, feedback); no new value
         # reviews or scouting, which would only be cut at the deadline.
         tasks = [task for task in tasks if task["role"] != "value-review"]
-    # No cooldown and no count cap (owner, 2026-11-22): each active lane is scouted at most once per shift,
-    # depth lanes first, then every active exploration lane once each depth lane is cleared.
+    if day_full:
+        # Steady pulse (2026-12-15): once the day's cap is reached no new value review or implementation starts;
+        # reviews, fixes and feedback on work already built continue.
+        tasks = [task for task in tasks if task["role"] not in {"value-review", "implement"}]
+    # Each active lane is scouted at most once per shift, depth lanes (the Core Pool) first. Exploration lanes follow
+    # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget.
+    explore_left, explore_why = plan.exploration(len(depth), explored)
     if not day_full and scope != "feedback" and not drain:
         tasks += candidates["depth"]
         if depth <= depth_cleared:
-            tasks += candidates["explore"]
+            tasks += candidates["explore"][:explore_left]
     if tasks:
         limits = CONFIG.get("limits", {})
         # Every stage takes the machine-wide lease under this run name, so two waves or runs never write one repository.
@@ -1444,17 +1463,45 @@ def actions(observe=True, include_release=True):
     why = "Ledger totals use UTC+8 calendar days; owner actions count only open entries."
     if day_target:
         why += (f"\nToday (UTC+8) {opened_today} new PRs have been opened toward the day's target of {day_target}, one "
-                "count shared by all shifts; the target is not a ceiling, and a shortfall is reported with its count and reason.")
+                "count shared by all shifts; " + ("" if day_cap else "the target is not a ceiling, and ")
+                + "a shortfall is reported with its count and reason.")
+    # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
+    new_prs = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
+                     and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
+    from factory.core import mailbus
+    from factory.oss import submit as oss_submit
+
+    hitl = [target for target in new_prs
+            if lanes.prose_mode(items[target].meta["repo"]) == "email-hitl" and not oss_submit.owner_prose(items[target])]
+    if hitl:
+        result = [entry for entry in result if not (entry["kind"] == "ship" and entry["target"] in hitl)]
+        if mailbus.is_configured():
+            for target in hitl:
+                item_obj = items[target]
+                try:
+                    head_sha = item_obj.head_sha()
+                except Exception:
+                    head_sha = ""
+                if head_sha and not mailbus.has_pending_for(target, head_sha, kind="hitl_pr"):
+                    result.append(action(
+                        "mail-request", target, head_sha,
+                        f"Request owner-typed PR prose for {target}",
+                        "Repository uses prose_mode email-hitl; push fork diff and request owner prose in weekly thread.",
+                        [command("mail", "request-pr", "--item", target)],
+                        "Owner prose request email is recorded in workspace/state/mail-pending.json.",
+                    ))
+        why += ("\nWaiting for owner-typed PR prose (prose_mode email-hitl), which submit requires: " + ", ".join(hitl)
+                + ". Leave them built; do not write their PR text.")
     if day_cap:
         why += f"\nA hard cap of {day_cap} new PRs per day is configured."
         if day_full:
-            # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
-            held = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
-                          and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
+            held = [target for target in new_prs if target not in hitl]
             result = [entry for entry in result if not (entry["kind"] == "ship" and entry["target"] in held)]
-            why += " The limit is reached: no lane is scouted and no new PR is opened until the next day."
+            why += (" The limit is reached: no lane is scouted, no new value review or implementation starts and no new "
+                    "PR is opened until the next day; finish reviews and feedback on built work, then close the shift.")
             if held:
                 why += " Built and waiting to ship then: " + ", ".join(held) + "."
+    why += f"\nExploration outside the Core Pool is {explore_why}."
     blocked.sort(key=lambda entry: entry["item"])
     for entry in blocked:
         why += (f"\nNot re-dispatched: {entry['item']} — " + "; ".join(entry["blockers"])

@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Lightweight 15-minute event loop (0 LLM tokens on idle ticks).
+
+Runs under an exclusive non-blocking file lock (workspace/leases/event-loop.lock)
+and performs four decoupled checks:
+  1. Poll Gmail weekly thread replies via mailbus and apply verified actions.
+  2. Watchdog health checks (scheduler service, OAuth expiry, consecutive shift
+     failures, stale worker leases) -> deduplicated email alert on failure.
+  3. Lightweight upstream feedback trigger: when open PRs have new maintainer
+     responses or CI failures and the feedback lock is free, invoke a bounded
+     feedback shift immediately instead of waiting for the next periodic slot.
+  4. Decoupled public snapshot refresh: when ledger/suite inputs changed since
+     the last publish stamp, invoke `bin/factory public publish` under its own
+     publish.lock without touching shift active.lock.
+"""
+import argparse
+import contextlib
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from factory.core import leases, mailbus
+from factory.util import CONFIG, iso, now, parse_iso, read_json, write_json
+
+STAMP_FILES = (
+    "ledger/prs.json",
+    "ledger/pr-history.json",
+    "ledger/pr-outcomes.json",
+)
+
+
+def lock_path():
+    override = os.environ.get("FACTORY_EVENT_LOOP_LOCK")
+    return pathlib.Path(override) if override else ROOT / "workspace" / "leases" / "event-loop.lock"
+
+
+def shift_logs_dir():
+    override = os.environ.get("FACTORY_SHIFT_LOGS")
+    if override:
+        return pathlib.Path(override).expanduser()
+    default_home = pathlib.Path(os.path.expanduser("~")) / "Documents" / "oss-contrib" / "shift-logs"
+    if default_home.is_dir():
+        return default_home
+    return ROOT / "workspace" / "shift-logs"
+
+
+def publish_stamp_path():
+    override = os.environ.get("FACTORY_PUBLISH_STAMP")
+    return pathlib.Path(override) if override else mailbus.state_dir() / "last-publish-stamp.json"
+
+
+@contextlib.contextmanager
+def exclusive_lock():
+    path = lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def check_systemd_unit(unit="software-factory-scheduler.service"):
+    if os.environ.get("FACTORY_EVENT_LOOP_CHECK_SYSTEMD", "1") == "0":
+        return {"checked": False, "active": True}
+    try:
+        proc = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=10)
+        state = (proc.stdout or proc.stderr or "").strip()
+        return {"checked": True, "active": proc.returncode == 0 and state == "active", "state": state}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"checked": False, "active": True, "error": str(error)}
+
+
+def recent_shift_summaries(logs_dir=None, limit=5):
+    folder = pathlib.Path(logs_dir) if logs_dir else shift_logs_dir()
+    if not folder.is_dir():
+        return []
+    files = sorted(folder.glob("*/summary.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+    rows = []
+    for path in files:
+        data = read_json(path)
+        if isinstance(data, dict):
+            rows.append(data)
+    return rows
+
+
+def check_health(*, logs_dir=None, check_systemd=None, at=None):
+    """Detect scheduler downtime, OAuth expiry, consecutive failures, and expired leases."""
+    when = at or now()
+    incidents = []
+
+    svc = (check_systemd or check_systemd_unit)()
+    if svc.get("checked") and not svc.get("active"):
+        incidents.append({
+            "key": "scheduler-down",
+            "title": "software-factory-scheduler.service 未运行",
+            "body": f"检测到调度守护进程状态为 `{svc.get('state', 'unknown')}`，请检查 devbox。",
+        })
+
+    summaries = recent_shift_summaries(logs_dir, limit=5)
+    for row in summaries[:2]:
+        status_text = str(row.get("status") or "") + " " + str(row.get("reason") or "")
+        if "oauth" in status_text.lower() or "failed to authenticate" in status_text.lower():
+            incidents.append({
+                "key": f"oauth-expired-{row.get('run_key') or row.get('name')}",
+                "title": "Claude OAuth 会话失效",
+                "body": f"班次 {row.get('name')} 报告认证失败：{status_text.strip()[:300]}",
+            })
+            break
+
+    bad_streak = 0
+    bad_names = []
+    for row in summaries:
+        st = str(row.get("status") or "")
+        if st in {"exited 0", "skipped", "disabled"}:
+            break
+        bad_streak += 1
+        bad_names.append(f"{row.get('name')} ({st})")
+    if bad_streak >= 2:
+        incidents.append({
+            "key": "consecutive-shift-failures",
+            "title": f"连续 {bad_streak} 个班次未正常结束",
+            "body": "最近异常班次：\n- " + "\n- ".join(bad_names),
+        })
+
+    ttl_min = int((CONFIG.get("limits") or {}).get("lease_ttl_minutes", leases.DEFAULT_TTL_MINUTES))
+    lease_file = leases.directory() / "leases.json"
+    lease_data = read_json(lease_file, {})
+    holders = lease_data.get("holders") if isinstance(lease_data, dict) else {}
+    stale = []
+    if isinstance(holders, dict):
+        for holder, info in holders.items():
+            if not isinstance(info, dict):
+                continue
+            raw_ref = info.get("renewed_at") or info.get("acquired_at")
+            ref = parse_iso(raw_ref) if isinstance(raw_ref, str) and raw_ref else None
+            if ref and (when - ref) > dt.timedelta(minutes=ttl_min + 15):
+                stale.append(f"{holder} (since {info.get('acquired_at')})")
+    if stale:
+        incidents.append({
+            "key": "stale-worker-lease",
+            "title": "检测到超时未释放的 Worker 租约",
+            "body": "过期租约：\n- " + "\n- ".join(stale),
+        })
+
+    return incidents
+
+
+def compute_publish_digest(logs_dir=None):
+    h = hashlib.sha256()
+    for rel in STAMP_FILES:
+        path = ROOT / rel
+        if path.is_file():
+            st = path.stat()
+            h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+    suite = (pathlib.Path(logs_dir) if logs_dir else shift_logs_dir()) / "suite.json"
+    if suite.is_file():
+        st = suite.stat()
+        h.update(f"suite.json:{st.st_size}:{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()
+
+
+def maybe_trigger_publish(*, logs_dir=None, dry_run=False, runner=None):
+    clone = (CONFIG.get("public") or {}).get("clone")
+    if not clone:
+        return {"ran": False, "reason": "public.clone not configured"}
+    digest = compute_publish_digest(logs_dir)
+    stamp_file = publish_stamp_path()
+    prev = read_json(stamp_file, {})
+    if isinstance(prev, dict) and prev.get("digest") == digest:
+        return {"ran": False, "reason": "unchanged"}
+    if dry_run:
+        return {"ran": False, "reason": "dry-run", "would_publish": True}
+
+    cmd = [sys.executable, str(ROOT / "bin/factory"), "public", "publish", "--clone", str(pathlib.Path(clone).expanduser())]
+    suite = (pathlib.Path(logs_dir) if logs_dir else shift_logs_dir()) / "suite.json"
+    if suite.is_file():
+        cmd += ["--suite-report", str(suite)]
+    if runner is not None:
+        res = runner(cmd)
+    else:
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600)
+        res = {"returncode": proc.returncode, "stdout": proc.stdout[-1000:], "stderr": proc.stderr[-500:]}
+    if res.get("returncode") == 0:
+        stamp_file.parent.mkdir(parents=True, exist_ok=True)
+        write_json(stamp_file, {"digest": digest, "published_at": iso()})
+        return {"ran": True, "ok": True}
+    if res.get("returncode") == 75:
+        return {"ran": False, "reason": "publish-lock-busy"}
+    return {"ran": True, "ok": False, "returncode": res.get("returncode"), "error": res.get("stderr") or res.get("stdout")}
+
+
+def maybe_trigger_feedback(*, dry_run=False, checker=None, launcher=None):
+    if mailbus.is_paused():
+        return {"triggered": False, "reason": "factory-paused"}
+    if checker is not None:
+        owed = checker()
+    else:
+        # Lightweight check against saved nextaction queue for feedback scope (zero LLM calls).
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "bin/factory"), "next", "--scope", "feedback", "--json"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode != 0:
+            return {"triggered": False, "reason": f"next-exit-{proc.returncode}"}
+        try:
+            data = json.loads(proc.stdout or "{}")
+            actions = data.get("actions") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        except ValueError:
+            actions = []
+        actionable = [a for a in actions if isinstance(a, dict) and a.get("kind") not in {"report", "idle", "commit", "push"}]
+        owed = len(actionable) > 0
+
+    if not owed:
+        return {"triggered": False, "reason": "no-feedback-owed"}
+    if dry_run:
+        return {"triggered": False, "reason": "dry-run", "would_trigger": True}
+
+    cmd = [sys.executable, str(ROOT / "schedule/agent-shift.py"), "run", "feedback"]
+    if launcher is not None:
+        return launcher(cmd)
+    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"triggered": True, "pid": proc.pid}
+
+
+def run_tick(*, dry_run=False, skip_feedback=False, skip_publish=False, logs_dir=None,
+             mail_poller=None, alert_sender=None, check_systemd=None,
+             feedback_checker=None, feedback_launcher=None, publish_runner=None):
+    with exclusive_lock() as acquired:
+        if not acquired:
+            return {"ok": True, "skipped": "event-loop-lock-busy"}
+
+        result = {"ok": True, "at": iso(), "dry_run": dry_run}
+        try:
+            poller = mail_poller or (lambda: mailbus.poll_and_apply(dry_run=dry_run))
+            result["mail"] = poller()
+        except Exception as error:
+            result["mail"] = {"ok": False, "error": str(error)}
+
+        incidents = check_health(logs_dir=logs_dir, check_systemd=check_systemd)
+        result["incidents"] = [inc["key"] for inc in incidents]
+        sender = alert_sender or mailbus.send_alert
+        alerts = []
+        for inc in incidents:
+            if dry_run:
+                alerts.append({"key": inc["key"], "dry_run": True})
+            else:
+                try:
+                    alerts.append(sender(inc["key"], inc["title"], inc["body"]))
+                except Exception as error:
+                    alerts.append({"key": inc["key"], "ok": False, "error": str(error)})
+        result["alerts"] = alerts
+
+        if not skip_feedback:
+            result["feedback"] = maybe_trigger_feedback(
+                dry_run=dry_run, checker=feedback_checker, launcher=feedback_launcher
+            )
+
+        if not skip_publish:
+            pub = maybe_trigger_publish(logs_dir=logs_dir, dry_run=dry_run, runner=publish_runner)
+            result["publish"] = pub
+            if pub.get("ran") and not pub.get("ok") and not dry_run:
+                try:
+                    sender("public-publish-failed", "公开看板发布失败", str(pub.get("error") or "")[:500])
+                except Exception:
+                    pass
+
+        return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Lightweight 15-minute OSS factory event loop")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip-feedback", action="store_true")
+    parser.add_argument("--skip-publish", action="store_true")
+    args = parser.parse_args(argv)
+    out = run_tick(dry_run=args.dry_run, skip_feedback=args.skip_feedback, skip_publish=args.skip_publish)
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0 if out.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

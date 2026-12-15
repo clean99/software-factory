@@ -448,15 +448,77 @@ class Watch(unittest.TestCase):
         self.assertFalse(watch.rerun_needed(report["repos"][0]))
         self.assertFalse(self.state.exists())
 
+    @staticmethod
+    def lane_order(depth, explore=()):
+        return lambda lane=None: {"depth": list(depth), "explore": list(explore)}.get(lane, [*depth, *explore])
+
     def test_default_watchlist_comes_from_depth_order(self):
+        limits = {**CONFIG["limits"], "core_pool_min_active": 2}
         for content in ([], {}, {"repos": []}):
-            with self.subTest(content=content), patch.object(watch.lanes, "order", return_value=["o/s", "o/r"]):
+            with self.subTest(content=content), patch.dict(CONFIG, {"limits": limits}), \
+                    patch.object(watch.lanes, "order", side_effect=self.lane_order(["o/s", "o/r"], ["o/x"])):
                 write_json(self.root / "lines/oss/watch.json", content)
                 report = watch.run(dry_run=True)
                 self.assertEqual([row["repo"] for row in report["repos"]], ["o/s", "o/r"])
         (self.root / "lines/oss/watch.json").unlink()
-        with patch.object(watch.lanes, "order", return_value=["o/s"]):
+        with patch.object(watch.lanes, "order", side_effect=self.lane_order(["o/s"])):
             self.assertEqual([row["repo"] for row in watch.run(dry_run=True)["repos"]], ["o/s"])
+
+    def test_exploration_lanes_are_scanned_only_while_the_circuit_breaker_is_open(self):
+        (self.root / "lines/oss/watch.json").unlink()
+        order = self.lane_order(["o/r", "o/s"], ["o/x"])
+        cases = [({"core_pool_min_active": 2, "explore_weekly_budget": 15}, ["o/r", "o/s"]),
+                 ({"core_pool_min_active": 3, "explore_weekly_budget": 15}, ["o/r", "o/s", "o/x"]),
+                 ({"core_pool_min_active": 3, "explore_weekly_budget": 0}, ["o/r", "o/s"]),
+                 ({"core_pool_min_active": None, "explore_weekly_budget": None}, ["o/r", "o/s", "o/x"])]
+        for settings, expected in cases:
+            limits = {key: value for key, value in {**CONFIG["limits"], **settings}.items() if value is not None}
+            with self.subTest(settings=settings), patch.dict(CONFIG, {"limits": limits}), \
+                    patch.object(watch.lanes, "order", side_effect=order):
+                self.assertEqual([entry["repo"] for entry in watch.shortlist()], expected)
+                self.assertEqual([row["repo"] for row in watch.run(dry_run=True)["repos"]], expected)
+        # While the deployed Core Pool keeps the breaker closed, a default scan reads no exploration lane.
+        depth = watch.lanes.order("depth")
+        if len(depth) >= CONFIG["limits"].get("core_pool_min_active", len(depth) + 1):
+            self.assertEqual(watch.default_lanes(), depth)
+
+    def test_a_closed_breaker_moves_exploration_cursors_so_a_reopened_breaker_reads_a_short_window(self):
+        (self.root / "lines/oss/watch.json").unlink()
+        write_json(self.state, {"o/x": OLD, "o/r": OLD})
+        order = self.lane_order(["o/r", "o/s"], ["o/x"])
+        closed = {**CONFIG["limits"], "core_pool_min_active": 2, "explore_weekly_budget": 15}
+        later = AT + dt.timedelta(weeks=3)
+        with patch.object(watch.lanes, "order", side_effect=order), patch.dict(CONFIG, {"limits": closed}):
+            report = watch.run(dry_run=True)
+            self.assertEqual(read_json(self.state)["o/x"], OLD, "a dry run moves no cursor")
+            self.assertEqual(report["passed_over"], ["o/x"])
+            report = watch.run()
+            self.assertEqual([row["repo"] for row in report["repos"]], ["o/r", "o/s"], "a passed lane is not reported as read")
+            self.assertEqual(report["passed_over"], ["o/x"])
+            self.assertIn("1 exploration lanes not scanned", "\n".join(watch.summary(report)))
+            self.assertEqual(read_json(self.state), {"o/x": iso(AT), "o/r": iso(AT), "o/s": iso(AT)})
+            with patch.object(watch, "now", return_value=later):
+                watch.run(repos=["o/r"])
+                self.assertEqual(read_json(self.state)["o/x"], iso(AT), "a named scan passes over nothing")
+                watch.run()
+            self.assertEqual(read_json(self.state)["o/x"], iso(later))
+        opened = {**closed, "core_pool_min_active": 3}
+        with patch.object(watch.lanes, "order", side_effect=order), patch.dict(CONFIG, {"limits": opened}), \
+                patch.object(watch, "now", return_value=later + dt.timedelta(hours=6)):
+            report = watch.run()
+        row = next(row for row in report["repos"] if row["repo"] == "o/x")
+        self.assertEqual(row["since"], iso(later))
+        self.assertNotIn("passed_over", report)
+        self.assertEqual(read_json(self.state)["o/x"], iso(later + dt.timedelta(hours=6)))
+
+    def test_a_named_exploration_lane_is_scanned_while_the_breaker_is_closed(self):
+        (self.root / "lines/oss/watch.json").unlink()
+        limits = {**CONFIG["limits"], "core_pool_min_active": 2}
+        with patch.dict(CONFIG, {"limits": limits}), \
+                patch.object(watch.lanes, "order", side_effect=self.lane_order(["o/r", "o/s"], ["o/x"])):
+            self.assertEqual([row["repo"] for row in watch.run(repos=["o/x"], dry_run=True)["repos"]], ["o/x"])
+            with self.assertRaisesRegex(ValueError, "not in watch list: o/unlisted"):
+                watch.run(repos=["o/unlisted"], dry_run=True)
 
     def test_explicit_watchlist_overrides_lanes(self):
         with patch.object(watch.lanes, "order", side_effect=AssertionError("explicit repos must win")):

@@ -50,6 +50,9 @@ GITHUB_RETRY = 30
 GITHUB_TIMEOUT = 30
 # The Devbox snapshot build alone took 206s on 2026-11-22 (one gitleaks call per exported file); 600s timed out.
 PUBLIC_TIMEOUT = 30 * 60
+# Since 2026-12-15 the refresh runs after the run released active.lock and runner.lock; until then the summary says so.
+PUBLISH_OWED = {"ok": True, "pending": "public refresh runs after the run releases its locks"}
+PUBLISH_BUSY = "publish in progress"
 # The evening slot ran alone until 2026-11-21 under the plain daily-YYYY-MM-DD key. It keeps that key, so its
 # saved claims still dedupe; every other daily slot appends its local time (daily-YYYY-MM-DD-0543).
 PLAIN_KEY_TIME = "21:43"
@@ -105,8 +108,10 @@ PROMPT = (
     "Bad-PR feedback becomes a bin/factory lessons add --status candidate entry and an owner action. "
     "Unclear feedback goes to docs/owner-actions.md with one notification; withhold new work for that project. "
     "If the inbox read fails, withhold all new contributions. Then handle existing contributions and failing CI; "
-    "then qualified new contributions within the new-PR plan below, from permitted lanes; when every active lane is cleared "
-    "and the shift still has room, look for new repositories as schedule/session-shift.md describes. Reproduce, implement, "
+    "then qualified new contributions within the new-PR plan below, from permitted lanes; when every active lane is cleared, "
+    "the shift still has room and bin/factory next reports exploration outside the Core Pool open (the weekly circuit "
+    "breaker), look for new repositories as schedule/session-shift.md describes; while it reports closed or spent, close "
+    "the shift instead. Reproduce, implement, "
     "independently review, test, and ship only through the gates under the standing approval recorded in lines/oss/policy.md. "
     "Refresh counts. A shortfall is valid when the closing report gives the count and the reason. Never open low-value PRs, "
     "split work to raise the count or nudge maintainers to fill the target."
@@ -262,8 +267,11 @@ def load_schedule(path=SCHEDULE, environ=None):
         if not isinstance(spec, dict) or type(spec.get("enabled")) is not bool:
             raise ValueError(f"{kind}.enabled must be boolean")
         ZoneInfo(spec["zone"])
-        if ("time" in spec) == ("times" in spec) or (kind == "weekly" and "times" in spec):
-            raise ValueError(f"{kind} needs exactly one of time or times; weekly takes a single time")
+        if sum(field in spec for field in ("time", "times", "every_hours")) != 1 or (kind == "weekly" and "time" not in spec):
+            raise ValueError(f"{kind} needs exactly one of time, times or every_hours; weekly takes a single time")
+        every = spec.get("every_hours", 24)
+        if type(every) is not int or not 0 < every <= 24 or 24 % every:
+            raise ValueError(f"{kind}.every_hours must be a whole number of hours that divides the day")
         times = slot_times(spec)
         if not isinstance(times, list) or not times or not all(isinstance(text, str) for text in times):
             raise ValueError(f"{kind}.times must be a nonempty list of HH:MM strings")
@@ -275,7 +283,8 @@ def load_schedule(path=SCHEDULE, environ=None):
         for field in ("minutes", "grace_minutes"):
             if not isinstance(spec[field], (int, float)) or not 0 < spec[field] <= 10080:
                 raise ValueError(f"{kind}.{field} must be positive and at most one week")
-        # The post-shift public refresh still holds the runner lock, so it must fit as well.
+        # The post-shift public refresh no longer holds the run's locks, but it must finish before the next run's
+        # refresh, which would otherwise skip under publish.lock.
         if len(times) > 1 and spec["minutes"] + spec["grace_minutes"] + PUBLIC_TIMEOUT / 60 > min(gaps(times)):
             raise ValueError(f"{kind}.minutes plus grace_minutes and the {PUBLIC_TIMEOUT // 60}-minute public refresh "
                              "must fit between consecutive slots")
@@ -301,6 +310,9 @@ def load_schedule(path=SCHEDULE, environ=None):
 
 
 def slot_times(spec):
+    """HH:MM slots of one day; every_hours counts from local midnight (every_hours 6: 00:00, 06:00, 12:00, 18:00)."""
+    if "every_hours" in spec:
+        return [f"{hour:02d}:00" for hour in range(0, 24, spec["every_hours"])]
     return spec["times"] if "times" in spec else [spec["time"]]
 
 
@@ -701,17 +713,22 @@ def launch_status(kind, slot, deadline):
 
 
 def new_pr_plan(started):
-    """The day's new-PR target, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26); a
-    target and not a ceiling since 2026-12-03 unless limits.new_prs_per_day_cap is configured."""
+    """The day's new-PR target, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26). It was
+    a target and not a ceiling from 2026-12-03; limits.new_prs_per_day_cap, configured since 2026-12-15 (steady pulse),
+    is a hard ceiling that also stops new value reviews and implementation, so the target is not described as open-ended
+    while a cap is set."""
     limits = CONFIG.get("limits", {})
     target, cap = limits.get("new_prs_per_day_target"), limits.get("new_prs_per_day_cap")
     if target is None and cap is None:
         return ""
     goal = (f"the day's target is {target} qualified new PRs in total across all of the day's shifts, counted per "
-            "Asia/Singapore calendar day and not per shift; it is a target and not a ceiling, so qualified work keeps "
-            "shipping after it is reached" if target is not None else "")
-    limit = (f"; a hard cap of {cap} new PRs per day is configured: once bin/factory next reports it reached, start no "
-             "new contribution and open no new PR until the next day, submit refuses one and built work ships then"
+            "Asia/Singapore calendar day and not per shift" if target is not None else "")
+    if goal and cap is None:
+        goal += "; it is a target and not a ceiling, so qualified work keeps shipping after it is reached"
+    limit = (f"; a hard cap of {cap} new PRs per day is configured and is a ceiling: once "
+             "bin/factory next reports it reached, start no new value review, implementation or other new contribution "
+             "and open no new PR until the next day, submit refuses one and built work ships then; review, fixes, "
+             "feedback and records continue, and when only new work is left close the shift"
              if cap is not None else "")
     return (f" New-PR plan: {goal or 'the day has no target'}{limit}; this shift started at {started.isoformat()}. "
             "Feedback on existing PRs and failing CI come before new work. bin/factory next reports today's count. A "
@@ -822,12 +839,22 @@ def run_session(name, out, deadline, spec=None, kind="daily", key=None, slot=Non
 def refresh_public(out):
     """Best-effort post-shift publication, independent of the session's retry loop."""
     try:
+        # Imported here: plan, status and doctor need only the scheduler's own modules.
+        from factory.core import public
+
         clone = load_config(ROOT).get("public", {}).get("clone")
         if not clone:
             return {"ok": True, "skipped": "public.clone is not configured"}
         clone = pathlib.Path(clone).expanduser()
         if not clone.is_absolute():
             clone = ROOT / clone
+        # Never wait for another publication: the command takes publish.lock itself and returns public.BUSY if it
+        # lost a race with this check.
+        try:
+            with public.publish_lock():
+                pass
+        except BlockingIOError:
+            return {"ok": True, "skipped": PUBLISH_BUSY}
         command = [str(ROOT / "bin/factory"), "public", "publish", "--clone", str(clone)]
         reports = [out.parent / "suite.json", *out.parent.glob("*/suite.json")]
         reports = [path for path in reports if path.is_file()]
@@ -836,6 +863,8 @@ def refresh_public(out):
             command += ["--suite-report", str(report)]
         process = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                  timeout=PUBLIC_TIMEOUT, env={**os.environ, "PATH": runtime_config()["path"], "GIT_TERMINAL_PROMPT": "0"})
+        if process.returncode == public.BUSY:
+            return {"ok": True, "skipped": PUBLISH_BUSY}
         if process.returncode:
             raise ValueError((process.stderr or "") + (process.stdout or "") or f"public publish exited {process.returncode}")
         result = json.loads(process.stdout)
@@ -936,19 +965,38 @@ def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None, run_s
             summary["github_access"] = access
         if stale:
             summary["stale_lease_released"] = stale
-        write_json(out / "summary.json", summary)
-        (out.parent / "latest.json").write_text(json.dumps({"name": name, "summary": str(out / "summary.json")}) + "\n")
         if kind in {"daily", FEEDBACK} and attempts:
-            summary["public_refresh"] = refresh_public(out)
+            summary["public_refresh"] = dict(PUBLISH_OWED)
         elif kind == "weekly":
             summary["public_refresh"] = {"ok": True, "skipped": "weekly owner review required"}
         else:
             summary["public_refresh"] = {"ok": True, "skipped": "no session launched"}
         write_json(out / "summary.json", summary)
+        (out.parent / "latest.json").write_text(json.dumps({"name": name, "summary": str(out / "summary.json")}) + "\n")
         line = next((row for row in reversed(summary["final"].splitlines()) if "今日合入" in row), "")
         notify(line.strip() if status == "exited 0" and line else f"shift {name}: {status}")
-        if not summary["public_refresh"].get("ok"):
-            notify(f"shift {name}: public refresh failed: {summary['public_refresh'].get('error', '')}")
+    return summary
+
+
+def publish_owed(summary):
+    return isinstance(summary, dict) and summary.get("public_refresh") == PUBLISH_OWED
+
+
+def publish_after(directory, summary):
+    """The post-shift public refresh, run once the run has released active.lock and runner.lock so the next run never
+    waits on a publication. Its result replaces the pending marker in the saved summary."""
+    if not publish_owed(summary):
+        return summary
+    out = directory / summary["name"]
+    summary["public_refresh"] = result = refresh_public(out)
+    try:
+        saved = json.loads((out / "summary.json").read_text())
+        saved["public_refresh"] = result
+        write_json(out / "summary.json", saved)
+    except (OSError, ValueError) as error:
+        notify(f"shift {summary['name']}: public refresh result not saved: {error}")
+    if not result.get("ok"):
+        notify(f"shift {summary['name']}: public refresh failed: {result.get('error', '')}")
     return summary
 
 
@@ -1031,7 +1079,8 @@ def execute_locked_claim(directory, record, config, dry_run=False):
             if summary["status"] == "deferred" and not summary["attempts"]:
                 return defer_record(directory, record, spec, summary["reason"])
             status = {"exited 0": "finished", "missed": "skipped", "disabled": "skipped"}.get(summary["status"], "failed")
-            # The runner and active.lock were held until now, including the public refresh after the session.
+            # The runner lock was released when run_shift returned and active.lock is released below; the public refresh
+            # waits for both (publish_after).
             transition(directory, record, status, summary["reason"], ended_at=utcnow().isoformat())
             record_event(directory, "end", run_key=record["run_key"], kind=kind, status=summary["status"], prs_created=summary.get("prs_created"))
             if summary.get("attempts"):
@@ -1200,7 +1249,9 @@ def daemon():
     directory = logs_dir()
     directory.mkdir(parents=True, exist_ok=True)
     # One worker per group: a feedback run never waits behind a long contribution run, and neither group overlaps itself.
-    with file_lock(directory / "scheduler.lock"), concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    # Public refreshes run on their own workers once a run has ended, so a publication never holds a group's worker.
+    with file_lock(directory / "scheduler.lock"), concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=2) as publisher:
         cursor_path = directory / "scheduler-state.json"
         cursors = json.loads(cursor_path.read_text()) if cursor_path.exists() else {}
         active = {}
@@ -1216,8 +1267,10 @@ def daemon():
                 continue
             for name, future in list(active.items()):
                 if future.done():
-                    future.result()
+                    summary = future.result()
                     del active[name]
+                    if publish_owed(summary):
+                        publisher.submit(publish_after, directory, summary)
             recover_abandoned(directory, config, now)
             ready = scheduled_records(directory, config, now, cursors)
             atomic_json(cursor_path, cursors)
@@ -1409,6 +1462,7 @@ def main():
             while result.get("status") == "claimed" and result.get("deferred_at"):
                 time.sleep(30)
                 result = execute_claim(directory, record, load_schedule(), args.dry_run)
+            result = publish_after(directory, result)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["status"] in {"finished", "exited 0", "skipped", "already claimed"} else 1
         elif args.action == "daemon":

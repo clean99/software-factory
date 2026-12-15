@@ -887,11 +887,12 @@ def main(argv=None):
     s.set_defaults(fn=cmd_park)
 
     clones.register(sub)
-    from factory.core import metrics, ownerops, public
+    from factory.core import mailbus, metrics, ownerops, public
 
     ownerops.register(sub)
     metrics.register(sub)
     public.register(sub)
+    mailbus.register(sub)
 
     a = p.parse_args(argv)
     try:

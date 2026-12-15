@@ -328,6 +328,79 @@ def public_links(config):
             "dashboard": dashboard}
 
 
+ROLLING_DAYS = 30
+ROLLING_MATURED_WINDOW_DAYS = 45
+MILESTONES = [
+    {"date": "2026-11-23", "week": "2026-11-23", "label": "Pre-gate broad exploration spike (W48)"},
+    {"date": "2026-11-30", "week": "2026-11-30", "label": "Merge-recency and first-contact gates added"},
+    {"date": "2026-12-15", "week": "2026-12-15", "label": "v2 Core Pool, Email HITL and Dual-Loop scheduler"},
+]
+
+
+def rolling_30d_projection(prs, outcomes, opened, generated_at):
+    """Rolling recent health view separate from all-time cumulative cohort counts."""
+    as_of = generated_at.date()
+    recent_start = as_of - dt.timedelta(days=ROLLING_DAYS)
+    matured_cutoff = as_of - dt.timedelta(days=MATURITY_DAYS)
+    matured_start = as_of - dt.timedelta(days=ROLLING_MATURED_WINDOW_DAYS)
+    recent = {
+        "window_days": ROLLING_DAYS,
+        "as_of": as_of.isoformat(),
+        "since": recent_start.isoformat(),
+        "opened": 0,
+        "merged": 0,
+        "merged_no_rework": 0,
+        "closed": 0,
+        "open": 0,
+        "decided_merge_rate": None,
+        "matured_window_days": ROLLING_MATURED_WINDOW_DAYS,
+        "matured_since": matured_start.isoformat(),
+        "matured_cutoff": matured_cutoff.isoformat(),
+        "matured_n": 0,
+        "matured_merged": 0,
+        "matured_no_rework": 0,
+        "matured_closed": 0,
+        "matured_open": 0,
+        "matured_merge_rate": None,
+        "matured_no_rework_rate": None,
+    }
+    for row in prs:
+        url = row["url"]
+        at = opened.get(url)
+        if not at:
+            continue
+        day = at.date()
+        result = outcomes[url]
+        if day >= recent_start:
+            recent["opened"] += 1
+            if row["outcome"] == "merged":
+                recent["merged"] += 1
+            elif row["outcome"] == "closed":
+                recent["closed"] += 1
+            else:
+                recent["open"] += 1
+            if result["bucket"] == "merged_no_rework":
+                recent["merged_no_rework"] += 1
+        if matured_start <= day <= matured_cutoff:
+            recent["matured_n"] += 1
+            if row["outcome"] == "merged":
+                recent["matured_merged"] += 1
+            elif row["outcome"] == "closed":
+                recent["matured_closed"] += 1
+            else:
+                recent["matured_open"] += 1
+            if result["bucket"] == "merged_no_rework":
+                recent["matured_no_rework"] += 1
+    decided = recent["merged"] + recent["closed"]
+    if decided:
+        recent["decided_merge_rate"] = round(recent["merged"] / decided, 4)
+    if recent["matured_n"]:
+        recent["matured_merge_rate"] = round(recent["matured_merged"] / recent["matured_n"], 4)
+    if recent["matured_merged"]:
+        recent["matured_no_rework_rate"] = round(recent["matured_no_rework"] / recent["matured_merged"], 4)
+    return recent
+
+
 def cohort_projection(prs, outcomes, opened, generated_at):
     cutoff = generated_at.date() - dt.timedelta(days=MATURITY_DAYS)
     cohort = {"maturity_days": MATURITY_DAYS, "min_sample": MIN_RATE_SAMPLE, "as_of": generated_at.date().isoformat(), "cutoff": cutoff.isoformat(),
@@ -718,7 +791,8 @@ def compute(snapshot, config, generated_at=None):
            "Local git history", history_data["commits"] if history_data else 0, history_data["commits"] if history_data else 0,
            reason="Git history could not be read." if history_data is None else None,
            note="Only explicitly labeled repair commits; differently worded repairs are excluded.")
-    weekly = weekly_series(prs, lead, upstream, outcomes, opened)
+    weekly = weekly_series(prs, lead, upstream, outcomes, opened, shifts=shifts, items=snapshot.get("items"))
+    rolling_30d = rolling_30d_projection(prs, outcomes, opened, generated_at)
     history_cache = snapshot.get("pr_history")
     history_cache = history_cache if isinstance(history_cache, dict) else {}
     check = history_cache.get("reconciliation")
@@ -729,7 +803,8 @@ def compute(snapshot, config, generated_at=None):
                                    replacements=pairs["replacements"], replacement_errors=invalid_pairs,
                                    expected_urls={r["url"] for r in prs})
     return {"schema_version": SCHEMA_VERSION, "generated_at": generated_at.isoformat(timespec="seconds"), "activity": activity,
-            "links": public_links(config), "metrics": metrics, "weekly": weekly, **projection,
+            "links": public_links(config), "metrics": metrics, "weekly": weekly, "rolling_30d": rolling_30d,
+            "milestones": MILESTONES, **projection,
             "reconciliation": reconciliation(snapshot.get("pr_history")), "improvements": public_improvements,
             "input_quality": {**snapshot.get("input_quality", {}), "invalid_pr_rows": invalid, "duplicate_pr_rows": duplicates,
                               "invalid_outcome_rows": invalid_outcomes, "invalid_improvements": invalid_improvements},
@@ -751,10 +826,11 @@ def compute(snapshot, config, generated_at=None):
                             "Factory speed measures candidate-to-submission work, not waiting for maintainers. Maintainer response, approval and merge latency are not measured."]}
 
 
-def weekly_series(prs, lead, upstream, outcomes, opened):
+def weekly_series(prs, lead, upstream, outcomes, opened, shifts=None, items=None):
     buckets = defaultdict(lambda: {"opened": 0, "merged": 0, "cohort_merged": 0, "cohort_no_rework": 0,
                                    "cohort_closed": 0, "cohort_open": 0, "lead_hours": [], "fix_hours": [],
-                                   "history_covered": 0, "history_total": 0})
+                                   "history_covered": 0, "history_total": 0,
+                                   "shifts_clean": 0, "shifts_total": 0, "large_or_proposal_count": 0})
     submitted_coverage = merged_coverage = 0
     for row in prs:
         url = row["url"]
@@ -778,6 +854,26 @@ def weekly_series(prs, lead, upstream, outcomes, opened):
         if row["outcome"] == "merged" and (merged_week := week(row.get("merged_at"))):
             merged_coverage += 1
             buckets[merged_week]["merged"] += 1
+    for shift in (shifts or []):
+        st = shift.get("status")
+        if not (isinstance(st, str) and st.strip()):
+            continue
+        sw = week(shift.get("ended_at"))
+        if sw and sw in buckets:
+            buckets[sw]["shifts_total"] += 1
+            if st == "exited 0":
+                buckets[sw]["shifts_clean"] += 1
+    for item in (items or []):
+        meta = item.get("meta") if isinstance(item, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        is_big = (meta.get("kind") == "large" or meta.get("track") in {"proposal-first", "own-repo"}
+                  or bool(item.get("has_proposal")))
+        if not is_big:
+            continue
+        iw = week(meta.get("created_at") or meta.get("submitted_at"))
+        if iw and iw in buckets:
+            buckets[iw]["large_or_proposal_count"] += 1
     rows = []
     if buckets:
         current, end = dt.date.fromisoformat(min(buckets)), dt.date.fromisoformat(max(buckets))
@@ -786,7 +882,14 @@ def weekly_series(prs, lead, upstream, outcomes, opened):
             bucket = buckets[key]
             lead_values = bucket.pop("lead_hours")
             fix_values = bucket.pop("fix_hours")
+            shifts_clean = bucket.pop("shifts_clean")
+            shifts_total = bucket.pop("shifts_total")
+            opened_n = bucket["opened"]
+            merged_n = bucket["cohort_merged"]
             rows.append({"week": key, **bucket,
+                         "weekly_merge_share": round(merged_n / opened_n, 4) if opened_n else None,
+                         "weekly_no_rework_share": round(bucket["cohort_no_rework"] / merged_n, 4) if merged_n else None,
+                         "weekly_shift_completion_share": round(shifts_clean / shifts_total, 4) if shifts_total else None,
                          "median_lead_hours": round(statistics.median(lead_values), 3) if lead_values else None,
                          "lead_time_samples": len(lead_values),
                          "review_fix_hours": round(statistics.median(fix_values), 3) if fix_values else None,

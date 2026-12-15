@@ -1,19 +1,19 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-15T09:56:52+00:00",
+  "generated_at": "2026-12-15T14:35:50+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-14T18:28:39+00:00",
+    "as_of": "2026-12-15T11:30:37+00:00",
     "as_of_local_date": "2026-12-15",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-14T18:28:39+00:00",
+      "checked_at": "2026-12-15T11:30:37+00:00",
       "error": null
     },
     "today": {
       "date": "2026-12-15",
       "opened": 0,
-      "merged": 1,
+      "merged": 2,
       "closed_unmerged": 0,
       "partial": true
     },
@@ -183,16 +183,16 @@
       {
         "date": "2026-12-15",
         "opened": 0,
-        "merged": 1,
+        "merged": 2,
         "closed_unmerged": 0
       }
     ],
     "window_days": 28,
     "totals": {
       "opened": 255,
-      "merged": 135,
+      "merged": 136,
       "closed_unmerged": 15,
-      "open": 105,
+      "open": 104,
       "first_opened_local_date": "2026-10-25",
       "projects_with_merges": 35
     },
@@ -351,7 +351,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 255,
+        "covered": 254,
         "total": 255
       },
       "reason": null,
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 255,
+        "covered": 254,
         "total": 255
       },
       "reason": null,
@@ -383,7 +383,7 @@
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 255,
+        "covered": 254,
         "total": 255
       },
       "reason": null,
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 247,
+      "value": 250,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 104
+        "total": 105
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 100
+        "total": 101
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3080.5,
+      "value": 3151.3,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 78,
-        "total": 104
+        "covered": 79,
+        "total": 105
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 12266,
+      "value": 12365,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 78,
-        "total": 104
+        "covered": 79,
+        "total": 105
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,25 +679,25 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.279,
+      "value": 0.286,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 104,
-        "total": 104
+        "covered": 105,
+        "total": 105
       },
       "reason": null,
       "note": null,
-      "numerator": 29,
-      "denominator": 104,
+      "numerator": 30,
+      "denominator": 105,
       "since": "2026-11-12"
     },
     "factory_test_count": {
       "label": "Factory test count",
       "group": "Factory health",
-      "value": 1566,
+      "value": 2155,
       "unit": "count",
       "status": "tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
@@ -712,7 +712,7 @@
     "factory_test_runtime": {
       "label": "Factory test runtime",
       "group": "Factory health",
-      "value": 165.787,
+      "value": 352.417,
       "unit": "seconds",
       "status": "tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 227,
-        "total": 227
+        "covered": 234,
+        "total": 234
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -782,6 +782,10 @@
         "cohort_open": 7,
         "history_covered": 22,
         "history_total": 22,
+        "large_or_proposal_count": 7,
+        "weekly_merge_share": 0.5909,
+        "weekly_no_rework_share": 0.7692,
+        "weekly_shift_completion_share": null,
         "median_lead_hours": 1.07,
         "lead_time_samples": 22,
         "review_fix_hours": 10.097,
@@ -798,6 +802,10 @@
         "cohort_open": 4,
         "history_covered": 68,
         "history_total": 68,
+        "large_or_proposal_count": 0,
+        "weekly_merge_share": 0.8676,
+        "weekly_no_rework_share": 0.7458,
+        "weekly_shift_completion_share": null,
         "median_lead_hours": 1.442,
         "lead_time_samples": 68,
         "review_fix_hours": 0.914,
@@ -812,8 +820,12 @@
         "cohort_no_rework": 17,
         "cohort_closed": 3,
         "cohort_open": 3,
-        "history_covered": 35,
+        "history_covered": 34,
         "history_total": 35,
+        "large_or_proposal_count": 0,
+        "weekly_merge_share": 0.8286,
+        "weekly_no_rework_share": 0.5862,
+        "weekly_shift_completion_share": null,
         "median_lead_hours": 5.702,
         "lead_time_samples": 35,
         "review_fix_hours": 6.762,
@@ -830,6 +842,10 @@
         "cohort_open": 0,
         "history_covered": 4,
         "history_total": 4,
+        "large_or_proposal_count": 2,
+        "weekly_merge_share": 1.0,
+        "weekly_no_rework_share": 1.0,
+        "weekly_shift_completion_share": 0.7143,
         "median_lead_hours": 5.445,
         "lead_time_samples": 4,
         "review_fix_hours": null,
@@ -846,6 +862,10 @@
         "cohort_open": 3,
         "history_covered": 4,
         "history_total": 4,
+        "large_or_proposal_count": 3,
+        "weekly_merge_share": 0.25,
+        "weekly_no_rework_share": 1.0,
+        "weekly_shift_completion_share": 0.4667,
         "median_lead_hours": 2.795,
         "lead_time_samples": 4,
         "review_fix_hours": null,
@@ -862,6 +882,10 @@
         "cohort_open": 48,
         "history_covered": 60,
         "history_total": 60,
+        "large_or_proposal_count": 4,
+        "weekly_merge_share": 0.2,
+        "weekly_no_rework_share": 0.75,
+        "weekly_shift_completion_share": 0.0,
         "median_lead_hours": 1.954,
         "lead_time_samples": 60,
         "review_fix_hours": 3.018,
@@ -878,6 +902,10 @@
         "cohort_open": 18,
         "history_covered": 32,
         "history_total": 32,
+        "large_or_proposal_count": 13,
+        "weekly_merge_share": 0.3125,
+        "weekly_no_rework_share": 0.5,
+        "weekly_shift_completion_share": 0.1429,
         "median_lead_hours": 1.632,
         "lead_time_samples": 32,
         "review_fix_hours": 4.966,
@@ -894,6 +922,10 @@
         "cohort_open": 21,
         "history_covered": 29,
         "history_total": 29,
+        "large_or_proposal_count": 8,
+        "weekly_merge_share": 0.2414,
+        "weekly_no_rework_share": 0.5714,
+        "weekly_shift_completion_share": 0.3,
         "median_lead_hours": 0.841,
         "lead_time_samples": 29,
         "review_fix_hours": 3.273,
@@ -910,6 +942,10 @@
         "cohort_open": 0,
         "history_covered": 1,
         "history_total": 1,
+        "large_or_proposal_count": 4,
+        "weekly_merge_share": 1.0,
+        "weekly_no_rework_share": 0.0,
+        "weekly_shift_completion_share": 0.5,
         "median_lead_hours": 5.639,
         "lead_time_samples": 1,
         "review_fix_hours": null,
@@ -928,6 +964,44 @@
       }
     }
   },
+  "rolling_30d": {
+    "window_days": 30,
+    "as_of": "2026-12-15",
+    "since": "2026-11-15",
+    "opened": 126,
+    "merged": 31,
+    "merged_no_rework": 19,
+    "closed": 5,
+    "open": 90,
+    "decided_merge_rate": 0.8611,
+    "matured_window_days": 45,
+    "matured_since": "2026-10-31",
+    "matured_cutoff": "2026-12-01",
+    "matured_n": 156,
+    "matured_merged": 84,
+    "matured_no_rework": 57,
+    "matured_closed": 7,
+    "matured_open": 65,
+    "matured_merge_rate": 0.5385,
+    "matured_no_rework_rate": 0.6786
+  },
+  "milestones": [
+    {
+      "date": "2026-11-23",
+      "week": "2026-11-23",
+      "label": "Pre-gate broad exploration spike (W48)"
+    },
+    {
+      "date": "2026-11-30",
+      "week": "2026-11-30",
+      "label": "Merge-recency and first-contact gates added"
+    },
+    {
+      "date": "2026-12-15",
+      "week": "2026-12-15",
+      "label": "v2 Core Pool, Email HITL and Dual-Loop scheduler"
+    }
+  ],
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
@@ -4420,7 +4494,7 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-14T18:28:39+00:00",
+    "checked_at": "2026-12-15T11:30:37+00:00",
     "github": 255,
     "ledger": 255,
     "github_only": 0,
@@ -4525,6 +4599,30 @@
           "path": "docs/direction.md"
         }
       ]
+    },
+    {
+      "date": "2026-12-13",
+      "happened": "In the week to 2026-12-13 at least 20 coordinator reruns of commands that had passed for the worker failed only because the coordinator's shell put an older Node first or lacked Go or Cargo. On one fix 12 reruns failed under Node 20 where the project requires Node 24. Each failure held finished work until a separate check showed the change was not the cause.",
+      "change": "Each signed command record keeps the PATH the command ran with, and a rerun searches those directories first, then any directories from the current shell that the record lacks. Records made before the change rerun as before and say so.",
+      "moves": "Reruns failing for a missing toolchain",
+      "links": [
+        {
+          "label": "flydrive core#27",
+          "url": "https://github.com/flydrive-js/core/pull/27"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-13",
+      "happened": "After a second consecutive failed independent review, the work queue sent a fix back for another implementation round because the author's own self-review still marked it unfinished. The agent session running the shift moved it to a takeover by hand; the taken-over fix later passed review and was published.",
+      "change": "The queue checks for repeated failed, incomplete or over-budget reviews before it hands an item back for implementation, so a second failure always goes to takeover or shelving.",
+      "moves": "Hand reroutes after a second failed review",
+      "links": [
+        {
+          "label": "typia#2567",
+          "url": "https://github.com/samchon/typia/pull/2567"
+        }
+      ]
     }
   ],
   "input_quality": {
@@ -4538,7 +4636,7 @@
   "population": {
     "prs": 255,
     "items": 526,
-    "shift_summaries": 104,
+    "shift_summaries": 105,
     "projects": 94,
     "merged_projects": 35,
     "command_receipts": 16031

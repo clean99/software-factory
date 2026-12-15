@@ -318,9 +318,24 @@ def fetch_responses(repo, number, reviews=False):
             for r in gh_paginate(endpoint + "?per_page=100")]
 
 
+def abandoned_upstream_repos(root=None):
+    """Canonical lowercase repository names flagged abandoned_upstream in ledger/pr-outcomes.json."""
+    import pathlib
+    from factory.util import ROOT, read_json
+    path = pathlib.Path(root or ROOT) / "ledger" / "pr-outcomes.json"
+    data = read_json(path)
+    if not isinstance(data, dict):
+        return set()
+    abandoned = data.get("abandoned_upstream")
+    if not isinstance(abandoned, dict):
+        return set()
+    return {str(repo).strip().lower() for repo in abandoned if isinstance(repo, str) and repo.strip()}
+
+
 def observe_repository(rows, me, missing, progress):
     """Keep a repository's PRs serial and buffer events until the coordinator can persist them."""
     observed_events, observations, actions = [], [], []
+    abandoned = abandoned_upstream_repos()
     token = _EVENT_SINK.set(observed_events)
     try:
         for original in rows:
@@ -339,6 +354,9 @@ def observe_repository(rows, me, missing, progress):
                     action(actions, r, f"LESSON REQUIRED {r['url']}: read the closing comments and run bin/factory lesson add --pr {r['url']}")
                 if r["status"] == "merged" and not r.get("recorded_at"):
                     action(actions, r, f"MERGED {r['url']}: {MERGED_TODO}")
+                continue
+            repo_lower = str(r.get("repo") or "").strip().lower()
+            if repo_lower and repo_lower in abandoned:
                 continue
             try:
                 checked = copy.deepcopy(r)

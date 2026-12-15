@@ -52,7 +52,9 @@ def isolated_config():
         environment.update(HOME=home, XDG_CONFIG_HOME=str(pathlib.Path(home) / ".config"), GIT_TERMINAL_PROMPT="0",
                            FACTORY_GH_PAUSE=str(pathlib.Path(home) / "github-pause.json"),
                            FACTORY_LEASE_DIR=str(pathlib.Path(home) / "leases"),
-                           FACTORY_RUN_EVENTS=str(pathlib.Path(home) / "run-events.jsonl"))
+                           FACTORY_RUN_EVENTS=str(pathlib.Path(home) / "run-events.jsonl"),
+                           # A stubbed scan must neither read nor write the workspace gitleaks cache.
+                           FACTORY_GITLEAKS_CACHE="off")
         with patch.dict(CONFIG, copy.deepcopy(DEFAULTS), clear=True), \
                 patch.object(privacy, "identity_markers", return_value=[]), \
                 patch.object(slop, "identity_markers", return_value=[]), \

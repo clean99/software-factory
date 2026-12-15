@@ -4,7 +4,7 @@ import re
 from pathlib import PurePosixPath
 
 from factory.core import ledger
-from factory.oss import lanes
+from factory.oss import lanes, plan
 from factory.oss.health import CORE
 from factory.oss.qualify import CLAIM
 from factory.util import CONFIG, ROOT, CommandError, GH_READ_TIMEOUT, gh_json, iso, now, parse_iso, path_from_config, read_json, write_json
@@ -18,7 +18,9 @@ BUG = re.compile(r"\bbug\b", re.I)
 PRIORITY = {"own-followup": 0, "invite": 1, "tracking-item": 2}
 HELP = ("Read-only delta scan: at most 3 GitHub calls per repo, each with a 120-second timeout. "
         "One search covers issues and merged PRs; two optional calls inspect changed files and sibling directories. "
-        "Empty watch.json defaults to active depth lanes. A new bug report is a candidate at once; the open-PR, claim and "
+        "Empty watch.json defaults to the active depth lanes (the Core Pool), plus the active exploration lanes only while "
+        "the exploration circuit breaker is open (while it is closed their cursors move to the scan start unread); "
+        "--repo may name any active lane. A new bug report is a candidate at once; the open-PR, claim and "
         "assignee checks decide, not its age.")
 FLAGS = re.compile(r"\b(?:bug|good[ -]first[ -]issue|help[ -]wanted|accepting[ -]prs?)\b", re.I)
 REPRO = re.compile(r"https?://(?:www\.)?(?:stackblitz\.com|codesandbox\.io|codepen\.io|github\.com)/\S+|```[^`]+```", re.I | re.S)
@@ -309,13 +311,25 @@ def scan(repo, since, until, known):
             "sibling_directories_omitted": max(0, len(targets) - MAX_DIRECTORIES) if fixes else 0}
 
 
-def shortlist():
-    """The watched repositories: lines/oss/watch.json when it lists any, otherwise every lane in depth order."""
+def default_lanes(explore=None):
+    """Active lanes a default scan reads: the Core Pool (active depth lanes) always, the active exploration lanes only
+    while the exploration circuit breaker is open (2026-12-15), so a closed breaker spends no GitHub quota on lanes no
+    scout may take. The weekly budget already spent is not counted here; next withholds explore scouts once it is."""
+    depth = lanes.order("depth")
+    if explore is None:
+        left, _ = plan.exploration(len(depth), 0)
+        explore = left is None or left > 0
+    return depth + (lanes.order("explore") if explore else [])
+
+
+def shortlist(explore=None):
+    """The watched repositories: lines/oss/watch.json when it lists any, otherwise the active lanes in depth order,
+    exploration lanes included only while the circuit breaker is open or when explore is true."""
     watchlist = read_json(ROOT / "lines" / "oss" / "watch.json")
     if isinstance(watchlist, dict):
         watchlist = watchlist.get("repos")
     if not watchlist:
-        watchlist = [{"repo": repo, "tier": 1} for repo in lanes.order()]
+        watchlist = [{"repo": repo, "tier": 1} for repo in default_lanes(explore)]
     return [{"tier": 1, **({"repo": entry} if isinstance(entry, str) else entry)} for entry in watchlist]
 
 
@@ -324,16 +338,23 @@ def run(repos=None, since=None, dry_run=False):
     override = timestamp(since) if since else None
     if override and override >= until:
         raise ValueError("--since must be before the scan start")
-    watchlist = shortlist()
+    # A repository named explicitly may be any active lane; the default scan follows the circuit breaker.
+    watchlist = shortlist(explore=True if repos else None)
     selected = {repo.lower() for repo in repos or []}
     available = {entry["repo"].lower() for entry in watchlist}
     if selected - available:
         raise ValueError("repos not in watch list: " + ", ".join(sorted(selected - available)))
     watchlist = [entry for entry in watchlist if not selected or entry["repo"].lower() in selected]
+    # A default scan that passes over exploration lanes while the circuit breaker is closed moves their cursors to the
+    # scan start without reading them: no scout may take a candidate from that window, and a cursor frozen for weeks
+    # would overflow the result budget on every scan once the breaker opens. They are not reported as read.
+    passed = [] if repos else [entry["repo"] for entry in shortlist(explore=True) if entry["repo"].lower() not in available]
     state_path = path_from_config("ledger_file").with_name("watch-state.json")
     state = read_json(state_path, {})
     known = known_items()
     report = {"at": iso(until), "dry_run": dry_run, "repos": [], "candidates": []}
+    if passed:
+        report["passed_over"] = passed
     successful = {}
     for entry in watchlist:
         repo = entry["repo"]
@@ -357,10 +378,10 @@ def run(repos=None, since=None, dry_run=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     report["output"] = "/".join(output.parts[-4:])
     write_json(output, report)
-    if successful and not dry_run:
+    if (successful or passed) and not dry_run:
         with ledger.locked():
             current = read_json(state_path, {})
-            for repo, cursor in successful.items():
+            for repo, cursor in [*((repo.lower(), iso(until)) for repo in passed), *successful.items()]:
                 if repo not in current or timestamp(cursor) > timestamp(current[repo]):
                     current[repo] = cursor
             temporary = state_path.with_suffix(".tmp")
@@ -386,5 +407,8 @@ def summary(report):
     for item in report["candidates"][:10]:
         title = " ".join(item["title"].split())
         lines.append(f'{item["kind"]} {item["repo"]}#{item["number"]} {title} — {item["why"]}')
+    if report.get("passed_over"):
+        lines.append(f'{len(report["passed_over"])} exploration lanes not scanned while the circuit breaker is closed; '
+                     'their cursors move to the scan start')
     lines.append(f'JSON: {report["output"]}' + (" (dry-run; cursors unchanged)" if report["dry_run"] else ""))
     return lines

@@ -1,6 +1,7 @@
 """Build a scanned, allowlisted public snapshot without copying private history."""
 import contextlib
 import datetime as dt
+import fcntl
 import json
 import os
 import pathlib
@@ -17,10 +18,31 @@ from factory.util import CONFIG, ROOT, CommandError, public_destinations as dest
 POLICY = pathlib.Path(__file__).with_name("public-export.json")
 SNAPSHOT_MARKER = "Factory-Public-Snapshot: 1"
 MAX_FILE_BYTES = 2 * 1024 * 1024
+# Another publication holds publish.lock; the same code leases use for a busy lease.
+BUSY = 75
 
 
 def policy():
     return json.loads(POLICY.read_text())
+
+
+def publish_lock_path():
+    """Beside the work leases (leases.directory(), which the public snapshot does not export)."""
+    override = os.environ.get("FACTORY_PUBLISH_LOCK")
+    if override:
+        return pathlib.Path(override)
+    return pathlib.Path(os.environ.get("FACTORY_LEASE_DIR") or ROOT / "workspace" / "leases") / "publish.lock"
+
+
+@contextlib.contextmanager
+def publish_lock(wait=False):
+    """One snapshot publication at a time, whoever starts it: a manual publish, the post-shift refresh or a later
+    loop. Without wait a held lock raises BlockingIOError at once. The kernel releases it if the holder dies."""
+    path = publish_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield handle
 
 
 @contextlib.contextmanager
@@ -460,8 +482,15 @@ def snapshot_plan(tree, *, clone=None, config=None, rules=None):
 
 def cmd_public(args):
     try:
-        with leaks.reuse():
-            result = public_result(args)
+        with contextlib.ExitStack() as stack:
+            if args.action == "publish" and not args.dry_run:
+                try:
+                    stack.enter_context(publish_lock())
+                except BlockingIOError:
+                    print(json.dumps({"ok": False, "busy": True, "findings": ["another public publish holds publish.lock"]}, indent=2))
+                    return BUSY
+            with leaks.reuse():
+                result = public_result(args)
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
     except (ValueError, OSError, CommandError) as error:

@@ -25,8 +25,15 @@ from factory.util import ROOT, CommandError, Item, git, read_json, run, write_js
 ENV = {"CI": "1", "HUSKY": "0", "LEFTHOOK": "0"}
 
 
-def scrub_home(text):
-    return text.replace(str(pathlib.Path.home()), "~")
+def scrub_home(text, *, positions=None):
+    home = str(pathlib.Path.home())
+    if positions is not None:
+        offset = 0
+        for part in text.split(home)[:-1]:
+            offset += len(part)
+            positions.append(offset)
+            offset += 1
+    return text.replace(home, "~")
 
 
 def _scrub_argv(argv):
@@ -66,14 +73,22 @@ def clean(receipt):
             and receipt.get("tracked_dirty_before") is False and receipt.get("tracked_dirty_after") is False)
 
 
-def restore_home(text):
-    """Reverse scrub_home() for a stored cwd, wherever the home directory appeared in it.
+def restore_home(text, *, positions=None):
+    """Restore scrubbed home paths, leaving literal tildes alone when positions are recorded.
 
     When the home directory is a symlink, the resolved cwd contains the home
     path in its middle rather than as a prefix, so "~" is not always leading.
+    Without positions, keep the legacy expansion used for stored cwd values.
     """
     home = str(pathlib.Path.home())
-    return str(text).replace("~", home)
+    text = str(text)
+    if positions is None:
+        return text.replace("~", home)
+    for position in reversed(positions):
+        if text[position:position + 1] != "~":
+            raise ValueError("receipt has invalid home metadata; capture it again with factory run")
+        text = text[:position] + home + text[position + 1:]
+    return text
 
 
 def command_cwd(item, cwd=None):
@@ -238,7 +253,7 @@ def _state(cwd):
     return head, any(dirty), len([path for path in untracked.split("\0") if path])
 
 
-def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False):
+def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False, *, path=None):
     if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or "\0" in arg for arg in argv):
         raise ValueError("pass a non-empty argv list; use ['bash', '-lc', script] for a shell command")
     if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
@@ -262,10 +277,12 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False):
     clock = time.monotonic()
     with log:
         head_before, dirty_before, untracked_before = _state(cwd)
+        env = {**os.environ, **ENV}
+        env["PATH"] = path if path is not None else env.get("PATH", os.defpath)
         try:
             # A proof never reads stdin. An inherited socket stdin made `bash -c` source ~/.bashrc and switch Node
             # versions under the same argv (prettier-plugin-astro rerun c2e7, 2026-12-02).
-            proc = subprocess.Popen(argv, cwd=cwd, env={**os.environ, **ENV}, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             raise CommandError(f"cannot run {scrub_home(argv[0])}: {scrub_home(str(error))}; check the executable and cwd") from error
@@ -280,6 +297,8 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False):
     duration = time.monotonic() - clock
     head_after, dirty_after, untracked_after = _state(cwd)
     digest, tail = _log_details(log_path)
+    path_home = []
+    recorded_path = scrub_home(env["PATH"], positions=path_home)
     return save(item, {"id": receipt_id, "label": label, "argv": argv, "cwd": str(cwd),
                        "cwd_head": head_before, "item_head": head, "exit": exit_code, "expect_fail": expect_fail,
                        "head_before": head_before, "head_after": head_after,
@@ -288,7 +307,7 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False):
                        "untracked_before": untracked_before, "untracked_after": untracked_after,
                        "untracked": max(untracked_before, untracked_after), "timeout": timeout,
                        "started": started, "duration_s": round(duration, 6), "log_sha256": digest,
-                       "log_tail": tail, "env": dict(ENV)})
+                       "log_tail": tail, "env": {**ENV, "PATH": recorded_path}, "path_home": path_home})
 
 
 def rerun(item, receipt_id, timeout=None):
@@ -296,9 +315,20 @@ def rerun(item, receipt_id, timeout=None):
     if not valid(previous):
         raise ValueError("receipt is missing or invalid; run the proof again with factory run")
     argv = _restore_argv(previous)
+    path = previous.get("env", {}).get("PATH")
+    if path is None:
+        print("The original PATH was not recorded; using the caller's PATH.")
+    else:
+        entries = restore_home(path, positions=previous.get("path_home")).split(os.pathsep)
+        seen = set(entries)
+        for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+            if entry not in seen:
+                entries.append(entry)
+                seen.add(entry)
+        path = os.pathsep.join(entries)
     receipt = run_cmd(item, argv, cwd=previous["cwd"], label=previous.get("label", ""),
                       timeout=previous.get("timeout") if timeout is None else timeout,
-                      expect_fail=previous.get("expect_fail", False))
+                      expect_fail=previous.get("expect_fail", False), path=path)
     receipt["rerun_of"] = receipt_id
     receipt["match"] = {"exit": receipt["exit"] == previous["exit"],
                         "output": receipt["log_sha256"] == previous["log_sha256"]}

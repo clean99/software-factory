@@ -258,6 +258,22 @@ def lane_standing(repo, rows):
             "outside_merges": (record or {}).get("outside_merges_in_window") or 0}
 
 
+def exploration(depth_active, spent):
+    """How many more repositories outside the active Core Pool may be scouted this ISO week, None when unbounded, and
+    why (2026-12-15). Exploration is closed while core_pool_min_active depth lanes are active; below that it is
+    open for at most explore_weekly_budget candidates a week. Without either limit configured it stays unbounded."""
+    limits = CONFIG["limits"]
+    least, budget = limits.get("core_pool_min_active"), limits.get("explore_weekly_budget")
+    if least is not None and depth_active >= least:
+        return 0, (f"closed: {depth_active} active Core Pool lanes reach core_pool_min_active ({least}), so no exploration "
+                   "lane is scouted and no new-repository search runs")
+    pool = f"{depth_active} active Core Pool lanes" + (f" are below core_pool_min_active ({least})" if least is not None else "")
+    if budget is None:
+        return None, f"open: {pool}; no weekly exploration budget is configured"
+    left = max(budget - spent, 0)
+    return left, f"{'open' if left else 'spent'}: {pool}; {spent} of {budget} exploration candidates used this ISO week"
+
+
 def slot(rows):
     """A repository's standing for new work: no open-PR cap, only the long-history unresponsive test."""
     merged = [r for r in rows if r.get("status") == "merged"]

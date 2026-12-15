@@ -17,10 +17,10 @@
       "times": ["05:43", "13:43", "21:43"],
       "main_model": "opus",
       "subagent_model": "sonnet",
-      "minutes": 240,
+      "minutes": 120,
       "grace_minutes": 90,
-      "drain_minutes": 30,
-      "max_segments": 2,
+      "drain_minutes": 20,
+      "max_segments": 1,
       "continuation_gap_minutes": 10
     },
     "weekly": {
@@ -32,6 +32,16 @@
       "subagent_model": "sonnet",
       "minutes": 180,
       "grace_minutes": 480
+    },
+    "feedback": {
+      "enabled": true,
+      "zone": "Asia/Singapore",
+      "every_hours": 6,
+      "main_model": "opus",
+      "subagent_model": "sonnet",
+      "minutes": 60,
+      "grace_minutes": 30,
+      "drain_minutes": 10
     }
   }
 }

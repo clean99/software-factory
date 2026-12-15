@@ -16,7 +16,7 @@ import time
 from factory.core import clone_heal, gate, leases, ledger, privacy_git, publication, published
 from factory.core.repos import canonical
 from factory.core.slop import parse_pr_md
-from factory.oss import disclosure, health, plan, qualify
+from factory.oss import disclosure, health, lanes, plan, qualify
 from factory.util import CONFIG, CommandError, gh_json, git, iso, now, parse_iso, read_json, run as sh, write_json
 
 CREATED_AT_READS = 3
@@ -74,6 +74,36 @@ def standing(repo):
     return plan.idle_reason(repo, rows, record)
 
 
+def owner_prose(item):
+    """Return verbatim owner-typed PR description when owner-prose.md matches the current item HEAD."""
+    if item is None:
+        return None
+    try:
+        prose_path = item.file("owner-prose.md")
+        meta_path = item.file("owner-prose.json")
+        if not (prose_path.is_file() and meta_path.is_file()):
+            return None
+        info = read_json(meta_path)
+        if not isinstance(info, dict) or info.get("head_sha") != item.head_sha():
+            return None
+        body = prose_path.read_text(encoding="utf-8").strip()
+        return body or None
+    except Exception:
+        return None
+
+
+def email_hitl_block(repo, item=None):
+    """Why a new PR in this repository waits for owner-typed prose (prose_mode email-hitl, 2026-12-15); None otherwise."""
+    lane = lanes.find(repo)
+    if not lane or lane.get("prose_mode") != "email-hitl":
+        return None
+    if item is not None and owner_prose(item):
+        return None
+    return (f"{lane['repo']} takes PR descriptions and replies typed by the owner (prose_mode email-hitl in "
+            "lines/oss/lanes.json); a new PR here goes out only through the owner-typed prose route (bin/factory mail "
+            "request-pr), never from pr.md alone. Leave the item built and continue other work")
+
+
 def preconditions(item):
     """The read-only refusals that need neither the gate nor an issue number; the reason, or None when they pass.
 
@@ -82,6 +112,9 @@ def preconditions(item):
     # The feedback run handles existing PRs only; it never opens a new one (owner, 2026-12-03).
     if os.environ.get("FACTORY_SCOPE") == "feedback":
         return "the feedback scope handles existing PRs only and never opens a new PR; the contribution run ships this item"
+    held = email_hitl_block(item.meta["repo"], item)
+    if held:
+        return held
     # A silent PR still owes a lesson, but one PR's silence is no reason to stop other submissions (owner, 2026-11-22).
     full = ledger.day_limit_reason(now())
     if full:
@@ -312,6 +345,11 @@ def _run(item, dry_run=False, draft=False):
         return {"ok": False, "reason": reason}
 
     title, body = parse_pr_md(text.decode("utf-8"))
+    if lanes.prose_mode(repo) == "email-hitl":
+        typed = owner_prose(item)
+        if not typed:
+            return {"ok": False, "reason": email_hitl_block(repo, item)}
+        body = typed
     try:
         body = disclosure.new_pr_body(body, read_json(item.file("policy.json")) or {},
                                       provenance=read_json(item.file("provenance.json"), []))

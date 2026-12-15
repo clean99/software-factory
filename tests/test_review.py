@@ -515,6 +515,14 @@ class ReviewProtocol(unittest.TestCase):
         self.assertProblem("coordinator", "verdict: fix-needed")
         self.assertProblem("coordinator", "match.exit true")
 
+    def test_env_is_the_default_adjudication_kind_and_its_evidence_stays_required(self):
+        self.adjudicate(kind="env")
+        self.assertEqual(self.problems("coordinator"), [])
+        # Naming another kind does not drop env's evidence into that kind's: the other kind's own receipts are owed.
+        self.adjudicate(kind="base-flaky")
+        self.assertProblem("coordinator", "rerun-adjudication.test")
+        self.assertProblem("coordinator", "verdict: fix-needed")
+
     def test_each_distinct_failed_rerun_needs_its_own_isolated_pass(self):
         self.adjudicate()
         probe = ["node", "probe.mjs"]

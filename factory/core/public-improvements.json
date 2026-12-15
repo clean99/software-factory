@@ -99,6 +99,30 @@
       ],
       "change": "New pull requests say they are automated and link to this repository. Projects that ban or restrict AI-generated contributions are not candidates.",
       "moves": "Which projects are candidates"
+    },
+    {
+      "date": "2026-12-13",
+      "happened": "In the week to 2026-12-13 at least 20 coordinator reruns of commands that had passed for the worker failed only because the coordinator's shell put an older Node first or lacked Go or Cargo. On one fix 12 reruns failed under Node 20 where the project requires Node 24. Each failure held finished work until a separate check showed the change was not the cause.",
+      "links": [
+        {
+          "label": "flydrive core#27",
+          "url": "https://github.com/flydrive-js/core/pull/27"
+        }
+      ],
+      "change": "Each signed command record keeps the PATH the command ran with, and a rerun searches those directories first, then any directories from the current shell that the record lacks. Records made before the change rerun as before and say so.",
+      "moves": "Reruns failing for a missing toolchain"
+    },
+    {
+      "date": "2026-12-13",
+      "happened": "After a second consecutive failed independent review, the work queue sent a fix back for another implementation round because the author's own self-review still marked it unfinished. The agent session running the shift moved it to a takeover by hand; the taken-over fix later passed review and was published.",
+      "links": [
+        {
+          "label": "typia#2567",
+          "url": "https://github.com/samchon/typia/pull/2567"
+        }
+      ],
+      "change": "The queue checks for repeated failed, incomplete or over-budget reviews before it hands an item back for implementation, so a second failure always goes to takeover or shelving.",
+      "moves": "Hand reroutes after a second failed review"
     }
   ]
 }

@@ -549,6 +549,55 @@ def render(data, config=None):
     return fill("metrics.html", values)
 
 
+def rolling_summary(data):
+    rolling = data.get("rolling_30d")
+    if not isinstance(rolling, dict) or not rolling:
+        return ""
+    m = data.get("metrics") or {}
+    decided = rolling.get("decided_merge_rate")
+    decided_txt = f"{round(decided * 100)}%" if isinstance(decided, (int, float)) else "—"
+    matured_rate = rolling.get("matured_merge_rate")
+    matured_txt = f"{round(matured_rate * 100)}%" if isinstance(matured_rate, (int, float)) else "—"
+    clean_rate = rolling.get("matured_no_rework_rate")
+    clean_txt = f"{round(clean_rate * 100)}%" if isinstance(clean_rate, (int, float)) else "—"
+    sc = (m.get("shift_completion_rate") or {}).get("value")
+    sc_txt = f"{round(sc * 100)}%" if isinstance(sc, (int, float)) else "—"
+    tc = (m.get("factory_test_count") or {}).get("value")
+    tc_txt = str(tc) if tc is not None else "—"
+    return (
+        '<div class="facts" aria-label="Recent rolling window">'
+        f'<div class="fact"><span class="small">Last {escape(rolling.get("window_days", 30))}d opened</span>'
+        f'<strong>{escape(rolling.get("opened", 0))}</strong>'
+        f'<span class="small">{escape(rolling.get("merged", 0))} merged · {escape(rolling.get("closed", 0))} closed · decided {escape(decided_txt)}</span></div>'
+        f'<div class="fact"><span class="small">Recent matured ({escape(rolling.get("matured_window_days", 45))}d)</span>'
+        f'<strong>{escape(matured_txt)}</strong>'
+        f'<span class="small">{escape(rolling.get("matured_merged", 0))} of {escape(rolling.get("matured_n", 0))} merged · no rework {escape(clean_txt)}</span></div>'
+        f'<div class="fact"><span class="small">Shift completion</span>'
+        f'<strong>{escape(sc_txt)}</strong>'
+        f'<span class="small">clean exits across retained shifts</span></div>'
+        f'<div class="fact"><span class="small">Factory tests</span>'
+        f'<strong>{escape(tc_txt)}</strong>'
+        f'<span class="small">from latest full-suite report</span></div>'
+        '</div>'
+    )
+
+
+def milestone_strip(data):
+    milestones = data.get("milestones")
+    if not isinstance(milestones, list) or not milestones:
+        return ""
+    items = [
+        f'<li><b>{escape(item.get("date", ""))}</b> · {escape(item.get("label", ""))}</li>'
+        for item in milestones if isinstance(item, dict) and item.get("label")
+    ]
+    if not items:
+        return ""
+    return '<p class="small">Milestones: ' + ' · '.join(
+        f'<b>{escape(item.get("date", ""))}</b> {escape(item.get("label", ""))}'
+        for item in milestones if isinstance(item, dict) and item.get("label")
+    ) + '</p>'
+
+
 def render_board(data, config=None):
     """The status board: the cohort, the reasons, the days, and every pull request behind the numbers."""
     user, links, values = page_values(data, CONFIG if config is None else config)
@@ -572,6 +621,8 @@ def render_board(data, config=None):
         "CLOSED_WIDTH": f'{100 * cohort["closed"] / cohort["n"]:.1f}' if cohort["n"] else '0',
         "NEUTRAL_EDITS": '<p class="small">' + escape(f'{neutral} merges also carried maintainer edits that were tests, release notes, refactors or extensions. Those are recorded and do not count as rework.') + '</p>' if neutral else '',
         "LAST_OPENED": f'<p class="small">No pull request has been opened since {escape(dates[-1])}.</p>' if generated and last and (generated.date() - last.date()).days > 7 else '',
+        "ROLLING_SUMMARY": rolling_summary(data),
+        "MILESTONES": milestone_strip(data),
         "CHART": chart(data["weekly"]["rows"], "Pull requests opened and merged per week", [("opened", "Opened"), ("merged", "Merged")], "count"),
         "WEEKLY_ROWS": weekly_rows(data["weekly"]["rows"], ("opened", "merged")),
         "WEEKLY_OUTCOMES": weekly_rows(data["weekly"]["rows"], ("opened", "cohort_merged", "cohort_no_rework", "cohort_closed", "cohort_open")),

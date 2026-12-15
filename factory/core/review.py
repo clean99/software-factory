@@ -9,7 +9,7 @@ import shlex
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from factory.core import receipts, timeline, verdicts
+from factory.core import receipts, redgreen, timeline, verdicts
 from factory.core.checks import check, matches_required
 from factory.util import CommandError, Item, ROOT, git, parse_iso, read_json, run, write_json
 
@@ -341,45 +341,59 @@ def _ancestor(item, sha, head):
         return False
 
 
-def adjudicated_reruns(item, head, mismatched, coordinator, problems):
-    """Ids of failed coordinator reruns that rerun-adjudication.json covers; problems name what a present file lacks.
+def _ids(value):
+    """One receipt id or a non-empty list of them."""
+    return value if isinstance(value, list) and value else [value]
 
-    A required check that reaches something outside the tree can fail for a reason the change did not cause. The
-    coordinator may not excuse that: the failed reruns stay listed, and they stop forcing fix-needed only when
-    someone else found the cause and signed receipts show each part of the finding. The same command passes at the
-    head once the named variables remove the outside dependency; it fails at a commit before the change; and under
-    the same variables the item's regression test still fails without the fix and passes with it, so the isolated
-    run is able to catch a real regression. Without the file the old rule applies unchanged."""
-    if not mismatched or not item.file(ADJUDICATION).exists():
-        return set()
-    found = []
-    data = _load(item, ADJUDICATION, found)
-    if data is None:
-        problems.extend(found)
-        return set()
-    name = "rerun-adjudication"
-    _required(data, ("reviewer", "cause"), name, found)
-    reviewer = str(data.get("reviewer") or "").strip().casefold()
-    for label, author in (("coordinator-review.reviewer", coordinator.get("reviewer")),
-                          ("item.json implementer", item.meta.get("implementer"))):
-        if _text(author) and reviewer == author.strip().casefold():
-            found.append(f"Add a {name} reviewer different from the {label}; the coordinator cannot adjudicate its own reruns.")
-    if not _bound(item, head or "", data.get("head")):
-        found.append(f"Add {name}.head bound to the current item head (or an identical re-commit).")
-    if data.get("verdict") != INDEPENDENT:
-        found.append(f"{name}.verdict is not {INDEPENDENT}; keep coordinator-review.verdict: fix-needed.")
+
+def _passed(receipt):
+    return type(receipt.get("exit")) is int and receipt["exit"] == 0
+
+
+def _output(item, receipt):
+    """A receipt's captured output: its log while the log still matches the signed hash, plus the signed tail."""
+    tail = receipt.get("log_tail")
+    tail = "\n".join(line for line in tail if isinstance(line, str)) if isinstance(tail, list) else ""
+    try:
+        log = item.file("receipts").joinpath(f"{receipt['id']}.log").read_bytes()
+    except (OSError, KeyError, TypeError):
+        return tail
+    if hashlib.sha256(log).hexdigest() != receipt.get("log_sha256"):
+        return tail
+    return receipts.scrub_home(log.decode("utf-8", errors="replace")) + "\n" + tail
+
+
+def _runs(receipt, test):
+    """Whether a receipt's argv names the test."""
+    argv = receipt.get("argv")
+    return isinstance(argv, list) and any(isinstance(arg, str) and test in arg for arg in argv)
+
+
+def _names(item, receipt, test):
+    """Whether a receipt's argv or captured output names the test."""
+    return _runs(receipt, test) or test in _output(item, receipt)
+
+
+def _unchanged_pass(item, data, key, head, mismatched, name, found):
+    """Each failed rerun's own command at its cwd passes on the clean, unchanged head."""
+    passes = [_receipt(item, receipt_id, head, f"{name}.{key}", found) for receipt_id in _ids(data.get(key))]
+    if all(passed is not None for passed in passes):
+        for rerun in mismatched:
+            if not any(_passed(passed) and passed.get("argv") == rerun.get("argv") and passed.get("cwd") == rerun.get("cwd")
+                       for passed in passes):
+                found.append(f"Add {name}.{key}: the unchanged command of {rerun['id']} at its cwd, exit 0 on the clean head.")
+
+
+def _env_evidence(item, data, head, mismatched, name, found):
+    """The same command passes at the head once the named variables remove the outside dependency; it fails at a
+    commit before the change; and under the same variables the regression test still fails without the fix and
+    passes with it, so the isolated run is able to catch a real regression."""
     names = data.get("isolation")
     if not (isinstance(names, list) and names and all(_text(value) for value in names)):
         found.append(f"Add {name}.isolation: the environment variables that remove the outside dependency.")
         names = []
-    covered = set(value for value in data.get("reruns", []) if _text(value)) if isinstance(data.get("reruns"), list) else set()
-    for rerun in mismatched:
-        if rerun["id"] not in covered:
-            found.append(f"Add {rerun['id']} to {name}.reruns, or keep coordinator-review.verdict: fix-needed.")
     # One isolated pass per distinct failed command: a list when several different reruns failed.
-    pass_ids = data.get("isolated_pass")
-    pass_ids = pass_ids if isinstance(pass_ids, list) and pass_ids else [pass_ids]
-    passes = [_receipt(item, pass_id, head, f"{name}.isolated_pass", found) for pass_id in pass_ids]
+    passes = [_receipt(item, pass_id, head, f"{name}.isolated_pass", found) for pass_id in _ids(data.get("isolated_pass"))]
     if all(passed is not None for passed in passes):
         for rerun in mismatched:
             if not any(passed.get("exit") == 0 and passed.get("cwd") == rerun.get("cwd")
@@ -406,6 +420,126 @@ def adjudicated_reruns(item, head, mismatched, coordinator, problems):
                 or red.get("cwd") != green.get("cwd") or not regression or not _isolated_regression(green, regression, names)):
             found.append(f"Add {name}.regression_red and regression_green: the redgreen.json command under the isolation "
                          "variables, failing without the fix and passing at the head.")
+
+
+def _base_flaky_evidence(item, data, head, mismatched, name, found):
+    """The named test is what failed; it fails the same way on the untouched base commit, passes alone at the head,
+    and the failed command passes unchanged on the clean head."""
+    test = data.get("test")
+    if not _text(test):
+        found.append(f"Add {name}.test: the identifier of the test that failed in the reruns.")
+        return
+    test = test.strip()
+    # The test is one inside the failed command: a name its own argv contains (the runner, or the command itself)
+    # would let the isolated pass be the failed command again.
+    for rerun in mismatched:
+        if _runs(rerun, test) or test not in _output(item, rerun):
+            found.append(f"Add a {name}.test that the output of {rerun['id']} names and its command does not; "
+                         "adjudicate the failure that happened.")
+    try:
+        base = item.merge_base()
+    except (OSError, CommandError) as error:
+        found.append(f"Restore the item's clone so {name}.base_failure can be compared with its base commit: {error}")
+        base = ""
+    failed = _receipt(item, data.get("base_failure"), None, f"{name}.base_failure", found, require_clean=True)
+    if failed is not None:
+        exit_code = failed.get("exit")
+        if (type(exit_code) is not int or exit_code <= 0 or not base or not _text(failed.get("cwd_head"))
+                or failed["cwd_head"].lower() != base.lower() or not _names(item, failed, test)):
+            found.append(f"Add {name}.base_failure: a failing receipt at the item's base commit {base[:12] or '?'} "
+                         f"whose command or output names {test}.")
+    isolated = _receipt(item, data.get("isolated_pass"), head, f"{name}.isolated_pass", found)
+    if isolated is not None:
+        if not _passed(isolated) or not _runs(isolated, test):
+            found.append(f"Add {name}.isolated_pass: a receipt at the head whose argv runs {test} alone, exit 0.")
+    _unchanged_pass(item, data, "full_pass", head, mismatched, name, found)
+
+
+def _generated(clone, path):
+    """Whether path is written relative to the checkout and stays inside it, outside .git."""
+    if not _text(path) or "\0" in path or path.startswith(("/", "~")):
+        return False
+    parts = pathlib.PurePosixPath(path).parts
+    if not parts or ".." in parts or parts[0] == ".git":
+        return False
+    try:
+        (clone / path).resolve().relative_to(clone.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return True
+
+
+def _tracked(item, head, paths):
+    """Files the head commit tracks at or under the named paths; None when git cannot answer."""
+    try:
+        result = run(["git", "--literal-pathspecs", "-C", str(item.clone), "ls-tree", "-r", "-z", "--name-only",
+                      head, "--", *paths], check=False)
+    except (OSError, CommandError):
+        return None
+    if result.returncode != 0:
+        return None
+    return [path for path in result.stdout.split("\0") if path]
+
+
+def _hygiene_evidence(item, data, head, mismatched, name, found):
+    """Generated files the tree does not track broke the run; they were removed and the failed command passes
+    unchanged on the clean head."""
+    paths = data.get("cleaned")
+    if not (isinstance(paths, list) and paths and all(_text(path) for path in paths)):
+        found.append(f"Add {name}.cleaned: the untracked or ignored generated paths removed from the checkout.")
+        paths = []
+    outside = [path for path in paths if not _generated(item.clone, path)]
+    if outside:
+        found.append(f"Add {name}.cleaned paths relative to the checkout, inside it and outside .git: {', '.join(outside[:5])}.")
+    elif paths:
+        tracked = _tracked(item, head or "", paths)
+        if tracked is None:
+            found.append(f"Restore the item's clone so {name}.cleaned can be checked against the head's tracked files.")
+        elif tracked:
+            found.append(f"{name}.cleaned names files the head tracks ({', '.join(tracked[:5])}); only untracked or "
+                         "ignored generated paths qualify.")
+    _unchanged_pass(item, data, "clean_pass", head, mismatched, name, found)
+
+
+ADJUDICATION_KINDS = {"env": _env_evidence, "base-flaky": _base_flaky_evidence, "workspace-hygiene": _hygiene_evidence}
+
+
+def adjudicated_reruns(item, head, mismatched, coordinator, problems):
+    """Ids of failed coordinator reruns that rerun-adjudication.json covers; problems name what a present file lacks.
+
+    A required check can fail for a reason the change did not cause. The coordinator may not excuse that: the
+    failed reruns stay listed, and they stop forcing fix-needed only when someone else found the cause and signed
+    receipts show each part of the finding for its kind. env (the default): an outside dependency, removed by
+    environment variables. base-flaky: a test that also fails on the base commit. workspace-hygiene: generated
+    files the tree does not track. Without the file the old rule applies unchanged."""
+    if not mismatched or not item.file(ADJUDICATION).exists():
+        return set()
+    found = []
+    data = _load(item, ADJUDICATION, found)
+    if data is None:
+        problems.extend(found)
+        return set()
+    name = "rerun-adjudication"
+    _required(data, ("reviewer", "cause"), name, found)
+    reviewer = str(data.get("reviewer") or "").strip().casefold()
+    for label, author in (("coordinator-review.reviewer", coordinator.get("reviewer")),
+                          ("item.json implementer", item.meta.get("implementer"))):
+        if _text(author) and reviewer == author.strip().casefold():
+            found.append(f"Add a {name} reviewer different from the {label}; the coordinator cannot adjudicate its own reruns.")
+    if not _bound(item, head or "", data.get("head")):
+        found.append(f"Add {name}.head bound to the current item head (or an identical re-commit).")
+    if data.get("verdict") != INDEPENDENT:
+        found.append(f"{name}.verdict is not {INDEPENDENT}; keep coordinator-review.verdict: fix-needed.")
+    covered = set(value for value in data.get("reruns", []) if _text(value)) if isinstance(data.get("reruns"), list) else set()
+    for rerun in mismatched:
+        if rerun["id"] not in covered:
+            found.append(f"Add {rerun['id']} to {name}.reruns, or keep coordinator-review.verdict: fix-needed.")
+    kind = data.get("kind", "env")
+    evidence = ADJUDICATION_KINDS.get(kind) if isinstance(kind, str) else None
+    if evidence is None:
+        found.append(f"Add {name}.kind as {', '.join(ADJUDICATION_KINDS)}; {kind!r} is not a kind of adjudication.")
+    else:
+        evidence(item, data, head, mismatched, name, found)
     problems.extend(found)
     return set() if found else {rerun["id"] for rerun in mismatched}
 
@@ -469,9 +603,18 @@ def validate_coordinator(item):
         if original_id not in originals:
             problems.append(f"Add a rerun of {original_id} with match.exit true: the adjudicated failure {receipt_id} "
                             "still needs the unchanged command to pass at this head.")
-    tests, command_source = _test_receipts(item, problems)
-    if not any(row.get("id") in originals for row in tests):
-        problems.append(f"Add a rerun of a receipt for the red-to-green test command from {command_source}.")
+    exempt = redgreen.exemption(item)
+    if exempt is not None:
+        # A docs-only change has no red-to-green command to rerun; the exemption must still hold for the diff.
+        try:
+            head = item.head_sha()
+        except (OSError, CommandError, KeyError):
+            head = ""
+        problems.extend(f"Repair redgreen.json: {problem}." for problem in redgreen.exemption_problems(item, exempt, head))
+    else:
+        tests, command_source = _test_receipts(item, problems)
+        if not any(row.get("id") in originals for row in tests):
+            problems.append(f"Add a rerun of a receipt for the red-to-green test command from {command_source}.")
     if review_data:
         for row in review_data["obligations"]:
             if row["applies"] and not originals.intersection(row["receipts"]):

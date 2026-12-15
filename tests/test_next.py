@@ -529,6 +529,52 @@ class NextActions(unittest.TestCase):
                     self.assertIn(f"verify.md self-review verdict: {verdict}", task.get("note", ""))
                     self.assertEqual(nextaction.code_items(), {item.dir})
 
+    def test_unfinished_self_review_routes_repeated_fix_needed_to_takeover(self):
+        item = self.item("repeated-unfinished", schema=2)
+        self.demand(item)
+        self.value(item)
+        item.file("verify.md").write_text("verdict: fix-needed\n")
+        result = {"head": HEAD, "verdict": "fix-needed", "complete": True}
+        write_json(item.file("review-round1.json"), {**result, "head": NEXT_HEAD})
+        write_json(item.file("review.json"), result)
+        with patch.object(nextaction.plan, "run", side_effect=PLAN_RUN):
+            self.assertEqual(nextaction.plan.classify(item)[0], "needs_implementation")
+            self.assertTrue(nextaction.review.needs_takeover(item))
+            code, text = self.run_cli("next", "--json")
+            self.assertEqual(code, 0, text)
+            takeover = json.loads(text)
+            self.assertEqual(takeover["kind"], "takeover")
+            expected, task = nextaction.item_actions(item, "fix_round", {}, [])
+            self.assertEqual(takeover, expected[0])
+            self.assertIsNone(task)
+            self.assertIsNone(self.wave())
+
+    def test_unfinished_self_review_with_one_fix_needed_still_implements(self):
+        item = self.item("first-unfinished", schema=2)
+        self.demand(item)
+        self.value(item)
+        item.file("verify.md").write_text("verdict: fix-needed\n")
+        write_json(item.file("review.json"), {"head": HEAD, "verdict": "fix-needed", "complete": True})
+        with patch.object(nextaction.plan, "run", side_effect=PLAN_RUN):
+            self.assertEqual(nextaction.plan.classify(item)[0], "needs_implementation")
+            self.assertFalse(nextaction.review.needs_takeover(item))
+            task, = self.wave()["tasks"]
+            self.assertEqual((task["role"], task["item"]), ("implement", nextaction.item_target(item)))
+            self.assertIn("verify.md self-review verdict: fix-needed", task["note"])
+            self.assertEqual(self.actions("takeover"), [])
+
+    def test_unfinished_self_review_without_reviews_still_implements(self):
+        item = self.item("unreviewed-unfinished", schema=2)
+        self.demand(item)
+        self.value(item)
+        item.file("verify.md").write_text("verdict: fix-needed\n")
+        with patch.object(nextaction.plan, "run", side_effect=PLAN_RUN), \
+                patch.object(Item, "head_sha", side_effect=AssertionError("implementation needs no branch")):
+            self.assertEqual(nextaction.plan.classify(item)[0], "needs_implementation")
+            task, = self.wave()["tasks"]
+            self.assertEqual((task["role"], task["item"]), ("implement", nextaction.item_target(item)))
+            self.assertEqual(self.actions("takeover"), [])
+
     def test_real_stage_holds_name_the_exact_repair(self):
         item = self.item("candidate", schema=2)
         with patch.object(nextaction.plan, "run", side_effect=PLAN_RUN):
@@ -874,11 +920,11 @@ class NextActions(unittest.TestCase):
         earlier = shiftlock.day_start(self.clock)
         started = self.clock + dt.timedelta(minutes=1)
         self.assertLess(earlier, started)
-        # The deployed value, read from factory.config.json: thirty a day (owner, 2026-12-01).
-        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_target"], 30)
+        # The deployed values, read from factory.config.json: a steady pulse of three a day, a hard cap (2026-12-15).
+        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_target"], 3)
         self.assertNotIn("new_prs_per_shift_target", load_config(ROOT)["limits"])
-        self.assertNotIn("new_prs_per_day_cap", load_config(ROOT)["limits"], "the daily number is a target (owner, 2026-12-03)")
-        # An explicitly configured cap keeps the former hard limit.
+        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_cap"], 3)
+        # The cap applies whatever its value.
         with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30, "new_prs_per_day_cap": 30}), \
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: started.isoformat()}):
             for number in range(1, 31):
@@ -888,22 +934,22 @@ class NextActions(unittest.TestCase):
                 with self.subTest(opened=number):
                     pending = self.actions()
                     wave = self.wave()
-                    tasks = wave["tasks"]
+                    tasks = wave["tasks"] if wave else []
                     report, = [a for a in pending if a["kind"] == "report"]
                     self.assertIn(f"Today (UTC+8) {number} new PRs have been opened toward the day's target of 30, one count "
                                   "shared by all shifts", report["why"])
-                    # Unfinished work continues on both sides of the limit.
-                    self.assertIn(("implement", nextaction.item_target(building)),
-                                  [(task["role"], task.get("item")) for task in tasks])
+                    # Implementation continues below the limit and waits for the next day once it is reached (2026-12-15).
+                    implementing = ("implement", nextaction.item_target(building)) in [(task["role"], task.get("item")) for task in tasks]
                     ships = [a for a in pending if a["kind"] == "ship"]
                     scouts = [task["repo"] for task in tasks if task["role"] == "scout"]
                     if number < 30:
-                        self.assertEqual((len(ships), scouts), (1, ["o/depth"]))
+                        self.assertEqual((len(ships), scouts, implementing), (1, ["o/depth"], True))
                         self.assertNotIn("The limit is reached", report["why"])
                     else:
-                        self.assertEqual((ships, scouts), ([], []))
-                        self.assertIn("The limit is reached: no lane is scouted and no new PR is opened until the next day. "
-                                      f"Built and waiting to ship then: {nextaction.item_target(ready)}.", report["why"])
+                        self.assertEqual((ships, scouts, implementing), ([], [], False))
+                        self.assertIn("The limit is reached: no lane is scouted, no new value review or implementation starts "
+                                      "and no new PR is opened until the next day; finish reviews and feedback on built work, then "
+                                      f"close the shift. Built and waiting to ship then: {nextaction.item_target(ready)}.", report["why"])
 
     def test_day_target_is_not_a_ceiling_past_thirty_scouting_and_new_prs_continue(self):
         self.lanes = ["o/depth"]
@@ -911,6 +957,7 @@ class NextActions(unittest.TestCase):
         earlier = shiftlock.day_start(self.clock)
         with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30}), \
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: (self.clock + dt.timedelta(minutes=1)).isoformat()}):
+            CONFIG["limits"].pop("new_prs_per_day_cap", None)
             for number in range(1, 34):
                 self.row(number, submitted_at=earlier.isoformat())
             pending = self.actions()

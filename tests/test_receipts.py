@@ -126,7 +126,7 @@ class ReceiptCommands(ReceiptSandbox):
         self.assertEqual(receipt["cwd"], str(self.clone))
         self.assertEqual(receipt["cwd_head"], self.item.head_sha())
         self.assertEqual(receipt["item_head"], self.item.head_sha())
-        self.assertEqual(receipt["env"], receipts.ENV)
+        self.assertEqual(receipt["env"], {**receipts.ENV, "PATH": receipts.scrub_home(os.environ["PATH"])})
         self.assertEqual(output.getvalue(), "1 0 0\nstderr\n")
         self.assertEqual(log.read_text(), output.getvalue())
         self.assertEqual(receipt["log_sha256"], hashlib.sha256(log.read_bytes()).hexdigest())
@@ -137,13 +137,273 @@ class ReceiptCommands(ReceiptSandbox):
         self.assertTrue(receipts.valid(receipt))
         self.assertRegex(receipt["id"], r"^\d{8}T\d{12}Z-[0-9a-f]{4}$")
         self.assertEqual(set(receipt), {"id", "label", "argv", "cwd", "cwd_head", "item_head", "exit", "expect_fail",
-                                     "started", "duration_s", "log_sha256", "log_tail", "env", "mac", "argv_home",
+                                     "started", "duration_s", "log_sha256", "log_tail", "env", "mac", "argv_home", "path_home",
                                      "head_before", "head_after", "tracked_dirty_before", "tracked_dirty_after",
                                      "clean", "untracked_before", "untracked_after", "untracked", "timeout"})
         self.assertEqual(receipt["head_before"], receipt["head_after"])
         self.assertFalse(receipt["tracked_dirty_before"])
         self.assertFalse(receipt["tracked_dirty_after"])
         self.assertTrue(receipt["clean"])
+
+    def test_records_only_fixed_environment_and_scrubbed_path(self):
+        home = "/home/user"
+        path = f"{home}/.cargo/bin:/data00{home}/node/bin:{os.defpath}"
+        script = "import hashlib, os; print(hashlib.sha256(os.environ['PATH'].encode()).hexdigest())"
+        with patch.dict(os.environ, {"HOME": home, "PATH": path, "PRIVATE_TOKEN": "not-for-receipts"}):
+            receipt = self.command([sys.executable, "-c", script])
+            self.assertEqual(receipts.restore_home(receipt["env"]["PATH"]), path)
+        self.assertEqual(receipt["env"], {**receipts.ENV, "PATH": f"~/.cargo/bin:/data00~/node/bin:{os.defpath}"})
+        self.assertEqual(receipt["log_tail"], [hashlib.sha256(path.encode()).hexdigest()])
+        stored = self.item.file(f"receipts/{receipt['id']}.json").read_text()
+        for private in (home, "PRIVATE_TOKEN", "not-for-receipts"):
+            self.assertNotIn(private, stored)
+        self.assertTrue(receipts.valid(receipt))
+        changed = copy.deepcopy(receipt)
+        changed["env"]["PATH"] += ":/other/bin"
+        self.assertFalse(receipts.valid(changed))
+
+    def test_path_is_captured_from_the_command_environment_not_after_execution(self):
+        path = os.environ["PATH"]
+        capture = receipts._capture
+
+        def change_caller_path(*args):
+            os.environ["PATH"] = os.defpath
+            return capture(*args)
+
+        with patch.dict(os.environ, {"PATH": path}), patch.object(receipts, "_capture", side_effect=change_caller_path):
+            receipt = self.command()
+        self.assertEqual(receipt["env"]["PATH"], receipts.scrub_home(path))
+
+    def test_rerun_finds_a_tool_only_on_the_recorded_path(self):
+        tools = self.root / "toolchain" / "bin"
+        tools.mkdir(parents=True)
+        tool = tools / "receipt-proof-tool"
+        tool.write_text("#!/bin/sh\nprintf 'worker-tool\\n'\n")
+        tool.chmod(0o755)
+        caller_path = os.environ["PATH"]
+        worker_path = str(tools) + os.pathsep + caller_path
+        for argv in ([tool.name], ["/bin/sh", "-c", tool.name]):
+            with self.subTest(argv=argv), patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+                original = self.command(argv)
+                with patch.dict(os.environ, {"PATH": caller_path}), redirect_stdout(io.StringIO()):
+                    repeated = receipts.rerun(self.item, original["id"])
+                    again = receipts.rerun(self.item, repeated["id"])
+                    self.assertEqual(os.environ["PATH"], caller_path)
+                self.assertEqual(original["log_tail"], ["worker-tool"])
+                self.assertNotIn(str(self.root), json.dumps(original))
+                for result in (repeated, again):
+                    self.assertEqual(result["match"], {"exit": True, "output": True})
+                    prefix = original["env"]["PATH"].split(os.pathsep)
+                    self.assertEqual(result["env"]["PATH"].split(os.pathsep)[:len(prefix)], prefix)
+                    self.assertEqual(result["env"], original["env"])
+                    self.assertTrue(receipts.valid(result))
+
+    def test_rerun_uses_caller_tool_when_recorded_directory_is_gone(self):
+        worker = self.root / "temporary-shim"
+        caller = self.root / "caller~tools"
+        for directory in (worker, caller):
+            directory.mkdir()
+            tool = directory / "receipt-fallback-tool"
+            tool.write_text("#!/bin/sh\nprintf 'same-tool\\n'\n")
+            tool.chmod(0o755)
+        worker_path = str(worker) + os.pathsep + os.defpath
+        caller_path = str(caller) + os.pathsep + os.defpath
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+            originals = [self.command(argv) for argv in ([tool.name], ["/bin/sh", "-c", tool.name])]
+            worker.rename(self.root / "retired-shim")
+            self.assertFalse(worker.exists())
+            for original in originals:
+                with self.subTest(argv=original["argv"]):
+                    stored = self.item.file(f"receipts/{original['id']}.json").read_bytes()
+                    with patch.dict(os.environ, {"PATH": caller_path}), redirect_stdout(io.StringIO()):
+                        repeated = receipts.rerun(self.item, original["id"])
+                        self.assertEqual(os.environ["PATH"], caller_path)
+                    expected = worker_path + os.pathsep + str(caller)
+                    self.assertEqual(repeated["log_tail"], ["same-tool"])
+                    self.assertEqual(repeated["match"], {"exit": True, "output": True})
+                    self.assertEqual(repeated["env"], {**receipts.ENV, "PATH": receipts.scrub_home(expected)})
+                    self.assertEqual(receipts.restore_home(repeated["env"]["PATH"], positions=repeated["path_home"]), expected)
+                    self.assertTrue(receipts.valid(repeated))
+                    self.assertEqual(receipts.get(self.item, repeated["id"]), repeated)
+                    self.assertEqual(self.item.file(f"receipts/{original['id']}.json").read_bytes(), stored)
+                    self.assertNotIn(str(self.root), json.dumps(repeated))
+
+    def test_rerun_keeps_recorded_tool_ahead_of_new_caller_tool(self):
+        worker = self.root / "node24" / "bin"
+        caller = self.root / "node20" / "bin"
+        for directory, output in ((worker, "v24"), (caller, "v20")):
+            directory.mkdir(parents=True)
+            tool = directory / "receipt-shadow-tool"
+            tool.write_text(f"#!/bin/sh\nprintf '{output}\\n'\n")
+            tool.chmod(0o755)
+        worker_path = str(worker) + os.pathsep + os.defpath
+        caller_path = str(caller) + os.pathsep + os.defpath
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+            original = self.command([tool.name])
+            with patch.dict(os.environ, {"PATH": caller_path}), redirect_stdout(io.StringIO()):
+                control = self.command([tool.name])
+                repeated = receipts.rerun(self.item, original["id"])
+            self.assertEqual(control["log_tail"], ["v20"])
+            self.assertEqual(repeated["log_tail"], ["v24"])
+            self.assertEqual(repeated["match"], {"exit": True, "output": True})
+            self.assertEqual(repeated["env"]["PATH"], receipts.scrub_home(worker_path + os.pathsep + str(caller)))
+            self.assertTrue(receipts.valid(repeated))
+
+    def test_chained_reruns_append_only_new_exact_path_entries(self):
+        recorded = str(self.root / "recorded~bin")
+        caller_first = str(self.root / "caller~two")
+        caller_second = str(self.root / "caller~one")
+        worker_path = os.pathsep.join(("", recorded, "", recorded, os.defpath, ""))
+        caller_path = os.pathsep.join((caller_first, caller_second, caller_first, recorded,
+                                       recorded + "/", ".", os.defpath, ""))
+        expected = os.pathsep.join((worker_path, caller_first, caller_second, recorded + "/", "."))
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+            original = self.command([sys.executable, "-c", "print('passed')"])
+            previous = original
+            for path in (caller_path, os.pathsep.join(reversed(caller_path.split(os.pathsep))), caller_path):
+                with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}), redirect_stdout(io.StringIO()):
+                    repeated = receipts.rerun(self.item, previous["id"])
+                    self.assertEqual(os.environ["PATH"], path)
+                self.assertEqual(receipts.restore_home(repeated["env"]["PATH"], positions=repeated["path_home"]), expected)
+                prefix = original["env"]["PATH"].split(os.pathsep)
+                self.assertEqual(repeated["env"]["PATH"].split(os.pathsep)[:len(prefix)], prefix)
+                self.assertEqual(repeated["match"], {"exit": True, "output": True})
+                self.assertTrue(receipts.valid(repeated))
+                self.assertNotIn(str(self.root), json.dumps(repeated))
+                if previous is not original:
+                    self.assertEqual(repeated["env"], previous["env"])
+                    self.assertEqual(repeated["path_home"], previous["path_home"])
+                previous = repeated
+
+    def test_rerun_preserves_literal_tildes_in_recorded_tool_paths(self):
+        pinned = self.root / "node~pinned" / "bin"
+        fallback = self.root / "system" / "bin"
+        for directory, output in ((pinned, "pinned-tool"), (fallback, "fallback-tool")):
+            directory.mkdir(parents=True)
+            tool = directory / "receipt-tilde-tool"
+            tool.write_text(f"#!/bin/sh\nprintf '{output}\\n'\n")
+            tool.chmod(0o755)
+        worker_path = os.pathsep.join((str(pinned), str(fallback), os.environ["PATH"]))
+        caller_path = os.pathsep.join((str(fallback), os.environ["PATH"]))
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+            original = self.command([tool.name])
+            self.assertEqual(original["log_tail"], ["pinned-tool"])
+            for path in (worker_path, caller_path):
+                with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}), redirect_stdout(io.StringIO()):
+                    repeated = receipts.rerun(self.item, original["id"])
+                    again = receipts.rerun(self.item, repeated["id"])
+                    for result in (repeated, again):
+                        self.assertEqual(result["log_tail"], ["pinned-tool"])
+                        self.assertEqual(result["match"], {"exit": True, "output": True})
+                        self.assertEqual(result["env"], original["env"])
+                        self.assertTrue(receipts.valid(result))
+                        self.assertNotIn(str(self.root), json.dumps(result))
+        self.assertNotIn(str(self.root), json.dumps(original))
+
+    def test_rerun_preserves_path_tildes_without_home_substitutions(self):
+        tools = self.clone / "~literal" / "bin"
+        tools.mkdir(parents=True)
+        tool = tools / "receipt-literal-tool"
+        tool.write_text("#!/bin/sh\nprintf 'literal-tool\\n'\n")
+        tool.chmod(0o755)
+        worker_path = f"~literal/bin:{os.defpath}"
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": worker_path}):
+            original = self.command([tool.name])
+            with patch.dict(os.environ, {"PATH": os.defpath}), redirect_stdout(io.StringIO()):
+                repeated = receipts.rerun(self.item, original["id"])
+        self.assertEqual(repeated["log_tail"], ["literal-tool"])
+        self.assertEqual(repeated["env"]["PATH"], worker_path)
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
+
+    def test_rerun_restores_only_scrubbed_home_spelling_positions_in_path(self):
+        home = "/home/user"
+        path = f":~literal:{home}/node~pinned/bin:/data00{home}/é~~/bin::{os.defpath}:"
+        script = "import hashlib, os; print(hashlib.sha256(os.environ['PATH'].encode()).hexdigest())"
+        with patch.dict(os.environ, {"HOME": home, "PATH": path}):
+            original = self.command([sys.executable, "-c", script])
+            with patch.dict(os.environ, {"PATH": os.defpath}), redirect_stdout(io.StringIO()):
+                repeated = receipts.rerun(self.item, original["id"])
+        digest = hashlib.sha256(path.encode()).hexdigest()
+        self.assertEqual(original["log_tail"], [digest])
+        self.assertEqual(repeated["log_tail"], [digest])
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
+        self.assertEqual(repeated["env"], original["env"])
+        for result in (original, repeated):
+            self.assertNotIn(home, self.item.file(f"receipts/{result['id']}.json").read_text())
+
+    def test_legacy_receipt_uses_caller_path_and_reports_fallback(self):
+        tools = self.root / "caller-bin"
+        tools.mkdir()
+        tool = tools / "receipt-legacy-tool"
+        tool.write_text("#!/bin/sh\nprintf 'passed\\n'\n")
+        tool.chmod(0o755)
+        original = self.fixture(argv=[tool.name])
+        stored = self.item.file(f"receipts/{original['id']}.json").read_bytes()
+        self.assertNotIn("PATH", original["env"])
+        self.assertTrue(receipts.valid(original))
+        caller_path = str(tools) + os.pathsep + os.environ["PATH"]
+        with patch.dict(os.environ, {"PATH": caller_path}), redirect_stdout(io.StringIO()) as output:
+            repeated = receipts.rerun(self.item, original["id"])
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
+        self.assertEqual(repeated["env"], {**receipts.ENV, "PATH": receipts.scrub_home(caller_path)})
+        self.assertIn("original PATH was not recorded", output.getvalue())
+        self.assertEqual(self.item.file(f"receipts/{original['id']}.json").read_bytes(), stored)
+        self.assertTrue(receipts.valid(receipts.get(self.item, original["id"])))
+        self.assertTrue(receipts.valid(repeated))
+
+    def test_recorded_path_without_position_metadata_remains_compatible(self):
+        caller = str(self.root / "caller~bin")
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": caller + os.pathsep + os.defpath}):
+            path = str(self.root / "bin") + os.pathsep + os.defpath
+            original = self.fixture(argv=[sys.executable, "-c", "print('passed')"],
+                                    env={**receipts.ENV, "PATH": receipts.scrub_home(path)})
+            stored = self.item.file(f"receipts/{original['id']}.json").read_bytes()
+            self.assertNotIn("path_home", original)
+            with redirect_stdout(io.StringIO()):
+                repeated = receipts.rerun(self.item, original["id"])
+            self.assertEqual(receipts.restore_home(repeated["env"]["PATH"], positions=repeated["path_home"]),
+                             path + os.pathsep + caller)
+        prefix = original["env"]["PATH"].split(os.pathsep)
+        self.assertEqual(repeated["env"]["PATH"].split(os.pathsep)[:len(prefix)], prefix)
+        self.assertEqual(repeated["path_home"][0], 0)
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
+        self.assertTrue(receipts.valid(original))
+        self.assertTrue(receipts.valid(repeated))
+        self.assertEqual(self.item.file(f"receipts/{original['id']}.json").read_bytes(), stored)
+
+    def test_invalid_path_home_position_does_not_run_a_command(self):
+        original = self.fixture(env={**receipts.ENV, "PATH": "/bin"}, path_home=[0])
+        with patch.object(receipts, "run_cmd") as run_cmd, self.assertRaisesRegex(ValueError, "invalid home metadata"):
+            receipts.rerun(self.item, original["id"])
+        run_cmd.assert_not_called()
+
+    def test_empty_recorded_path_keeps_cwd_ahead_of_caller_tools(self):
+        caller = self.root / "caller-bin"
+        caller.mkdir()
+        for directory, output in ((self.clone, "cwd-tool"), (caller, "caller-tool")):
+            tool = directory / "receipt-empty-path-tool"
+            tool.write_text(f"#!/bin/sh\nprintf '{output}\\n'\n")
+            tool.chmod(0o755)
+        original = self.command([tool.name], path="")
+        caller_path = str(caller) + os.pathsep + os.defpath
+        with patch.dict(os.environ, {"PATH": caller_path}), redirect_stdout(io.StringIO()):
+            control = self.command([tool.name])
+            repeated = receipts.rerun(self.item, original["id"])
+        self.assertEqual(control["log_tail"], ["caller-tool"])
+        self.assertEqual(original["env"]["PATH"], "")
+        self.assertEqual(repeated["env"]["PATH"], os.pathsep + caller_path)
+        self.assertEqual(repeated["log_tail"], ["cwd-tool"])
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
+
+    def test_rerun_with_unset_caller_path_appends_exec_default(self):
+        path = str(self.root / "recorded-bin")
+        original = self.command([sys.executable, "-c", "print('passed')"], path=path)
+        with patch.dict(os.environ), redirect_stdout(io.StringIO()):
+            os.environ.pop("PATH", None)
+            repeated = receipts.rerun(self.item, original["id"])
+            self.assertNotIn("PATH", os.environ)
+        self.assertEqual(repeated["env"]["PATH"], path + os.pathsep + os.defpath)
+        self.assertEqual(repeated["match"], {"exit": True, "output": True})
 
     def test_key_is_private_stable_and_signs_canonical_json(self):
         receipt = self.fixture()
@@ -661,7 +921,7 @@ class CapturedState(ReceiptSandbox):
     def test_capture_fields_and_timeout_are_mac_protected(self):
         receipt = self.command(timeout=2)
         for field in ("head_before", "head_after", "tracked_dirty_before", "tracked_dirty_after",
-                      "clean", "untracked", "timeout", "argv_home"):
+                      "clean", "untracked", "timeout", "argv_home", "path_home"):
             with self.subTest(field=field):
                 changed = {**receipt, field: "changed"}
                 self.assertFalse(receipts.valid(changed))

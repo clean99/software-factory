@@ -151,7 +151,16 @@
     "tests/test_scouting_evidence.py",
     "tests/test_suite_runner.py",
     "tests/test_sync.py",
-    "tests/test_watch.py"
+    "tests/test_watch.py",
+    "factory/core/mailbus.py",
+    "schedule/event-loop.py",
+    "tests/test_leaks_cache.py",
+    "tests/test_publish_lock.py",
+    "tests/test_rerun_adjudication.py",
+    "tests/test_docs_only.py",
+    "tests/test_mailbus.py",
+    "tests/test_event_loop.py",
+    "tests/test_p2_board.py"
   ],
   "readme_template": "factory/core/public-readme.txt",
   "repo_renames": {
@@ -366,7 +375,14 @@
       "test_suite_runner",
       "test_sync",
       "test_watch",
-      "test_public_export"
+      "test_public_export",
+      "test_leaks_cache",
+      "test_publish_lock",
+      "test_rerun_adjudication",
+      "test_docs_only",
+      "test_mailbus",
+      "test_event_loop",
+      "test_p2_board"
     ],
     "excluded": {
       "test_briefs.py": "Private documents, lesson/evaluation records or live lane fixtures.",

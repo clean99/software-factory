@@ -293,8 +293,20 @@ def endorsed(rules, root=None):
 
 
 def blockers(rules, root=None):
+    from factory.oss import lanes
+
     covered = set(endorsed(rules, root))
-    found = [quote for quote in ai_rules(rules) if quote not in covered] + hard_blockers(rules)
+    hard = hard_blockers(rules)
+    repo = rules.get("repo")
+    if repo:
+        try:
+            mode = lanes.prose_mode(repo)
+        except (OSError, ValueError):
+            mode = None
+        if mode == "email-hitl":
+            human_prose_quotes = set((rules.get("flags") or {}).get("human_prose") or [])
+            hard = [quote for quote in hard if quote not in human_prose_quotes]
+    found = [quote for quote in ai_rules(rules) if quote not in covered] + hard
     return list(dict.fromkeys(found))
 
 

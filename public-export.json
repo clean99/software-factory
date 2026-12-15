@@ -34,7 +34,14 @@
       "test_suite_runner",
       "test_sync",
       "test_watch",
-      "test_public_export"
+      "test_public_export",
+      "test_leaks_cache",
+      "test_publish_lock",
+      "test_rerun_adjudication",
+      "test_docs_only",
+      "test_mailbus",
+      "test_event_loop",
+      "test_p2_board"
     ],
     "excluded": {
       "test_briefs.py": "Private documents, lesson/evaluation records or live lane fixtures.",

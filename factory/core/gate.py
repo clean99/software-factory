@@ -7,7 +7,7 @@ diff hygiene and issue-freshness checks are re-run on every call.
 import fnmatch
 import re
 
-from factory.core import checks, slop, verdicts
+from factory.core import checks, redgreen, slop, verdicts
 from factory.core.verdicts import VERDICT, REVIEWER, REVIEWED_SHA, recommitted
 from factory.util import CONFIG, CommandError, RateLimited, gh_json, gh_paginate, git, hours_since, iso, issue_number, read_json, run as sh, write_json
 
@@ -107,6 +107,31 @@ def independent_review_checks(item, rep, head):
     rep.add("review is of this HEAD", same, note, "the code changed after review; review again and record the new head sha")
 
 
+def redgreen_checks(item, rep, head):
+    """The red→green proof, a docs-only exemption that still holds for the diff, or a declared no-test reason."""
+    exempt = redgreen.exemption(item)
+    if item.file("restoration.json").exists():
+        rep.add("red→green", False, "source restoration is pending", "inspect restoration.json and restore the clone before rerunning red→green")
+    elif exempt is not None:
+        problems = redgreen.exemption_problems(item, exempt, head)
+        rep.add("red→green", not problems, "; ".join(problems) or f"docs-only exemption: {len(exempt.get('docs') or [])} documentation files at {head[:12]}",
+                "a docs-only exemption covers only a diff whose changed non-test files are all documentation; rerun bin/factory redgreen, or add a regression test and prove it")
+    elif item.meta.get("no_test_reason"):
+        rep.warn("red→green", f"skipped: {item.meta['no_test_reason']}")
+    else:
+        rg = read_json(item.file("redgreen.json"))
+        if not rg:
+            rep.add("red→green", False, "never run", "bin/factory redgreen <item>")
+        else:
+            fresh = rg.get("head_sha") == head
+            same_tree = not fresh and bool(rg.get("head_sha")) and recommitted(item.clone, rg["head_sha"], head)
+            complete = rg.get("state", "complete") == "complete"
+            rep.add("red→green", rg.get("ok") is True and (fresh or same_tree) and complete,
+                    f"red_exit={rg.get('red_exit')} green_exit={rg.get('green_exit')} at {str(rg.get('head_sha', '?'))[:12]}"
+                    + ("" if fresh else " (re-committed with identical tree and message)" if same_tree else " (stale)") + ("" if complete else " (incomplete)"),
+                    "the test must fail without the fix and pass with it, on the current head; rerun bin/factory redgreen")
+
+
 def core_checks(item, rep, head, mode="review"):
     from factory.util import global_hooks_drift
 
@@ -149,22 +174,7 @@ def core_checks(item, rep, head, mode="review"):
     if mode != "prepare":
         independent_review_checks(item, rep, head)
 
-    if item.file("restoration.json").exists():
-        rep.add("red→green", False, "source restoration is pending", "inspect restoration.json and restore the clone before rerunning red→green")
-    elif meta.get("no_test_reason"):
-        rep.warn("red→green", f"skipped: {meta['no_test_reason']}")
-    else:
-        rg = read_json(item.file("redgreen.json"))
-        if not rg:
-            rep.add("red→green", False, "never run", "bin/factory redgreen <item>")
-        else:
-            fresh = rg.get("head_sha") == head
-            same_tree = not fresh and bool(rg.get("head_sha")) and recommitted(item.clone, rg["head_sha"], head)
-            complete = rg.get("state", "complete") == "complete"
-            rep.add("red→green", rg.get("ok") is True and (fresh or same_tree) and complete,
-                    f"red_exit={rg.get('red_exit')} green_exit={rg.get('green_exit')} at {str(rg.get('head_sha', '?'))[:12]}"
-                    + ("" if fresh else " (re-committed with identical tree and message)" if same_tree else " (stale)") + ("" if complete else " (incomplete)"),
-                    "the test must fail without the fix and pass with it, on the current head; rerun bin/factory redgreen")
+    redgreen_checks(item, rep, head)
 
     s = slop.check(item)
     write_json(item.file("slop.json"), s)

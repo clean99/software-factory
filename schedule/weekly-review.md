@@ -42,3 +42,7 @@ Public improvement-history entries and profile/dashboard copy are public changes
 Record next week's hypothesis with a baseline, exact metric/cohort, predicted direction, observation window, and a falsification condition. Name the proposed intervention and whether it is pending owner approval. A week with no defensible intervention may record that result rather than inventing work.
 
 Wait for all writers, check the final evidence, and run `bin/factory shift end --owner <session-name>`. Never release another holder's lease. Report the period, retro path, pending review branch, test results, and the single owner action. The scheduler summary records the served main and sub-agent models, outcome, and failure reason from the transcript and runner, not from a worker's self-report.
+
+## Self-bootstrap email approval and weekly digest
+
+Once a weekly review branch (`weekly/<run key>`) or `own_repositories` self-improvement branch passes the full test suite and independent review, dispatch a `#W` approval request into the weekly Gmail thread via `bin/factory mail request-merge --branch weekly/<run key> --summary '<concise summary>' --suite '<test count and runtime>'`. At close, send the weekly Ops digest with `bin/factory mail weekly-digest` (both commands degrade cleanly when mail is unconfigured).

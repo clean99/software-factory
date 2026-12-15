@@ -128,8 +128,8 @@ def day_limit(at, rows=None):
 
 
 def day_cap(at, rows=None):
-    """Today's new-PR count against an explicitly configured hard cap, as (count, cap); cap is None when none is set.
-    No cap is configured by default: the daily number is a target (owner, 2026-12-03)."""
+    """Today's new-PR count against the configured hard cap, as (count, cap); cap is None when none is set.
+    The steady pulse of 2026-12-15 configures one, so a shift ends once the day's pulse is met."""
     from factory.core import shiftlock
 
     cap = CONFIG.get("limits", {}).get("new_prs_per_day_cap")

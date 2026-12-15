@@ -44,6 +44,9 @@ def run_module(index, ids, root):
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, (
         str(root / "tests"), str(root), environment.get("PYTHONPATH"))))
+    # Workers stay out of the workspace gitleaks cache unless the caller chose a cache path.
+    if not environment.get("FACTORY_GITLEAKS_CACHE"):
+        environment["FACTORY_GITLEAKS_CACHE"] = "off"
     result = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve()), "--worker", index],
                             cwd=root, env=environment, input=json.dumps(ids), stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)

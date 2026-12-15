@@ -4,7 +4,7 @@ import pathlib
 import re
 import shlex
 
-from factory.core import receipts, verdicts
+from factory.core import receipts, redgreen, verdicts
 from factory.util import CONFIG, ROOT, CommandError, git, read_json, run
 
 MODES = ("prepare", "review", "release")
@@ -126,15 +126,22 @@ def matches_required(item, receipt, entry):
     return receipt.get("argv") == argv and receipt.get("cwd") == cwd
 
 
+def docs_only(item, head):
+    """A docs-only red→green exemption that still covers the recomputed diff at head; it has no regression command."""
+    data = redgreen.exemption(item)
+    return bool(data) and not redgreen.exemption_problems(item, data, head)
+
+
 @check("verify-receipts", "Required checks have passing receipts", lessons=("L-043", "L-051"), modes=("review", "release"))
 def verify_receipts(item, rep):
     required = item.meta.get("required_checks")
-    fix = "include the redgreen.json command and cwd in item.json required_checks unless no_test_reason exempts red-to-green; list the repository's CI commands, then commit or revert stray tracked changes and run each with factory run --item DIR --label LABEL -- CMD"
+    fix = "include the redgreen.json command and cwd in item.json required_checks unless no_test_reason or a docs-only redgreen.json exempts red-to-green; list the repository's CI commands, then commit or revert stray tracked changes and run each with factory run --item DIR --label LABEL -- CMD"
     if not isinstance(required, list) or not required:
         rep.add("verify-receipts", False, "required_checks must be a non-empty list", fix)
         return
     problems = []
-    if not item.meta.get("no_test_reason"):
+    head = item.head_sha()
+    if not item.meta.get("no_test_reason") and not docs_only(item, head):
         try:
             command, cwd = receipts.redgreen_command(item)
             present = any(isinstance(entry, dict) and isinstance(entry.get("argv"), list)
@@ -146,7 +153,6 @@ def verify_receipts(item, rep):
                 problems.append("required_checks must include the exact regression command and cwd from redgreen.json; add that entry and capture its receipt")
         except ValueError as error:
             problems.append(str(error))
-    head = item.head_sha()
     available = [receipt for receipt in receipts.load(item) if receipts.valid(receipt)
                  and type(receipt.get("exit")) is int and receipt["exit"] == 0]
     for index, entry in enumerate(required):

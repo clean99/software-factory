@@ -488,7 +488,10 @@ class ShiftLease(unittest.TestCase):
                 def run(command, **kwargs):
                     if "publish" in command:
                         self.assertEqual(self.saved_summary()["status"], "exited 0")
-                        self.assertNotIn("public_refresh", self.saved_summary())
+                        self.assertEqual(self.saved_summary()["public_refresh"], agent_shift.PUBLISH_OWED)
+                        # The run's lock is free while the publication runs.
+                        with agent_shift.file_lock(self.logs / self.name / "runner.lock"):
+                            pass
                         if fails:
                             raise OSError("Synthetic refresh failure")
                         return Mock(returncode=0, stdout=json.dumps(refreshed))
@@ -498,6 +501,9 @@ class ShiftLease(unittest.TestCase):
                 with patch.object(agent_shift, "load_config", return_value={"public": {"clone": "public-clone"}}), \
                         patch.object(agent_shift.subprocess, "run", side_effect=run) as commands:
                     summary = agent_shift.run_shift(self.name, 240)
+                    self.assertFalse(any("publish" in call.args[0] for call in commands.call_args_list))
+                    self.assertEqual(summary["public_refresh"], agent_shift.PUBLISH_OWED)
+                    summary = agent_shift.publish_after(self.logs, summary)
                 self.assertEqual(summary["status"], "exited 0")
                 self.assertEqual(summary["attempts"], [0])
                 self.assertEqual(summary, self.saved_summary())
@@ -756,6 +762,8 @@ class Runtime(unittest.TestCase):
         self.assertIn("withhold all new contributions", text)
         self.assertLess(text.index("read all open issues"), text.index("qualified new contribution"))
         self.assertIn("look for new repositories", text)
+        self.assertIn("bin/factory next reports exploration outside the Core Pool open", text)
+        self.assertLess(text.index("exploration outside the Core Pool open"), text.index("look for new repositories"))
         self.assertIn("split work to raise the count", text)
         self.assertNotIn("at most one qualified new contribution", text)
 
@@ -947,8 +955,14 @@ class Schedule(unittest.TestCase):
                 self.assertNotIn(phrase, plan)
             limits["new_prs_per_day_cap"] = 10
             capped = agent_shift.new_pr_plan(started)
-            for phrase in ("a hard cap of 10 new PRs per day is configured", "open no new PR until the next day", "submit refuses one"):
+            for phrase in ("the day's target is 30 qualified new PRs", "a hard cap of 10 new PRs per day is configured and is a ceiling",
+                           "start no new value review, implementation or other new contribution",
+                           "open no new PR until the next day", "submit refuses one", "when only new work is left close the shift"):
                 self.assertIn(phrase, capped)
+            for phrase in ("not a ceiling", "keeps shipping after it is reached"):
+                self.assertNotIn(phrase, capped)
+            limits["new_prs_per_day_target"] = None
+            self.assertIn("the day has no target; a hard cap of 10", agent_shift.new_pr_plan(started))
             limits["new_prs_per_day_target"] = None
             limits.pop("new_prs_per_day_cap")
             self.assertEqual(agent_shift.new_pr_plan(started), "")
@@ -975,8 +989,9 @@ class Schedule(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[4], "manual-2026-11-22-1134")
         self.assertEqual((timed[0]["status"], timed[0]["reason"]), ("skipped", "another runner is active"))
+        # The feedback kind keeps its own slots beside contribution runs; this test is about the contribution group.
         records = {record["run_key"]: (record["status"], record["reason"]) for record in agent_shift.read_records(self.logs)
-                   if "-force-" not in record["run_key"]}
+                   if "-force-" not in record["run_key"] and record["kind"] != "feedback"}
         self.assertEqual(records, {"manual-2026-11-22-1134": ("finished", ""),
                                    "daily-2026-11-22-1343": ("skipped", "arrived during manual-2026-11-22-1134")})
         # Once the manual shift ends, the skipped slot is not replayed.
