@@ -31,7 +31,7 @@ FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict"} | HUM
 PROPOSAL_REPLIES = {"proposal-maintainer-reply", "proposal-community-reply"}
 FIRST_SEEN = HUMAN | PROPOSAL_REPLIES | {"bot-comment", "bot-unclassified"}
 ORDER = {kind: index for index, kind in enumerate(("push", "disk", "repair", "owner-action", "ci-triage", "bot-triage", "stale-head", "proposal-reply", "issue-taken",
-          "issue-confirmed", "lesson", "coordinator-review", "ship", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "release", "commit", "measure", "report"))}
+          "issue-confirmed", "lesson", "coordinator-review", "ship", "mail-request", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "release", "commit", "measure", "report"))}
 ITEM_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 ITEM_STALL = dt.timedelta(days=5)
 HISTORY_REFRESH = dt.timedelta(hours=12)
@@ -41,7 +41,7 @@ HISTORY_REFRESH = dt.timedelta(hours=12)
 SCOPE_ENV = "FACTORY_SCOPE"
 SCOPES = ("all", "feedback", "contribution")
 FEEDBACK_KINDS = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment", "owner-action"}
-CONTRIBUTION_KINDS = {"propose", "issue-taken", "issue-confirmed", "measure"}
+CONTRIBUTION_KINDS = {"propose", "mail-request", "issue-taken", "issue-confirmed", "measure"}
 ITEM_KINDS = {"coordinator-review", "ship", "held", "takeover", "stalled-item", "repair"}
 FEEDBACK_ROLES = {"follow", "fix", "review", "takeover"}
 # After this time (set by the scheduler before a run's deadline) no new scouting or new-item work starts.
@@ -1468,7 +1468,7 @@ def actions(observe=True, include_release=True):
     # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
     new_prs = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
                      and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
-    from factory.core import mailbus
+    from factory.core import mailbus, prereview
     from factory.oss import submit as oss_submit
 
     hitl = [target for target in new_prs
@@ -1492,6 +1492,20 @@ def actions(observe=True, include_release=True):
                     ))
         why += ("\nWaiting for owner-typed PR prose (prose_mode email-hitl), which submit requires: " + ", ".join(hitl)
                 + ". Leave them built; do not write their PR text.")
+    if prereview.is_required():
+        pre_held = []
+        for entry in list(result):
+            if entry["kind"] != "ship" or entry["target"] not in items:
+                continue
+            item_obj = items[entry["target"]]
+            kind_name = "update_pr" if item_obj.meta.get("pr_url") else "submit"
+            text_f = None if kind_name == "update_pr" else item_obj.file("pr.md")
+            if not prereview.is_approved(item_obj, kind_name, text_file=text_f):
+                pre_held.append(entry["target"])
+                result.remove(entry)
+        if pre_held:
+            why += ("\nWaiting for external pre-submit review (fallback model active): " + ", ".join(sorted(pre_held))
+                    + ". Leave them built and verified; external reviewer will approve before submission.")
     if day_cap:
         why += f"\nA hard cap of {day_cap} new PRs per day is configured."
         if day_full:

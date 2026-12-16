@@ -224,5 +224,17 @@ class MailbusTests(unittest.TestCase):
             self.assertIsNotNone(submit.email_hitl_block("webpro-nl/knip", fake_item))
 
 
+
+    def test_imap_subject_criteria_splits_unicode_em_dash(self):
+        subj = mailbus.week_subject("2026-W51")
+        criteria = mailbus._imap_subject_criteria(subj)
+        self.assertEqual(
+            criteria,
+            ["SUBJECT", '"[OSS Factory] Ops Thread"', "SUBJECT", '"2026-W51"'],
+        )
+        for token in criteria:
+            token.encode("ascii")
+
+
 if __name__ == "__main__":
     unittest.main()

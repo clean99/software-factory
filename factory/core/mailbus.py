@@ -11,6 +11,7 @@ import contextlib
 import datetime as dt
 import email
 from email.message import EmailMessage
+from email.header import decode_header, make_header
 from email.utils import formatdate, parseaddr
 import fcntl
 import hashlib
@@ -51,7 +52,9 @@ SIGNATURE_PATTERNS = (
 
 def config_path():
     override = os.environ.get("FACTORY_MAIL_CONFIG")
-    return pathlib.Path(override).expanduser() if override else DEFAULT_CONFIG_PATH
+    if override:
+        return pathlib.Path(override).expanduser()
+    return pathlib.Path(os.path.expanduser("~")) / ".config" / "software-factory" / "mail.json"
 
 
 def state_dir():
@@ -637,6 +640,26 @@ def resolve_target(in_reply_to, clean_text, pending_items):
     return "none", "no-pending-items"
 
 
+def _imap_subject_criteria(subject):
+    """Build ASCII-safe IMAP SEARCH SUBJECT criteria for subjects containing Unicode."""
+    parts = [part.strip().replace('"', "") for part in re.split(r"[^\x20-\x7e]+", str(subject or ""))]
+    parts = [part for part in parts if part]
+    if not parts:
+        return []
+    criteria = []
+    for part in parts:
+        criteria.extend(["SUBJECT", f'"{part}"'])
+    return criteria
+
+
+def _decode_subject(msg):
+    raw = msg.get("Subject") or ""
+    try:
+        return str(make_header(decode_header(raw)))
+    except Exception:
+        return str(raw)
+
+
 def _default_imap_fetch(cfg, subjects):
     """Fetch raw RFC822 messages matching our weekly thread subjects from INBOX and Sent Mail."""
     results = []
@@ -649,7 +672,10 @@ def _default_imap_fetch(cfg, subjects):
             if typ != "OK":
                 continue
             for subj in subjects:
-                typ, data = client.search(None, "SUBJECT", f'"{subj}"')
+                criteria = _imap_subject_criteria(subj)
+                if not criteria:
+                    continue
+                typ, data = client.search(None, *criteria)
                 if typ != "OK" or not data or not data[0]:
                     continue
                 for num in data[0].split():
@@ -660,6 +686,9 @@ def _default_imap_fetch(cfg, subjects):
                         if isinstance(part, tuple) and len(part) >= 2:
                             raw = part[1]
                             msg = email.message_from_bytes(raw)
+                            decoded_subj = _decode_subject(msg)
+                            if subj.lower() not in decoded_subj.lower():
+                                continue
                             mid = (msg.get("Message-ID") or "").strip()
                             if mid and mid in seen:
                                 continue

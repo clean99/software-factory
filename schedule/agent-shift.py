@@ -635,28 +635,75 @@ def watch(session, transcript, deadline):
             return "no answer after start"
 
 
+def effective_models(spec, at=None):
+    """Resolve active main/subagent/small models and effort, honoring time-bounded fallback env settings."""
+    configured_main = spec["main_model"]
+    subagent = spec["subagent_model"]
+    forced = (os.environ.get("FACTORY_MAIN_MODEL") or "").strip()
+    fb_main = (os.environ.get("FACTORY_FALLBACK_MAIN_MODEL") or "").strip()
+    fb_until_raw = (os.environ.get("FACTORY_FALLBACK_UNTIL") or "").strip()
+    when = at or utcnow()
+    main = configured_main
+    if forced:
+        main = forced
+    elif fb_main and fb_until_raw:
+        try:
+            until_dt = dt.datetime.fromisoformat(fb_until_raw.replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=dt.timezone.utc)
+            if when < until_dt:
+                main = fb_main
+        except ValueError:
+            pass
+    fallback = main != configured_main
+    if fallback:
+        small = (os.environ.get("FACTORY_FALLBACK_SMALL_MODEL") or "").strip() or "haiku"
+        effort = (os.environ.get("FACTORY_FALLBACK_EFFORT") or "").strip() or "high"
+    else:
+        small = "haiku"
+        effort = "high"
+    return {"main": main, "subagent": subagent, "small": small, "effort": effort, "fallback": fallback}
+
+
 def routing(spec, port):
-    main, subagent = spec["main_model"], spec["subagent_model"]
+    models = effective_models(spec)
+    main, subagent, small, effort = models["main"], models["subagent"], models["small"], models["effort"]
     runtime = runtime_config()
-    settings = {"model": main, "effortLevel": "high", "fastMode": False, "ultracode": True, "enableWorkflows": True,
-                "workflowKeywordTriggerEnabled": True, "availableModels": list(dict.fromkeys([main, subagent]))}
+    available = list(dict.fromkeys([main, subagent, small])) if models["fallback"] else list(dict.fromkeys([main, subagent]))
+    settings = {"model": main, "effortLevel": effort, "fastMode": False, "ultracode": not models["fallback"],
+                "enableWorkflows": True, "workflowKeywordTriggerEnabled": True, "availableModels": available}
+    base_url = (os.environ.get("FACTORY_ROUTER_URL") or "").strip().rstrip("/") or f"http://127.0.0.1:{port}"
     env = {"HOME": str(HOME), "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("USER", ""),
            "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "SHELL": runtime["shell"], "CI": "1", "HUSKY": "0", "LEFTHOOK": "0",
-           "PATH": runtime["path"], "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_MODEL": main,
+           "PATH": runtime["path"], "ANTHROPIC_BASE_URL": base_url, "ANTHROPIC_MODEL": main,
            "ANTHROPIC_DEFAULT_OPUS_MODEL": subagent, "ANTHROPIC_DEFAULT_SONNET_MODEL": subagent,
-           "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku", "CLAUDE_CODE_SUBAGENT_MODEL": subagent,
-           "CLAUDE_EFFORT": "high", "TZ": spec["zone"],
+           "ANTHROPIC_DEFAULT_HAIKU_MODEL": small, "CLAUDE_CODE_SUBAGENT_MODEL": subagent,
+           "CLAUDE_EFFORT": effort, "TZ": spec["zone"],
+           "FACTORY_AUTOMATED_SHIFT": "1",
            # Print mode otherwise stops a running wave ten minutes after the coordinator's last turn.
            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
+    if models["fallback"]:
+        env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = (os.environ.get("FACTORY_ATTRIBUTION_HEADER") or "0").strip()
+        env["FACTORY_PRE_SUBMIT_REVIEW"] = "1"
+    if os.environ.get("FACTORY_PRE_SUBMIT_REVIEW_UNTIL"):
+        env["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"] = os.environ["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"]
     return settings, env
 
 
 def start_router(spec):
+    fixed_url = (os.environ.get("FACTORY_ROUTER_URL") or "").strip()
+    if fixed_url:
+        try:
+            port = int(fixed_url.rstrip("/").rsplit(":", 1)[-1])
+        except ValueError:
+            port = 0
+        return None, port
     runtime = require_runtime()
+    models = effective_models(spec)
     router = subprocess.Popen([runtime["python"], runtime["router"]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                               env={**os.environ, "MODEL_ROUTER_PORT": runtime["router_port"],
                                             "PATH": runtime["path"], "PYTHONDONTWRITEBYTECODE": "1",
-                                            "CLAUDE_COMPACTION_MODEL": spec["main_model"]})
+                                            "CLAUDE_COMPACTION_MODEL": models["main"]})
     try:
         if not select.select([router.stdout], [], [], 30)[0]:
             raise ValueError("router did not report a port within 30 seconds")
@@ -670,6 +717,8 @@ def start_router(spec):
 
 
 def close_router(router):
+    if router is None:
+        return
     router.terminate()
     try:
         router.wait(timeout=10)
@@ -681,9 +730,16 @@ def close_router(router):
 
 
 def session_command(spec, port, prompt, system, probe=False):
+    models = effective_models(spec)
     settings, env = routing(spec, port)
+    if models["fallback"] and not probe:
+        system = (system + " " if system else "") + (
+            "Temporary fallback-model window is active: external pre-submit review is enforced before any PR creation, "
+            "PR follow-up push, proposal post, or maintainer reply. Build, test, verify red->green, and obtain independent "
+            "review, then leave the item prepared; never attempt to write pre-submit-review.json or bypass the gate."
+        )
     command = [runtime_config()["claude"], "-p", prompt, "--append-system-prompt", system,
-               "--model", spec["main_model"], "--settings", json.dumps(settings), "--strict-mcp-config",
+               "--model", models["main"], "--settings", json.dumps(settings), "--strict-mcp-config",
                "--mcp-config", '{"mcpServers":{}}', "--output-format", "stream-json", "--verbose", "--forward-subagent-text"]
     if probe:
         command += ["--safe-mode", "--tools", "Agent", "--allowedTools", "Agent", "--permission-mode", "dontAsk",
@@ -954,7 +1010,7 @@ def run_shift(name, minutes, spec=None, kind="daily", key=None, slot=None, run_s
         reason = {"exited 0": "", "deferred": "weekly waits for the shift lease"}.get(status, status)
         summary = {"name": name, "kind": kind, "run_key": key or name,
                    "models": observed_models(out / "transcript.jsonl"),
-                   "requested_models": {"main": spec["main_model"], "subagent": spec["subagent_model"]},
+                   "requested_models": {"main": effective_models(spec)["main"], "subagent": spec["subagent_model"]},
                    "status": status, "reason": reason,
                    "attempts": attempts, "minutes": minutes, "dry_run": False,
                    "wall_minutes": round((time.time() - started) / 60, 1),

@@ -26,6 +26,9 @@ def main():
             cmd = data["tool_input"].get("command")
             if not isinstance(cmd, str):
                 raise ValueError("missing Bash command")
+            if re.search(r"pre-submit-review\.json|\bprereview\s+approve\b", cmd):
+                reason = "Automated shift sessions cannot write pre-submit-review.json or run prereview approve."
+                raise ValueError(reason)
             if not WRITE.search(cmd):
                 return 0
             stripped = cmd.strip()

@@ -294,8 +294,12 @@ def cmd_approve_proposal(a):
 
 
 def cmd_open_issue(a):
+    from factory.core import prereview
     item = Item(a.item)
     meta, draft = item.meta, item.file(a.file)
+    held = prereview.block_reason(item, "open-issue", text_file=draft)
+    if held:
+        raise SystemExit(held)
     approval = read_json(item.file(f"approval-{draft.stem}.json"))
     if not approval or approval["sha256"] != _sha(draft):
         raise SystemExit(f"{a.file} not approved in its current form; run approve-proposal --file {a.file}")
@@ -347,8 +351,12 @@ def cmd_open_issue(a):
 
 
 def cmd_propose(a):
+    from factory.core import prereview
     item = Item(a.item)
     meta, proposal = item.meta, item.file(a.file)
+    held = prereview.block_reason(item, "propose", text_file=proposal)
+    if held:
+        raise SystemExit(held)
     approval = read_json(item.file(f"approval-{proposal.stem}.json"))
     if not approval or approval["sha256"] != _sha(proposal):
         raise SystemExit("proposal not approved in its current form; show it to the user and run approve-proposal")
@@ -401,8 +409,12 @@ def cmd_approve_reply(a):
 
 def cmd_reply(a):
     """Post an approved reply on the item's PR. Idempotent: an identical comment is recorded, not reposted."""
+    from factory.core import prereview
     item = Item(a.item)
     meta, reply = item.meta, item.file(a.file)
+    held = prereview.block_reason(item, "reply", text_file=reply)
+    if held:
+        raise SystemExit(held)
     approval = read_json(item.file(f"approval-{reply.stem}.json"))
     if not approval or approval["sha256"] != _sha(reply):
         raise SystemExit(f"{reply.name} not approved in its current form; show it to the user and run approve-reply")
@@ -599,9 +611,13 @@ def cmd_ship(a):
 # loop-v2: followup-threads
 def cmd_thread_reply(a):
     """Post an approved reply inside an inline review thread. Idempotent within that thread."""
+    from factory.core import prereview
     from factory.oss import thread_reply
 
     item = Item(a.item)
+    held = prereview.block_reason(item, "reply", text_file=item.file(a.file))
+    if held:
+        raise SystemExit(held)
     name, text = thread_reply.approved_text(item, a.file)
     fails, soft = publication_findings(item, name, text)
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
@@ -887,12 +903,13 @@ def main(argv=None):
     s.set_defaults(fn=cmd_park)
 
     clones.register(sub)
-    from factory.core import mailbus, metrics, ownerops, public
+    from factory.core import mailbus, metrics, ownerops, prereview, public
 
     ownerops.register(sub)
     metrics.register(sub)
     public.register(sub)
     mailbus.register(sub)
+    prereview.register(sub)
 
     a = p.parse_args(argv)
     try:

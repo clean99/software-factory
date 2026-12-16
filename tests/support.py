@@ -44,7 +44,11 @@ def isolated_config():
 
     # A test run inside a shift inherits the scheduler's run start, scope, drain time and API priority; tests that need
     # one set it themselves.
-    inherited = {"FACTORY_RUN_STARTED_AT", "FACTORY_SCOPE", "FACTORY_DRAIN_AT", "FACTORY_GH_PRIORITY"}
+    inherited = {"FACTORY_RUN_STARTED_AT", "FACTORY_SCOPE", "FACTORY_DRAIN_AT", "FACTORY_GH_PRIORITY",
+                 "FACTORY_MAIN_MODEL", "FACTORY_FALLBACK_MAIN_MODEL", "FACTORY_FALLBACK_SMALL_MODEL",
+                 "FACTORY_FALLBACK_EFFORT", "FACTORY_FALLBACK_UNTIL", "FACTORY_ATTRIBUTION_HEADER",
+                 "FACTORY_ROUTER_URL", "FACTORY_PRE_SUBMIT_REVIEW", "FACTORY_PRE_SUBMIT_REVIEW_UNTIL",
+                 "FACTORY_AUTOMATED_SHIFT"}
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(("GIT_", "GH_")) and k not in inherited}
     with tempfile.TemporaryDirectory() as home:

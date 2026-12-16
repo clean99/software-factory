@@ -28,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from factory.core import leases, mailbus
+from factory.core import leases, mailbus, prereview
 from factory.util import CONFIG, iso, now, parse_iso, read_json, write_json
 
 STAMP_FILES = (
@@ -263,6 +263,26 @@ def run_tick(*, dry_run=False, skip_feedback=False, skip_publish=False, logs_dir
                     alerts.append(sender(inc["key"], inc["title"], inc["body"]))
                 except Exception as error:
                     alerts.append({"key": inc["key"], "ok": False, "error": str(error)})
+        if prereview.is_required():
+            pending_pre = prereview.pending_items()
+            result["prereview_pending"] = len(pending_pre)
+            for item_info in pending_pre:
+                sha_short = (item_info.get("head_sha") or "draft")[:8]
+                key = f"prereview-{item_info['action']}-{item_info['slug']}-{sha_short}"
+                title = f"[待外部 Review 放行] {item_info.get('repo')} — {item_info.get('slug')}"
+                body = (
+                    f"Fallback 模型班次已完成准备，等待外部代码审查后才能提交：\n"
+                    f"- 动作：{item_info['action']}\n"
+                    f"- 仓库：{item_info.get('repo')}\n"
+                    f"- 条目：{item_info['item']}\n"
+                    f"- HEAD：{item_info.get('head_sha') or '(draft)'}\n\n"
+                    f"请在审查无误后放行：bin/factory prereview approve --item {item_info['item']} --action {item_info['action']}"
+                )
+                if not dry_run:
+                    try:
+                        alerts.append(sender(key, title, body, cooldown_hours=24))
+                    except Exception as error:
+                        alerts.append({"key": key, "ok": False, "error": str(error)})
         result["alerts"] = alerts
 
         if not skip_feedback:

@@ -1,29 +1,23 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-15T22:11:01+00:00",
+  "generated_at": "2026-12-16T04:22:00+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-15T11:30:37+00:00",
-    "as_of_local_date": "2026-12-15",
+    "as_of": "2026-12-16T04:17:49+00:00",
+    "as_of_local_date": "2026-12-16",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-15T11:30:37+00:00",
+      "checked_at": "2026-12-16T04:17:49+00:00",
       "error": null
     },
     "today": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "opened": 0,
-      "merged": 2,
+      "merged": 0,
       "closed_unmerged": 0,
       "partial": true
     },
     "days": [
-      {
-        "date": "2026-11-18",
-        "opened": 0,
-        "merged": 0,
-        "closed_unmerged": 0
-      },
       {
         "date": "2026-11-19",
         "opened": 0,
@@ -185,6 +179,12 @@
         "opened": 0,
         "merged": 2,
         "closed_unmerged": 0
+      },
+      {
+        "date": "2026-12-16",
+        "opened": 0,
+        "merged": 0,
+        "closed_unmerged": 0
       }
     ],
     "window_days": 28,
@@ -287,22 +287,22 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.592,
+      "value": 0.596,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 206,
-        "total": 206
+        "covered": 208,
+        "total": 208
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
-      "numerator": 122,
-      "denominator": 206,
+      "numerator": 124,
+      "denominator": 208,
       "interval": [
-        0.524,
-        0.6571
+        0.5283,
+        0.6605
       ],
       "open": 73,
       "closed": 11
@@ -310,19 +310,19 @@
     "merged_no_rework_share": {
       "label": "Merged without rework",
       "group": "Outcome",
-      "value": 0.727,
+      "value": 0.726,
       "unit": "percent",
-      "status": "partial",
+      "status": "tracked",
       "definition": "Merged without rework: merged with no formal change request, no content change pushed by the author after opening, and no repair by a maintainer before merging / merged. Uses cohort merges with complete cached histories. Unclassified maintainer edits count against the share. Maintainer scope changes, refactors, style changes, tests, release notes, bot commits and base merges are recorded and do not count; merge-from-base commits are excluded.",
       "source": "Saved role-only PR history; validated outcome classifications",
       "coverage": {
-        "covered": 121,
-        "total": 122
+        "covered": 124,
+        "total": 124
       },
       "reason": null,
       "note": "Incomplete merged histories are excluded from this denominator and reduce coverage. Commit dates proxy ordinary push times; force-push times are exact.",
-      "numerator": 88,
-      "denominator": 121,
+      "numerator": 90,
+      "denominator": 124,
       "unclassified_edits": 3
     },
     "decided_merge_rate": {
@@ -351,7 +351,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 254,
+        "covered": 255,
         "total": 255
       },
       "reason": null,
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 254,
+        "covered": 255,
         "total": 255
       },
       "reason": null,
@@ -383,7 +383,7 @@
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 254,
+        "covered": 255,
         "total": 255
       },
       "reason": null,
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 110
+        "total": 111
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3151.3,
+      "value": 3167.6,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 83,
-        "total": 110
+        "covered": 84,
+        "total": 111
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 12365,
+      "value": 12445,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 83,
-        "total": 110
+        "covered": 84,
+        "total": 111
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.273,
+      "value": 0.279,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 110,
-        "total": 110
+        "covered": 111,
+        "total": 111
       },
       "reason": null,
       "note": null,
-      "numerator": 30,
-      "denominator": 110,
+      "numerator": 31,
+      "denominator": 111,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 235,
-        "total": 235
+        "covered": 238,
+        "total": 238
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -820,7 +820,7 @@
         "cohort_no_rework": 17,
         "cohort_closed": 3,
         "cohort_open": 3,
-        "history_covered": 34,
+        "history_covered": 35,
         "history_total": 35,
         "large_or_proposal_count": 0,
         "weekly_merge_share": 0.8286,
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 4,
         "weekly_merge_share": 1.0,
         "weekly_no_rework_share": 0.0,
-        "weekly_shift_completion_share": 0.3077,
+        "weekly_shift_completion_share": 0.3571,
         "median_lead_hours": 5.639,
         "lead_time_samples": 1,
         "review_fix_hours": null,
@@ -966,8 +966,8 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-15",
-    "since": "2026-11-15",
+    "as_of": "2026-12-16",
+    "since": "2026-11-16",
     "opened": 126,
     "merged": 31,
     "merged_no_rework": 19,
@@ -975,15 +975,15 @@
     "open": 90,
     "decided_merge_rate": 0.8611,
     "matured_window_days": 45,
-    "matured_since": "2026-10-31",
-    "matured_cutoff": "2026-12-01",
-    "matured_n": 156,
-    "matured_merged": 84,
-    "matured_no_rework": 57,
-    "matured_closed": 7,
-    "matured_open": 65,
-    "matured_merge_rate": 0.5385,
-    "matured_no_rework_rate": 0.6786
+    "matured_since": "2026-11-01",
+    "matured_cutoff": "2026-12-02",
+    "matured_n": 120,
+    "matured_merged": 53,
+    "matured_no_rework": 37,
+    "matured_closed": 4,
+    "matured_open": 63,
+    "matured_merge_rate": 0.4417,
+    "matured_no_rework_rate": 0.6981
   },
   "milestones": [
     {
@@ -1005,19 +1005,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-15",
-    "cutoff": "2026-12-01",
-    "n": 206,
+    "as_of": "2026-12-16",
+    "cutoff": "2026-12-02",
+    "n": 208,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-01",
-    "merged": 122,
-    "merged_no_rework": 88,
-    "merged_reworked": 33,
-    "merged_unverified": 1,
+    "last_opened": "2026-12-02",
+    "merged": 124,
+    "merged_no_rework": 90,
+    "merged_reworked": 34,
+    "merged_unverified": 0,
     "maintainer_edits_neutral": 18,
     "closed": 11,
     "open": 73,
-    "excluded_recent": 49,
+    "excluded_recent": 47,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1102,6 +1102,14 @@
       "open": 0
     },
     {
+      "repository": "rollup/rollup",
+      "opened": 5,
+      "merged": 5,
+      "merged_no_rework": 3,
+      "closed": 0,
+      "open": 0
+    },
+    {
       "repository": "sveltejs/prettier-plugin-svelte",
       "opened": 5,
       "merged": 0,
@@ -1120,9 +1128,9 @@
     {
       "repository": "other",
       "repositories": 57,
-      "opened": 95,
-      "merged": 33,
-      "merged_no_rework": 23,
+      "opened": 92,
+      "merged": 30,
+      "merged_no_rework": 22,
       "closed": 6,
       "open": 56
     }
@@ -1909,9 +1917,11 @@
       "number": 9676,
       "opened": "2026-10-31",
       "in_cohort": true,
-      "bucket": "merged_unverified",
-      "reason": null,
-      "flags": [],
+      "bucket": "merged_reworked",
+      "reason": "author-update",
+      "flags": [
+        "author-update"
+      ],
       "evidence": null,
       "edit_class": null
     },
@@ -3149,7 +3159,7 @@
       "opened": "2026-11-24",
       "in_cohort": true,
       "bucket": "open",
-      "reason": "no-reply",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -3682,7 +3692,7 @@
       "repository": "catamphetamine/read-excel-file",
       "number": 138,
       "opened": "2026-12-02",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -3694,7 +3704,7 @@
       "repository": "rollup/rollup",
       "number": 6714,
       "opened": "2026-12-02",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -4288,7 +4298,7 @@
     "merged_reworked": [
       {
         "key": "author-update",
-        "n": 14,
+        "n": 15,
         "pull_requests": [
           "https://github.com/arize-ai/phoenix/pull/17255",
           "https://github.com/arize-ai/phoenix/pull/17283",
@@ -4300,6 +4310,7 @@
           "https://github.com/assistant-ui/assistant-ui/pull/10298",
           "https://github.com/assistant-ui/assistant-ui/pull/10312",
           "https://github.com/meta/lexical/pull/9669",
+          "https://github.com/meta/lexical/pull/9676",
           "https://github.com/rollup/rollup/pull/6625",
           "https://github.com/rollup/rollup/pull/6628",
           "https://github.com/tanstack/virtual/pull/1368",
@@ -4408,7 +4419,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 68,
+        "n": 67,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/beholdr/maska/pull/283",
@@ -4448,7 +4459,6 @@
           "https://github.com/scottrippey/next-router-mock/pull/155",
           "https://github.com/scottrippey/next-router-mock/pull/156",
           "https://github.com/sidorares/node-mysql2/pull/4726",
-          "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/solidjs/solid-router/pull/747",
           "https://github.com/solidjs/solid-router/pull/754",
           "https://github.com/sveltejs/kit/pull/17616",
@@ -4482,11 +4492,12 @@
       },
       {
         "key": "in-review",
-        "n": 5,
+        "n": 6,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
           "https://github.com/csstree/stylelint-validator/pull/65",
           "https://github.com/meta/lexical/pull/9677",
+          "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/tanstack/virtual/pull/1360",
           "https://github.com/wojtekmaj/react-date-picker/pull/743"
         ]
@@ -4494,7 +4505,7 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-15T11:30:37+00:00",
+    "checked_at": "2026-12-16T04:17:49+00:00",
     "github": 255,
     "ledger": 255,
     "github_only": 0,
@@ -4636,10 +4647,10 @@
   "population": {
     "prs": 255,
     "items": 526,
-    "shift_summaries": 110,
+    "shift_summaries": 111,
     "projects": 94,
     "merged_projects": 35,
-    "command_receipts": 16031
+    "command_receipts": 16040
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

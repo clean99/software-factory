@@ -112,9 +112,15 @@ def preconditions(item):
     # The feedback run handles existing PRs only; it never opens a new one (owner, 2026-12-03).
     if os.environ.get("FACTORY_SCOPE") == "feedback":
         return "the feedback scope handles existing PRs only and never opens a new PR; the contribution run ships this item"
+    from factory.core import prereview
+
     held = email_hitl_block(item.meta["repo"], item)
     if held:
         return held
+    pr_path = item.file("pr.md") if hasattr(item, "file") else None
+    pre_held = prereview.block_reason(item, "submit", text_file=pr_path)
+    if pre_held:
+        return pre_held
     # A silent PR still owes a lesson, but one PR's silence is no reason to stop other submissions (owner, 2026-11-22).
     full = ledger.day_limit_reason(now())
     if full:
@@ -257,6 +263,10 @@ def update_existing(item, pr, dry_run=False):
         return {"ok": True, "url": pr["url"], "note": f"PR is {pr['state'].lower()}; nothing pushed"}
     if "fork" not in git(item.clone, "remote").split():
         return {"ok": False, "reason": "PR exists but the clone has no 'fork' remote to update"}
+    from factory.core import prereview
+    pre_held = prereview.block_reason(item, "update_pr")
+    if pre_held:
+        return {"ok": False, "reason": pre_held}
     remote = git(item.clone, "ls-remote", "fork", f"refs/heads/{branch}").split()
     remote_head = remote[0] if remote else None
     head = item.head_sha()

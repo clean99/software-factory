@@ -41,7 +41,8 @@
       "test_docs_only",
       "test_mailbus",
       "test_event_loop",
-      "test_p2_board"
+      "test_p2_board",
+      "test_prereview_fallback"
     ],
     "excluded": {
       "test_briefs.py": "Private documents, lesson/evaluation records or live lane fixtures.",
