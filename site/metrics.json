@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-16T22:18:32+00:00",
+  "generated_at": "2026-12-16T22:38:51+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-16T22:13:55+00:00",
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 269,
+      "value": 272,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -535,7 +535,7 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 345,
+        "covered": 346,
         "total": 538
       },
       "reason": null,
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 104
+        "total": 105
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -4637,7 +4637,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 199,
+    "missing_files": 198,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -4650,7 +4650,7 @@
     "shift_summaries": 117,
     "projects": 94,
     "merged_projects": 35,
-    "command_receipts": 16371
+    "command_receipts": 16386
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
