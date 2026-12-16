@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-16T13:52:42+00:00",
+  "generated_at": "2026-12-16T14:08:34+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-16T04:17:49+00:00",
@@ -550,7 +550,7 @@
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 305,
+        "covered": 306,
         "total": 530
       },
       "reason": null,
@@ -4650,7 +4650,7 @@
     "shift_summaries": 114,
     "projects": 94,
     "merged_projects": 35,
-    "command_receipts": 16133
+    "command_receipts": 16194
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
