@@ -19,7 +19,7 @@
   "limits": {
     "new_prs_per_day_target": 3,
     "new_prs_per_day_cap": 3,
-    "core_pool_min_active": 8,
+    "core_pool_min_active": 14,
     "explore_weekly_budget": 15,
     "concurrency": 4,
     "global_workers": 4,
@@ -44,6 +44,8 @@
     "max_soft_slop_hits": 3,
     "warn_test_lines": 1200,
     "silent_days": 7,
-    "review_budget_minutes": 120
+    "review_budget_minutes": 120,
+    "max_waiting_proposals_per_repo": 2,
+    "first_contact_probation_days": 21
   }
 }

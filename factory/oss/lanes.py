@@ -1,8 +1,9 @@
 """Read lane membership, states and tie-breaking order for scouting."""
 import datetime as dt
+import json
 
 from factory.core.repos import NAME, canonical
-from factory.util import ROOT, read_json
+from factory.util import ROOT, now, read_json, write_json
 
 
 # Dormant lanes get no new scouting; their open PRs and items keep every follow-up (2026-12-15).
@@ -65,7 +66,73 @@ def prose_mode(repo):
     return (find(repo) or {}).get("prose_mode")
 
 
+def reconcile(*, apply=False, at=None, rows=None, data=None):
+    """Evaluate active Core Pool depth lanes and demote unresponsive, probation-expired or idle repos to dormant."""
+    from factory.core import ledger
+    from factory.oss import health, plan
+
+    when = at or now()
+    lane_data = load() if data is None else data
+    ledger_rows = ledger.load() if rows is None else rows
+    grouped = plan.by_repo(ledger_rows)
+
+    demote = []
+    keep_depth = []
+    demoted_explore = []
+    today = when.date().isoformat()
+    for entry in lane_data["depth"]:
+        if entry.get("state") != "active":
+            keep_depth.append(entry)
+            continue
+        repo = entry["repo"]
+        group = grouped.get(repo.lower(), [])
+        reasons = []
+        reasons.extend(plan.unresponsive(group, at=when))
+        probation = plan.first_contact_probation_expired(group, at=when)
+        if probation:
+            reasons.append(probation)
+        idle = plan.idle_reason(repo, group, health.saved_recency(repo), at=when)
+        if idle:
+            reasons.append(idle)
+        if reasons:
+            demote.append({"repo": repo, "reasons": reasons})
+            moved = {
+                "repo": repo,
+                "state": "dormant",
+                "since": today,
+                "reason": f"{today} Auto-demoted from Core Pool: {'; '.join(reasons)}",
+            }
+            if entry.get("prose_mode"):
+                moved["prose_mode"] = entry["prose_mode"]
+            demoted_explore.append(moved)
+        else:
+            keep_depth.append(entry)
+
+    active_after = sum(1 for e in keep_depth if e.get("state") == "active")
+    applied = False
+    if apply and demote:
+        updated = {"depth": keep_depth, "explore": list(lane_data["explore"]) + demoted_explore}
+        write_json(ROOT / "lines" / "oss" / "lanes.json", updated)
+        applied = True
+    return {
+        "checked": sum(1 for e in lane_data["depth"] if e.get("state") == "active"),
+        "demote": demote,
+        "applied": applied,
+        "active_depth_after": active_after,
+    }
+
+
 def cmd_lanes(args):
+    if getattr(args, "reconcile", False):
+        report = reconcile(apply=bool(getattr(args, "apply", False)))
+        if getattr(args, "json", False):
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(f"Checked {report['checked']} active Core Pool lanes; demote={len(report['demote'])}; "
+                  f"active_after={report['active_depth_after']}; applied={report['applied']}")
+            for item in report["demote"]:
+                print(f"  - {item['repo']}: {'; '.join(item['reasons'])}")
+        return 0
     rows = [("Lane", "Repo", "State", "Prose", "Since", "Reason")]
     for lane, entries in load().items():
         rows.extend((lane, e["repo"], e["state"], e.get("prose_mode", "-"), e["since"], e["reason"]) for e in entries)
@@ -77,4 +144,7 @@ def cmd_lanes(args):
 
 def register(sub):
     parser = sub.add_parser("lanes", help="show depth order and active, paused, stopped or dormant repo states and prose modes")
+    parser.add_argument("--reconcile", action="store_true", help="evaluate active Core Pool lanes for unresponsive/idle auto-demotion")
+    parser.add_argument("--apply", action="store_true", help="with --reconcile: demote flagged Core Pool lanes to dormant in lines/oss/lanes.json")
+    parser.add_argument("--json", action="store_true", help="with --reconcile: print machine-readable JSON")
     parser.set_defaults(fn=cmd_lanes)

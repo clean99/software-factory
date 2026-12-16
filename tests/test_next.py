@@ -813,9 +813,13 @@ class NextActions(unittest.TestCase):
     def test_depth_proposal_waiting_on_maintainers_does_not_hold_back_exploration(self):
         self.lanes = ["o/depth"]
         self.exploration = ["o/new"]
-        self.item("proposal", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat(),
+        self.item("proposal-1", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat(),
                   status="awaiting-maintainer", proposal_url="https://github.com/o/depth/issues/1#issuecomment-1")
-        # The waiting lane is not scouted again, and exploration follows.
+        # One waiting proposal (< max_waiting_proposals_per_repo=2) still allows scouting other issues in the same repo.
+        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth"])
+        # Reaching max_waiting_proposals_per_repo clears the depth lane so exploration follows.
+        self.item("proposal-2", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat(),
+                  status="awaiting-maintainer", proposal_url="https://github.com/o/depth/issues/2#issuecomment-2")
         self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/new"])
         self.item("building", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat())
         self.assertIsNone(self.wave())

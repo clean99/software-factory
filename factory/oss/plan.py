@@ -219,6 +219,25 @@ def first_contact(rows):
             "wait for a response before opening another")
 
 
+def first_contact_probation_expired(rows, at=None):
+    """Why a repository with zero merges and zero maintainer replies has exceeded first-contact probation (2026-12-16)."""
+    limits = CONFIG["limits"]
+    cap = limits.get("first_contact_open_prs", 2)
+    days = limits.get("first_contact_probation_days", 21)
+    if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
+        return None
+    at = at or now()
+    open_rows = [r for r in rows if r.get("status") not in ledger.DONE and r.get("submitted_at")]
+    if len(open_rows) < cap:
+        return None
+    oldest_days = max((at - parse_iso(r["submitted_at"])).total_seconds() / 86400 for r in open_rows)
+    if oldest_days < days:
+        return None
+    repo = canonical(open_rows[0].get("repo"))
+    return (f"{len(open_rows)} first-contact PRs in {repo} have waited up to {oldest_days:.0f} days "
+            f"(>= {days}d probation) with zero maintainer response")
+
+
 def idle_reason(repo, rows, record, at=None):
     """Why a merge-recency record (health.merge_recency) rules out a new PR here; None when it does not.
 

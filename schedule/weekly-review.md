@@ -19,7 +19,7 @@ Use a seven-day event window ending at this slot, with explicit Asia/Singapore b
 - One or two concrete cases with item paths, source links, review findings, and test or command receipts. Read the underlying outputs rather than relying on a rate alone.
 - Last week's hypothesis: its baseline, intervention, expected number, current comparable number, and whether it moved. Separate a delayed signal from a failed intervention.
 
-Use `bin/factory sync retro --since <window-start> --write workspace/retro/<date>` for source material and refresh the supported metrics snapshot. Read `docs/metrics.md` before comparing cohorts. The historical `2026-11-09-weekly-retro.md` is useful as a case record, not a template for volume targets, response-time targets, or current metric denominators. Do not time or pressure maintainers. Do not rotate a lane on less than a comparable two-week observation window.
+Use `bin/factory sync retro --since <window-start> --write workspace/retro/<date>` for source material and refresh the supported metrics snapshot. Run `bin/factory lanes --reconcile --apply` to auto-demote unresponsive, probation-expired, or idle Core Pool lanes to dormant so healthy pool turnover stays automatic. Read `docs/metrics.md` before comparing cohorts. The historical `2026-11-09-weekly-retro.md` is useful as a case record, not a template for volume targets, response-time targets, or current metric denominators. Do not time or pressure maintainers. Do not rotate a lane on less than a comparable two-week observation window.
 
 ## Choose and test improvements
 

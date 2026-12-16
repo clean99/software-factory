@@ -1,4 +1,5 @@
 """Project the work still owed from item evidence, observations and destination receipts."""
+from collections import Counter
 import contextlib
 import datetime as dt
 import fcntl
@@ -1274,6 +1275,7 @@ def actions(observe=True, include_release=True):
     empty_this_shift = {repo for repo, stamp in last_empty.items() if stamp >= start}
     # Repositories with unfinished work that is not merely waiting for a maintainer's answer
     in_progress = set(unobserved_repos)
+    waiting_proposals = Counter()
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
     # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The target alone is not a
@@ -1296,7 +1298,9 @@ def actions(observe=True, include_release=True):
         unfinished_item = not item.meta.get("pr_url") and not inactive(item, by_url)
         if unfinished_item:
             unfinished.add(repo)
-            if not plan._proposal_posted(item):
+            if plan._proposal_posted(item):
+                waiting_proposals[repo] += 1
+            else:
                 in_progress.add(repo)
         try:
             with evidence_file(path):
@@ -1320,6 +1324,7 @@ def actions(observe=True, include_release=True):
         except (CommandError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             result.append(repair_action(target, error))
             unfinished.add(repo)
+            in_progress.add(repo)
             broken.add(item.dir)
     tasks, blocked = [], []
     for target, item in items.items():
@@ -1334,7 +1339,9 @@ def actions(observe=True, include_release=True):
             pending, task = item_actions(item, bucket, entry, feedback.get(target, []))
         except ITEM_ERRORS as error:
             result.append(repair_action(target, error))
-            unfinished.add(canonical(item.meta["repo"]).lower())
+            repo_key = canonical(item.meta["repo"]).lower()
+            unfinished.add(repo_key)
+            in_progress.add(repo_key)
             continue
         result += pending
         if task:
@@ -1346,6 +1353,8 @@ def actions(observe=True, include_release=True):
     candidates = {lane: [] for lane in active}
     standing = {}
     depth_cleared = set()
+    stopped_depth = set()
+    max_waiting_proposals = CONFIG.get("limits", {}).get("max_waiting_proposals_per_repo", 2)
     for lane, repos in active.items():
         for repo in repos:
             key = canonical(repo).lower()
@@ -1359,12 +1368,17 @@ def actions(observe=True, include_release=True):
             slot = slots.get(key) or (plan.slot(grouped[key]) if key in grouped else {})
             standing[key] = plan.lane_standing(repo, grouped.get(key, []))
             stopped = slot.get("stopped") or bool(standing[key]["reasons"])
+            if lane == "depth" and stopped:
+                stopped_depth.add(key)
+            # Waiting proposals do not lock out a repository until max_waiting_proposals_per_repo is reached;
+            # active in-progress work still keeps one writer per repository (2026-12-16).
+            proposal_capped = max_waiting_proposals is not None and waiting_proposals[key] >= max_waiting_proposals
+            repo_busy = key in in_progress or proposal_capped
             # A depth lane is cleared once it has nothing more to offer this shift: it is stopped, it was
-            # already scouted this shift (each lane is scouted once), or its only unfinished work waits
-            # on maintainers, such as a posted proposal.
-            if lane == "depth" and (stopped or key in hunted or (key in unfinished and key not in in_progress)):
+            # already scouted this shift (each lane is scouted once), or it has reached its waiting-proposal cap.
+            if lane == "depth" and (stopped or key in hunted or (proposal_capped and key not in in_progress)):
                 depth_cleared.add(key)
-            if stopped or key in unfinished or key in hunted:
+            if stopped or repo_busy or key in hunted:
                 continue
             candidates[lane].append({"key": task_id, "role": "scout", "repo": canonical(repo), "lock_key": key.rsplit("/", 1)[-1]})
         # Repositories that merged our work come first, by our merged PRs and then by recent outside merges in the
@@ -1390,7 +1404,7 @@ def actions(observe=True, include_release=True):
         tasks = [task for task in tasks if task["role"] not in {"value-review", "implement"}]
     # Each active lane is scouted at most once per shift, depth lanes (the Core Pool) first. Exploration lanes follow
     # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget.
-    explore_left, explore_why = plan.exploration(len(depth), explored)
+    explore_left, explore_why = plan.exploration(len(depth - stopped_depth), explored)
     if not day_full and scope != "feedback" and not drain:
         tasks += candidates["depth"]
         if depth <= depth_cleared:
