@@ -17,9 +17,9 @@ and a public record of what their maintainers did with them.
 <picture><source media="(prefers-color-scheme: dark)" srcset="site/line-dark.svg"><img src="site/line-light.svg" width="960" alt="The factory line: intake, select, build, verify, gate, deliver, outcome. Select, verify and gate can take a change off the line, and outcomes come back as lessons. The current counts are in the next paragraph."></picture>
 </p>
 
-As of 2026-12-17: 256 pull requests opened since 2026-10-24 in 94 projects. 136 merged, 15 closed without merge, 105 still open. I design and operate the factory. Agents do the contributions. Code decides what may ship.
+As of 2026-12-17: 256 pull requests opened since 2026-10-24 in 94 projects. 137 merged, 15 closed without merge, 104 still open. I design and operate the factory. Agents do the contributions. Code decides what may ship.
 
-On 2026-12-17 (Asia/Singapore): 0 opened, 0 merged, 0 closed without merge.
+On 2026-12-17 (Asia/Singapore): 1 opened, 1 merged, 0 closed without merge.
 
 > [!NOTE]
 > No person reviews each pull request. The owner gave one standing approval; a gate refuses a push unless the reviews cover the code being shipped and the approval is bound to that exact commit and pull-request text.
