@@ -46,6 +46,7 @@
     "silent_days": 7,
     "review_budget_minutes": 120,
     "max_waiting_proposals_per_repo": 2,
-    "first_contact_probation_days": 21
+    "first_contact_probation_days": 21,
+    "min_stars": 1000
   }
 }

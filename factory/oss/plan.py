@@ -266,13 +266,39 @@ def repo_rows(repo, rows=None):
     return [r for r in (ledger.load() if rows is None else rows) if (canonical(r.get("repo")) or "").lower() == key]
 
 
+
+
+def min_stars_reason(repo, rows, record):
+    """Why a repository falls below limits.min_stars for new external work; None when allowed (2026-12-17)."""
+    floor = CONFIG["limits"].get("min_stars")
+    if not floor or not isinstance(record, dict):
+        return None
+    stars = record.get("stars")
+    if not isinstance(stars, int) or stars >= floor:
+        return None
+    key = (canonical(repo) or "").lower()
+    own = {canonical(name).lower() for name in CONFIG.get("own_repositories", []) if isinstance(name, str)}
+    if key in own:
+        return None
+    if any(r.get("status") == "merged" for r in rows):
+        return None
+    from factory.oss import lanes
+    if any(canonical(name).lower() == key for name in lanes.order("depth")):
+        return None
+    return f"{canonical(repo)} has {stars} stars (below min_stars {floor}); skip low-visibility repositories"
+
+
 def lane_standing(repo, rows):
     """A scout lane's standing from the ledger and the saved merge-recency record, with no GitHub read: why it is
     closed to new work (empty when open), how many of our PRs it merged, and its recent outside merges."""
     from factory.oss import health
 
     record = health.saved_recency(repo)
-    reasons = [reason for reason in (idle_reason(repo, rows, record), first_contact(rows) if rows else None) if reason]
+    reasons = [reason for reason in (
+        idle_reason(repo, rows, record),
+        min_stars_reason(repo, rows, record),
+        first_contact(rows) if rows else None,
+    ) if reason]
     return {"reasons": reasons, "merged": sum(1 for r in rows if r.get("status") == "merged"),
             "outside_merges": (record or {}).get("outside_merges_in_window") or 0}
 

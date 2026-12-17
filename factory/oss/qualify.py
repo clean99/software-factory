@@ -388,7 +388,7 @@ def standing(repo, result):
     rows = plan.repo_rows(repo)
     record = health.merge_recency(repo)
     result["merge_recency"] = record
-    return [reason for reason in (plan.idle_reason(repo, rows, record), plan.first_contact(rows)) if reason]
+    return [reason for reason in (plan.idle_reason(repo, rows, record), plan.min_stars_reason(repo, rows, record), plan.first_contact(rows)) if reason]
 
 
 def fresh_collisions(item, since):
