@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-17T07:01:45+00:00",
+  "generated_at": "2026-12-17T10:10:13+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-17T03:09:52+00:00",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 121
+        "total": 122
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3550.1,
+      "value": 3558.6,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 94,
-        "total": 121
+        "covered": 95,
+        "total": 122
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 14093,
+      "value": 14146,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 94,
-        "total": 121
+        "covered": 95,
+        "total": 122
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.331,
+      "value": 0.336,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 121,
-        "total": 121
+        "covered": 122,
+        "total": 122
       },
       "reason": null,
       "note": null,
-      "numerator": 40,
-      "denominator": 121,
+      "numerator": 41,
+      "denominator": 122,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 241,
-        "total": 241
+        "covered": 242,
+        "total": 242
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 6,
         "weekly_merge_share": 1.0,
         "weekly_no_rework_share": 0.0,
-        "weekly_shift_completion_share": 0.5833,
+        "weekly_shift_completion_share": 0.6,
         "median_lead_hours": 11.457,
         "lead_time_samples": 2,
         "review_fix_hours": null,
@@ -4665,7 +4665,7 @@
   "population": {
     "prs": 256,
     "items": 541,
-    "shift_summaries": 121,
+    "shift_summaries": 122,
     "projects": 94,
     "merged_projects": 35,
     "command_receipts": 16472

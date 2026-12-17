@@ -240,7 +240,10 @@ def classify_prs(prs, me):
             else:
                 warn.append(f"stale PR in a fork: {where}")
         elif pr["merged"]:
-            skip.append(f"merged PR #{pr['number']} already references it")
+            warn.append(
+                f"merged PR #{pr['number']} references this issue without a closing keyword "
+                f"({pr['url']}): read its diff/discussion to verify whether the defect remains open"
+            )
         elif pr["state"] == "open":
             skip.append(f"open PR #{pr['number']} by {pr['author']}")
         elif pr.get("author_association") in CORE or BOT_AUTHORS.search(pr["author"]):
