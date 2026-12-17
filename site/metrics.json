@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-17T04:09:41+00:00",
+  "generated_at": "2026-12-17T04:39:35+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-17T03:09:52+00:00",
@@ -514,7 +514,7 @@
     "dropped_qualify": {
       "label": "Rejected at qualification",
       "group": "Filtering",
-      "value": 16,
+      "value": 17,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
@@ -4668,7 +4668,7 @@
     "shift_summaries": 119,
     "projects": 94,
     "merged_projects": 35,
-    "command_receipts": 16413
+    "command_receipts": 16462
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
