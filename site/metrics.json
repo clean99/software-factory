@@ -1,29 +1,23 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-17T16:10:45+00:00",
+  "generated_at": "2026-12-17T16:19:53+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-17T03:09:52+00:00",
-    "as_of_local_date": "2026-12-17",
+    "as_of": "2026-12-17T16:14:03+00:00",
+    "as_of_local_date": "2026-12-18",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-17T03:09:52+00:00",
+      "checked_at": "2026-12-17T16:14:03+00:00",
       "error": null
     },
     "today": {
-      "date": "2026-12-17",
-      "opened": 1,
-      "merged": 1,
+      "date": "2026-12-18",
+      "opened": 0,
+      "merged": 0,
       "closed_unmerged": 0,
       "partial": true
     },
     "days": [
-      {
-        "date": "2026-11-20",
-        "opened": 0,
-        "merged": 0,
-        "closed_unmerged": 0
-      },
       {
         "date": "2026-11-21",
         "opened": 0,
@@ -185,6 +179,12 @@
         "opened": 1,
         "merged": 1,
         "closed_unmerged": 0
+      },
+      {
+        "date": "2026-12-18",
+        "opened": 0,
+        "merged": 0,
+        "closed_unmerged": 0
       }
     ],
     "window_days": 28,
@@ -345,7 +345,7 @@
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
       "group": "Review history",
-      "value": 35,
+      "value": 36,
       "unit": "count",
       "status": "tracked",
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
@@ -356,7 +356,7 @@
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "total_pushes": 40
+      "total_pushes": 41
     },
     "fixes_pushed_before_review": {
       "label": "Pre-review self-corrections (defect signal)",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 123
+        "total": 124
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3615.5,
+      "value": 3632.6,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 96,
-        "total": 123
+        "covered": 97,
+        "total": 124
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 14421,
+      "value": 14506,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 96,
-        "total": 123
+        "covered": 97,
+        "total": 124
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.341,
+      "value": 0.347,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 123,
-        "total": 123
+        "covered": 124,
+        "total": 124
       },
       "reason": null,
       "note": null,
-      "numerator": 42,
-      "denominator": 123,
+      "numerator": 43,
+      "denominator": 124,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 7,
         "weekly_merge_share": 1.0,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.6154,
+        "weekly_shift_completion_share": 0.6296,
         "median_lead_hours": 11.457,
         "lead_time_samples": 2,
         "review_fix_hours": null,
@@ -4523,7 +4523,7 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-17T03:09:52+00:00",
+    "checked_at": "2026-12-17T16:14:03+00:00",
     "github": 256,
     "ledger": 256,
     "github_only": 0,
@@ -4665,7 +4665,7 @@
   "population": {
     "prs": 256,
     "items": 547,
-    "shift_summaries": 123,
+    "shift_summaries": 124,
     "projects": 94,
     "merged_projects": 35,
     "command_receipts": 16548
