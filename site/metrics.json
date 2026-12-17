@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-17T05:54:42+00:00",
+  "generated_at": "2026-12-17T07:01:45+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-17T03:09:52+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 540,
+      "value": 541,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 540,
-        "total": 540
+        "covered": 541,
+        "total": 541
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -505,8 +505,8 @@
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 540,
-        "total": 540
+        "covered": 541,
+        "total": 541
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 534,
-        "total": 540
+        "covered": 535,
+        "total": 541
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 348,
-        "total": 540
+        "covered": 349,
+        "total": 541
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 307,
-        "total": 540
+        "total": 541
       },
       "reason": null,
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 120
+        "total": 121
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3480.5,
+      "value": 3550.1,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 93,
-        "total": 120
+        "covered": 94,
+        "total": 121
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 13854,
+      "value": 14093,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 93,
-        "total": 120
+        "covered": 94,
+        "total": 121
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.325,
+      "value": 0.331,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 120,
-        "total": 120
+        "covered": 121,
+        "total": 121
       },
       "reason": null,
       "note": null,
-      "numerator": 39,
-      "denominator": 120,
+      "numerator": 40,
+      "denominator": 121,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 6,
         "weekly_merge_share": 1.0,
         "weekly_no_rework_share": 0.0,
-        "weekly_shift_completion_share": 0.5652,
+        "weekly_shift_completion_share": 0.5833,
         "median_lead_hours": 11.457,
         "lead_time_samples": 2,
         "review_fix_hours": null,
@@ -4664,11 +4664,11 @@
   },
   "population": {
     "prs": 256,
-    "items": 540,
-    "shift_summaries": 120,
+    "items": 541,
+    "shift_summaries": 121,
     "projects": 94,
     "merged_projects": 35,
-    "command_receipts": 16464
+    "command_receipts": 16472
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
