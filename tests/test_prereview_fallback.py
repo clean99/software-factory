@@ -56,6 +56,12 @@ class FallbackRoutingTests(unittest.TestCase):
             self.assertEqual(env["FACTORY_PRE_SUBMIT_REVIEW"], "1")
             self.assertEqual(env["FACTORY_AUTOMATED_SHIFT"], "1")
 
+            # Explicit FACTORY_PRE_SUBMIT_REVIEW=0 lifts the external gate during fallback while keeping fallback routing.
+            with patch.dict(os.environ, {"FACTORY_PRE_SUBMIT_REVIEW": "0"}, clear=False):
+                _, env_off = SHIFT.routing(self.spec, 19999)
+                self.assertEqual(env_off["FACTORY_PRE_SUBMIT_REVIEW"], "0")
+                self.assertNotIn("FACTORY_PRE_SUBMIT_REVIEW_UNTIL", env_off)
+
             m_after = SHIFT.effective_models(self.spec, at=after)
             self.assertFalse(m_after["fallback"])
             self.assertEqual(m_after["main"], "opus")

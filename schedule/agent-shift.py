@@ -682,10 +682,14 @@ def routing(spec, port):
            "FACTORY_AUTOMATED_SHIFT": "1",
            # Print mode otherwise stops a running wave ten minutes after the coordinator's last turn.
            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
+    pre_flag = (os.environ.get("FACTORY_PRE_SUBMIT_REVIEW") or "").strip().lower()
+    pre_disabled = pre_flag in {"0", "false", "off"}
     if models["fallback"]:
         env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = (os.environ.get("FACTORY_ATTRIBUTION_HEADER") or "0").strip()
-        env["FACTORY_PRE_SUBMIT_REVIEW"] = "1"
-    if os.environ.get("FACTORY_PRE_SUBMIT_REVIEW_UNTIL"):
+        env["FACTORY_PRE_SUBMIT_REVIEW"] = "0" if pre_disabled else "1"
+    elif pre_flag:
+        env["FACTORY_PRE_SUBMIT_REVIEW"] = "0" if pre_disabled else "1"
+    if not pre_disabled and os.environ.get("FACTORY_PRE_SUBMIT_REVIEW_UNTIL"):
         env["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"] = os.environ["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"]
     return settings, env
 
@@ -732,7 +736,7 @@ def close_router(router):
 def session_command(spec, port, prompt, system, probe=False):
     models = effective_models(spec)
     settings, env = routing(spec, port)
-    if models["fallback"] and not probe:
+    if env.get("FACTORY_PRE_SUBMIT_REVIEW") == "1" and not probe:
         system = (system + " " if system else "") + (
             "Temporary fallback-model window is active: external pre-submit review is enforced before any PR creation, "
             "PR follow-up push, proposal post, or maintainer reply. Build, test, verify red->green, and obtain independent "
