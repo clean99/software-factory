@@ -638,7 +638,8 @@ def watch(session, transcript, deadline):
 def effective_models(spec, at=None):
     """Resolve active main/subagent/small models and effort, honoring time-bounded fallback env settings."""
     configured_main = spec["main_model"]
-    subagent = spec["subagent_model"]
+    forced_sub = (os.environ.get("FACTORY_SUBAGENT_MODEL") or "").strip()
+    subagent = forced_sub or spec["subagent_model"]
     forced = (os.environ.get("FACTORY_MAIN_MODEL") or "").strip()
     fb_main = (os.environ.get("FACTORY_FALLBACK_MAIN_MODEL") or "").strip()
     fb_until_raw = (os.environ.get("FACTORY_FALLBACK_UNTIL") or "").strip()
@@ -657,6 +658,7 @@ def effective_models(spec, at=None):
             pass
     fallback = main != configured_main
     if fallback:
+        subagent = (os.environ.get("FACTORY_FALLBACK_SUBAGENT_MODEL") or "").strip() or subagent
         small = (os.environ.get("FACTORY_FALLBACK_SMALL_MODEL") or "").strip() or "haiku"
         effort = (os.environ.get("FACTORY_FALLBACK_EFFORT") or "").strip() or "high"
     else:
@@ -687,8 +689,11 @@ def routing(spec, port):
     if models["fallback"]:
         env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = (os.environ.get("FACTORY_ATTRIBUTION_HEADER") or "0").strip()
         env["FACTORY_PRE_SUBMIT_REVIEW"] = "0" if pre_disabled else "1"
-    elif pre_flag:
-        env["FACTORY_PRE_SUBMIT_REVIEW"] = "0" if pre_disabled else "1"
+    else:
+        if os.environ.get("FACTORY_ATTRIBUTION_HEADER") is not None:
+            env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = os.environ["FACTORY_ATTRIBUTION_HEADER"].strip()
+        if pre_flag:
+            env["FACTORY_PRE_SUBMIT_REVIEW"] = "0" if pre_disabled else "1"
     if not pre_disabled and os.environ.get("FACTORY_PRE_SUBMIT_REVIEW_UNTIL"):
         env["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"] = os.environ["FACTORY_PRE_SUBMIT_REVIEW_UNTIL"]
     return settings, env

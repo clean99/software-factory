@@ -32,6 +32,7 @@ class FallbackRoutingTests(unittest.TestCase):
         env_vars = {
             "FACTORY_FALLBACK_MAIN_MODEL": "auto_model/fallback_max",
             "FACTORY_FALLBACK_SMALL_MODEL": "auto_model/fallback_small",
+            "FACTORY_FALLBACK_SUBAGENT_MODEL": "auto_model/fallback_sub",
             "FACTORY_FALLBACK_EFFORT": "high",
             "FACTORY_FALLBACK_UNTIL": "2026-12-18T11:00:00Z",
             "FACTORY_ATTRIBUTION_HEADER": "0",
@@ -41,7 +42,7 @@ class FallbackRoutingTests(unittest.TestCase):
             m_before = SHIFT.effective_models(self.spec, at=before)
             self.assertTrue(m_before["fallback"])
             self.assertEqual(m_before["main"], "auto_model/fallback_max")
-            self.assertEqual(m_before["subagent"], "sonnet")
+            self.assertEqual(m_before["subagent"], "auto_model/fallback_sub")
             self.assertEqual(m_before["small"], "auto_model/fallback_small")
             self.assertEqual(m_before["effort"], "high")
 
@@ -64,6 +65,13 @@ class FallbackRoutingTests(unittest.TestCase):
 
             m_after = SHIFT.effective_models(self.spec, at=after)
             self.assertFalse(m_after["fallback"])
+            self.assertEqual(m_after["subagent"], "sonnet")
+
+            with patch.dict(os.environ, {"FACTORY_SUBAGENT_MODEL": "auto_model/persistent_sub"}, clear=False):
+                m_sub = SHIFT.effective_models(self.spec, at=after)
+                self.assertFalse(m_sub["fallback"])
+                self.assertEqual(m_sub["main"], "opus")
+                self.assertEqual(m_sub["subagent"], "auto_model/persistent_sub")
             self.assertEqual(m_after["main"], "opus")
             self.assertEqual(m_after["small"], "haiku")
 

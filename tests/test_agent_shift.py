@@ -1180,7 +1180,7 @@ class Schedule(unittest.TestCase):
             self.assertEqual(command[command.index("--model") + 1], model)
             self.assertEqual(env["ANTHROPIC_MODEL"], model)
             for variable in ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
-                self.assertEqual(env[variable], "sonnet")
+                self.assertEqual(env[variable], "claude-gpt-6-2-astra-ap-max[1m]")
             self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku")
             self.assertIn("--forward-subagent-text", command)
             self.assertEqual(env["TZ"], "Asia/Singapore")
