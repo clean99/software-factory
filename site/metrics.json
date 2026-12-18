@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-18T22:26:05+00:00",
+  "generated_at": "2026-12-18T22:44:46+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-18T21:57:07+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 556,
+      "value": 557,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 556,
-        "total": 556
+        "covered": 557,
+        "total": 557
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -499,14 +499,14 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 276,
+      "value": 277,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 556,
-        "total": 556
+        "covered": 557,
+        "total": 557
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 550,
-        "total": 556
+        "covered": 551,
+        "total": 557
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 363,
-        "total": 556
+        "covered": 364,
+        "total": 557
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 311,
-        "total": 556
+        "total": 557
       },
       "reason": null,
       "note": null
@@ -942,7 +942,7 @@
         "cohort_open": 3,
         "history_covered": 5,
         "history_total": 6,
-        "large_or_proposal_count": 7,
+        "large_or_proposal_count": 8,
         "weekly_merge_share": 0.5,
         "weekly_no_rework_share": 0.6667,
         "weekly_shift_completion_share": 0.6857,
@@ -4717,11 +4717,11 @@
   },
   "population": {
     "prs": 260,
-    "items": 556,
+    "items": 557,
     "shift_summaries": 132,
     "projects": 94,
     "merged_projects": 36,
-    "command_receipts": 16832
+    "command_receipts": 16863
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
