@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-17T22:21:02+00:00",
+  "generated_at": "2026-12-18T04:02:44+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-17T16:14:03+00:00",
@@ -287,42 +287,42 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.593,
+      "value": 0.584,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 214,
-        "total": 214
+        "covered": 219,
+        "total": 219
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
-      "numerator": 127,
-      "denominator": 214,
+      "numerator": 128,
+      "denominator": 219,
       "interval": [
-        0.5266,
-        0.6571
+        0.5183,
+        0.6477
       ],
-      "open": 75,
+      "open": 79,
       "closed": 12
     },
     "merged_no_rework_share": {
       "label": "Merged without rework",
       "group": "Outcome",
-      "value": 0.709,
+      "value": 0.703,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged without rework: merged with no formal change request, no content change pushed by the author after opening, and no repair by a maintainer before merging / merged. Uses cohort merges with complete cached histories. Unclassified maintainer edits count against the share. Maintainer scope changes, refactors, style changes, tests, release notes, bot commits and base merges are recorded and do not count; merge-from-base commits are excluded.",
       "source": "Saved role-only PR history; validated outcome classifications",
       "coverage": {
-        "covered": 127,
-        "total": 127
+        "covered": 128,
+        "total": 128
       },
       "reason": null,
       "note": "Incomplete merged histories are excluded from this denominator and reduce coverage. Commit dates proxy ordinary push times; force-push times are exact.",
       "numerator": 90,
-      "denominator": 127,
+      "denominator": 128,
       "unclassified_edits": 6
     },
     "decided_merge_rate": {
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 126
+        "total": 127
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3655.4,
+      "value": 3655.6,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 99,
-        "total": 126
+        "covered": 100,
+        "total": 127
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -670,8 +670,8 @@
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 99,
-        "total": 126
+        "covered": 100,
+        "total": 127
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.357,
+      "value": 0.354,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 126,
-        "total": 126
+        "covered": 127,
+        "total": 127
       },
       "reason": null,
       "note": null,
       "numerator": 45,
-      "denominator": 126,
+      "denominator": 127,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 7,
         "weekly_merge_share": 1.0,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.6552,
+        "weekly_shift_completion_share": 0.6333,
         "median_lead_hours": 11.457,
         "lead_time_samples": 2,
         "review_fix_hours": null,
@@ -966,8 +966,8 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-17",
-    "since": "2026-11-17",
+    "as_of": "2026-12-18",
+    "since": "2026-11-18",
     "opened": 127,
     "merged": 32,
     "merged_no_rework": 20,
@@ -975,15 +975,15 @@
     "open": 90,
     "decided_merge_rate": 0.8649,
     "matured_window_days": 45,
-    "matured_since": "2026-11-02",
-    "matured_cutoff": "2026-12-03",
-    "matured_n": 124,
-    "matured_merged": 55,
-    "matured_no_rework": 36,
-    "matured_closed": 5,
-    "matured_open": 64,
-    "matured_merge_rate": 0.4435,
-    "matured_no_rework_rate": 0.6545
+    "matured_since": "2026-11-03",
+    "matured_cutoff": "2026-12-04",
+    "matured_n": 120,
+    "matured_merged": 49,
+    "matured_no_rework": 31,
+    "matured_closed": 4,
+    "matured_open": 67,
+    "matured_merge_rate": 0.4083,
+    "matured_no_rework_rate": 0.6327
   },
   "milestones": [
     {
@@ -1005,19 +1005,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-17",
-    "cutoff": "2026-12-03",
-    "n": 214,
+    "as_of": "2026-12-18",
+    "cutoff": "2026-12-04",
+    "n": 219,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-03",
-    "merged": 127,
+    "last_opened": "2026-12-04",
+    "merged": 128,
     "merged_no_rework": 90,
-    "merged_reworked": 37,
+    "merged_reworked": 38,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 18,
     "closed": 12,
-    "open": 75,
-    "excluded_recent": 42,
+    "open": 79,
+    "excluded_recent": 37,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1127,12 +1127,12 @@
     },
     {
       "repository": "other",
-      "repositories": 58,
-      "opened": 95,
-      "merged": 31,
+      "repositories": 62,
+      "opened": 100,
+      "merged": 32,
       "merged_no_rework": 22,
       "closed": 6,
-      "open": 58
+      "open": 62
     }
   ],
   "pull_requests": [
@@ -3794,7 +3794,7 @@
       "repository": "ashinn/chibi-scheme",
       "number": 1232,
       "opened": "2026-12-04",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_reworked",
       "reason": "author-update",
       "flags": [
@@ -3808,7 +3808,7 @@
       "repository": "haraldk/TwelveMonkeys",
       "number": 1432,
       "opened": "2026-12-04",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -3820,7 +3820,7 @@
       "repository": "mobxjs/mobx",
       "number": 4799,
       "opened": "2026-12-04",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3832,7 +3832,7 @@
       "repository": "polyml/polyml",
       "number": 356,
       "opened": "2026-12-04",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -3844,7 +3844,7 @@
       "repository": "sveltejs/kit",
       "number": 17938,
       "opened": "2026-12-04",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4310,11 +4310,12 @@
     "merged_reworked": [
       {
         "key": "author-update",
-        "n": 15,
+        "n": 16,
         "pull_requests": [
           "https://github.com/arize-ai/phoenix/pull/17255",
           "https://github.com/arize-ai/phoenix/pull/17283",
           "https://github.com/arize-ai/phoenix/pull/17493",
+          "https://github.com/ashinn/chibi-scheme/pull/1232",
           "https://github.com/assistant-ui/assistant-ui/pull/10248",
           "https://github.com/assistant-ui/assistant-ui/pull/10249",
           "https://github.com/assistant-ui/assistant-ui/pull/10250",
@@ -4435,7 +4436,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 69,
+        "n": 72,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/beholdr/maska/pull/283",
@@ -4457,6 +4458,7 @@
           "https://github.com/langfuse/langfuse/pull/19340",
           "https://github.com/langgenius/dify/pull/44921",
           "https://github.com/mantinedev/mantine/pull/9387",
+          "https://github.com/mobxjs/mobx/pull/4799",
           "https://github.com/mysqljs/mysql/pull/2593",
           "https://github.com/npkgz/cli-progress/pull/166",
           "https://github.com/npkgz/cli-progress/pull/167",
@@ -4466,6 +4468,7 @@
           "https://github.com/oxc-project/oxc/pull/28150",
           "https://github.com/pagefind/pagefind/pull/1450",
           "https://github.com/pagefind/pagefind/pull/1453",
+          "https://github.com/polyml/polyml/pull/356",
           "https://github.com/postcss/postcss-font-variant/pull/29",
           "https://github.com/postcss/postcss-font-variant/pull/30",
           "https://github.com/quiibz/next-international/pull/464",
@@ -4480,6 +4483,7 @@
           "https://github.com/solidjs/solid-router/pull/747",
           "https://github.com/solidjs/solid-router/pull/754",
           "https://github.com/sveltejs/kit/pull/17616",
+          "https://github.com/sveltejs/kit/pull/17938",
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/568",
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/569",
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/570",
@@ -4510,10 +4514,11 @@
       },
       {
         "key": "in-review",
-        "n": 6,
+        "n": 7,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
           "https://github.com/csstree/stylelint-validator/pull/65",
+          "https://github.com/haraldk/twelvemonkeys/pull/1432",
           "https://github.com/meta/lexical/pull/9677",
           "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/tanstack/virtual/pull/1360",
@@ -4665,7 +4670,7 @@
   "population": {
     "prs": 256,
     "items": 548,
-    "shift_summaries": 126,
+    "shift_summaries": 127,
     "projects": 94,
     "merged_projects": 35,
     "command_receipts": 16560
