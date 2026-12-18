@@ -1,18 +1,18 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-18T07:12:34+00:00",
+  "generated_at": "2026-12-18T07:23:00+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-17T16:14:03+00:00",
+    "as_of": "2026-12-18T07:17:45+00:00",
     "as_of_local_date": "2026-12-18",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-17T16:14:03+00:00",
+      "checked_at": "2026-12-18T07:17:45+00:00",
       "error": null
     },
     "today": {
       "date": "2026-12-18",
-      "opened": 0,
+      "opened": 3,
       "merged": 0,
       "closed_unmerged": 0,
       "partial": true
@@ -182,17 +182,17 @@
       },
       {
         "date": "2026-12-18",
-        "opened": 0,
+        "opened": 3,
         "merged": 0,
         "closed_unmerged": 0
       }
     ],
     "window_days": 28,
     "totals": {
-      "opened": 256,
+      "opened": 259,
       "merged": 137,
       "closed_unmerged": 15,
-      "open": 104,
+      "open": 107,
       "first_opened_local_date": "2026-10-25",
       "projects_with_merges": 35
     },
@@ -207,8 +207,8 @@
     "reopened": 5,
     "reconciliation": {
       "ok": true,
-      "opened": 256,
-      "outcomes": 256,
+      "opened": 259,
+      "outcomes": 259,
       "difference": 0,
       "unclassified": 0,
       "invalid_replacements": 0,
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 127
+        "total": 128
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 3655.6,
+      "value": 3752.7,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 100,
-        "total": 127
+        "covered": 101,
+        "total": 128
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 14699,
+      "value": 14920,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 100,
-        "total": 127
+        "covered": 101,
+        "total": 128
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.354,
+      "value": 0.359,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 127,
-        "total": 127
+        "covered": 128,
+        "total": 128
       },
       "reason": null,
       "note": null,
-      "numerator": 45,
-      "denominator": 127,
+      "numerator": 46,
+      "denominator": 128,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -945,7 +945,7 @@
         "large_or_proposal_count": 7,
         "weekly_merge_share": 0.4,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.6333,
+        "weekly_shift_completion_share": 0.6452,
         "median_lead_hours": 1.024,
         "lead_time_samples": 5,
         "review_fix_hours": null,
@@ -4564,9 +4564,9 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-17T16:14:03+00:00",
-    "github": 256,
-    "ledger": 256,
+    "checked_at": "2026-12-18T07:17:45+00:00",
+    "github": 259,
+    "ledger": 259,
     "github_only": 0,
     "ledger_only": 0
   },
@@ -4706,7 +4706,7 @@
   "population": {
     "prs": 259,
     "items": 553,
-    "shift_summaries": 127,
+    "shift_summaries": 128,
     "projects": 94,
     "merged_projects": 35,
     "command_receipts": 16689
