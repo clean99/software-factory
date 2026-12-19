@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-19T09:46:17+00:00",
+  "generated_at": "2026-12-19T10:01:22+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-18T21:57:07+00:00",
@@ -345,18 +345,18 @@
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
       "group": "Review history",
-      "value": 36,
+      "value": 37,
       "unit": "count",
       "status": "tracked",
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 259,
+        "covered": 262,
         "total": 262
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "total_pushes": 41
+      "total_pushes": 44
     },
     "fixes_pushed_before_review": {
       "label": "Pre-review self-corrections (defect signal)",
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 259,
+        "covered": 262,
         "total": 262
       },
       "reason": null,
@@ -377,18 +377,18 @@
     "review_fix_hours": {
       "label": "Review request to pushed fix",
       "group": "Review history",
-      "value": 3.018,
+      "value": 3.533,
       "unit": "hours",
       "status": "tracked",
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 259,
+        "covered": 262,
         "total": 262
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "samples": 13,
+      "samples": 14,
       "requests": 14
     },
     "median_lead_hours": {
@@ -937,19 +937,19 @@
         "opened": 8,
         "merged": 7,
         "cohort_merged": 4,
-        "cohort_no_rework": 2,
+        "cohort_no_rework": 3,
         "cohort_closed": 1,
         "cohort_open": 3,
-        "history_covered": 5,
+        "history_covered": 8,
         "history_total": 8,
         "large_or_proposal_count": 8,
         "weekly_merge_share": 0.5,
-        "weekly_no_rework_share": 0.5,
+        "weekly_no_rework_share": 0.75,
         "weekly_shift_completion_share": 0.6923,
         "median_lead_hours": 1.287,
         "lead_time_samples": 8,
-        "review_fix_hours": null,
-        "review_fix_samples": 0,
+        "review_fix_hours": 5.003,
+        "review_fix_samples": 1,
         "owner_interventions": null
       }
     ],
@@ -970,7 +970,7 @@
     "since": "2026-11-19",
     "opened": 133,
     "merged": 35,
-    "merged_no_rework": 22,
+    "merged_no_rework": 23,
     "closed": 6,
     "open": 92,
     "decided_merge_rate": 0.8537,
@@ -4371,7 +4371,7 @@
       "number": 1603,
       "opened": "2026-12-19",
       "in_cohort": false,
-      "bucket": "merged_unverified",
+      "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
       "evidence": null,
