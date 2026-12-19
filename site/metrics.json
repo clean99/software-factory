@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-18T23:44:50+00:00",
+  "generated_at": "2026-12-19T00:15:11+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-18T21:57:07+00:00",
@@ -287,24 +287,24 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.584,
+      "value": 0.579,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 219,
-        "total": 219
+        "covered": 221,
+        "total": 221
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
       "numerator": 128,
-      "denominator": 219,
+      "denominator": 221,
       "interval": [
-        0.5183,
-        0.6477
+        0.5133,
+        0.6424
       ],
-      "open": 79,
+      "open": 81,
       "closed": 12
     },
     "merged_no_rework_share": {
@@ -430,7 +430,7 @@
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
       "source": "PR ledger: checks; follow-up events: ci-failing",
       "coverage": {
-        "covered": 189,
+        "covered": 191,
         "total": 261
       },
       "reason": null,
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 278,
+      "value": 279,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -550,7 +550,7 @@
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 313,
+        "covered": 314,
         "total": 560
       },
       "reason": null,
@@ -966,8 +966,8 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-18",
-    "since": "2026-11-18",
+    "as_of": "2026-12-19",
+    "since": "2026-11-19",
     "opened": 132,
     "merged": 34,
     "merged_no_rework": 22,
@@ -975,15 +975,15 @@
     "open": 93,
     "decided_merge_rate": 0.8718,
     "matured_window_days": 45,
-    "matured_since": "2026-11-03",
-    "matured_cutoff": "2026-12-04",
-    "matured_n": 120,
-    "matured_merged": 49,
-    "matured_no_rework": 31,
-    "matured_closed": 4,
-    "matured_open": 67,
-    "matured_merge_rate": 0.4083,
-    "matured_no_rework_rate": 0.6327
+    "matured_since": "2026-11-04",
+    "matured_cutoff": "2026-12-05",
+    "matured_n": 115,
+    "matured_merged": 44,
+    "matured_no_rework": 29,
+    "matured_closed": 3,
+    "matured_open": 68,
+    "matured_merge_rate": 0.3826,
+    "matured_no_rework_rate": 0.6591
   },
   "milestones": [
     {
@@ -1005,19 +1005,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-18",
-    "cutoff": "2026-12-04",
-    "n": 219,
+    "as_of": "2026-12-19",
+    "cutoff": "2026-12-05",
+    "n": 221,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-04",
+    "last_opened": "2026-12-05",
     "merged": 128,
     "merged_no_rework": 90,
     "merged_reworked": 38,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 18,
     "closed": 12,
-    "open": 79,
-    "excluded_recent": 42,
+    "open": 81,
+    "excluded_recent": 40,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1127,12 +1127,12 @@
     },
     {
       "repository": "other",
-      "repositories": 62,
-      "opened": 100,
+      "repositories": 64,
+      "opened": 102,
       "merged": 32,
       "merged_no_rework": 22,
       "closed": 6,
-      "open": 62
+      "open": 64
     }
   ],
   "pull_requests": [
@@ -3856,7 +3856,7 @@
       "repository": "msgspec/msgspec",
       "number": 1411,
       "opened": "2026-12-05",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -3868,7 +3868,7 @@
       "repository": "python-rapidjson/python-rapidjson",
       "number": 267,
       "opened": "2026-12-05",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4312,7 +4312,7 @@
       "opened": "2026-12-18",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4336,7 +4336,7 @@
       "opened": "2026-12-18",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4496,7 +4496,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 72,
+        "n": 73,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/beholdr/maska/pull/283",
@@ -4531,6 +4531,7 @@
           "https://github.com/polyml/polyml/pull/356",
           "https://github.com/postcss/postcss-font-variant/pull/29",
           "https://github.com/postcss/postcss-font-variant/pull/30",
+          "https://github.com/python-rapidjson/python-rapidjson/pull/267",
           "https://github.com/quiibz/next-international/pull/464",
           "https://github.com/quiibz/next-international/pull/465",
           "https://github.com/rehype-pretty/rehype-pretty-code/pull/280",
@@ -4574,12 +4575,13 @@
       },
       {
         "key": "in-review",
-        "n": 7,
+        "n": 8,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
           "https://github.com/csstree/stylelint-validator/pull/65",
           "https://github.com/haraldk/twelvemonkeys/pull/1432",
           "https://github.com/meta/lexical/pull/9677",
+          "https://github.com/msgspec/msgspec/pull/1411",
           "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/tanstack/virtual/pull/1360",
           "https://github.com/wojtekmaj/react-date-picker/pull/743"
@@ -4733,7 +4735,7 @@
     "shift_summaries": 133,
     "projects": 94,
     "merged_projects": 36,
-    "command_receipts": 16991
+    "command_receipts": 17020
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
