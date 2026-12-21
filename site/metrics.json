@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-21T23:05:43+00:00",
+  "generated_at": "2026-12-21T23:25:24+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-21T10:32:21+00:00",
@@ -345,18 +345,18 @@
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
       "group": "Review history",
-      "value": 39,
+      "value": 40,
       "unit": "count",
       "status": "tracked",
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 268,
+        "covered": 271,
         "total": 271
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "total_pushes": 46
+      "total_pushes": 47
     },
     "fixes_pushed_before_review": {
       "label": "Pre-review self-corrections (defect signal)",
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 268,
+        "covered": 271,
         "total": 271
       },
       "reason": null,
@@ -377,18 +377,18 @@
     "review_fix_hours": {
       "label": "Review request to pushed fix",
       "group": "Review history",
-      "value": 3.533,
+      "value": 3.095,
       "unit": "hours",
       "status": "tracked",
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 268,
+        "covered": 271,
         "total": 271
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "samples": 14,
+      "samples": 15,
       "requests": 15
     },
     "median_lead_hours": {
@@ -948,8 +948,8 @@
         "weekly_shift_completion_share": 0.7115,
         "median_lead_hours": 5.639,
         "lead_time_samples": 13,
-        "review_fix_hours": 5.003,
-        "review_fix_samples": 1,
+        "review_fix_hours": 4.049,
+        "review_fix_samples": 2,
         "owner_interventions": null
       },
       {
@@ -960,7 +960,7 @@
         "cohort_no_rework": 0,
         "cohort_closed": 0,
         "cohort_open": 4,
-        "history_covered": 1,
+        "history_covered": 4,
         "history_total": 4,
         "large_or_proposal_count": 0,
         "weekly_merge_share": 0.0,
