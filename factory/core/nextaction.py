@@ -613,7 +613,7 @@ def reply_destinations(data):
     listed = data.get("replies")
     if listed is None:
         return [(data.get("reply_file") or "", data.get("reply_to") if data.get("destination") == "inline" else None)]
-    reply_files(data)
+    reply_files(data)  # same validation and ValueError as before
     return [(r["file"], r.get("reply_to") if r.get("destination", "inline") == "inline" else None) for r in listed]
 
 
