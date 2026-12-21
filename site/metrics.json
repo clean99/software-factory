@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-21T14:11:05+00:00",
+  "generated_at": "2026-12-21T16:20:26+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-21T10:32:21+00:00",
@@ -641,7 +641,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 112
+        "total": 113
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -937,14 +937,14 @@
         "opened": 13,
         "merged": 9,
         "cohort_merged": 6,
-        "cohort_no_rework": 5,
+        "cohort_no_rework": 6,
         "cohort_closed": 1,
         "cohort_open": 6,
         "history_covered": 13,
         "history_total": 13,
         "large_or_proposal_count": 11,
         "weekly_merge_share": 0.4615,
-        "weekly_no_rework_share": 0.8333,
+        "weekly_no_rework_share": 1.0,
         "weekly_shift_completion_share": 0.7115,
         "median_lead_hours": 5.639,
         "lead_time_samples": 13,
@@ -990,7 +990,7 @@
     "since": "2026-11-21",
     "opened": 139,
     "merged": 38,
-    "merged_no_rework": 30,
+    "merged_no_rework": 31,
     "closed": 7,
     "open": 94,
     "decided_merge_rate": 0.8444,
@@ -4199,9 +4199,9 @@
       "opened": "2026-12-12",
       "in_cohort": false,
       "bucket": "closed",
-      "reason": "unclassified",
+      "reason": "superseded",
       "flags": [],
-      "evidence": null,
+      "evidence": "https://github.com/swisspost/design-system/pull/9081#issuecomment-7913483247",
       "edit_class": null
     },
     {
@@ -4321,13 +4321,11 @@
       "number": 665,
       "opened": "2026-12-18",
       "in_cohort": false,
-      "bucket": "merged_reworked",
-      "reason": "maintainer-repair",
-      "flags": [
-        "maintainer-repair"
-      ],
-      "evidence": null,
-      "edit_class": "unclassified"
+      "bucket": "merged_no_rework",
+      "reason": null,
+      "flags": [],
+      "evidence": "https://github.com/bombshell-dev/clack/commit/b9e8e704908a8273c47dddc3a57e803aedbcb24c",
+      "edit_class": "tests"
     },
     {
       "url": "https://github.com/mantinedev/mantine/pull/9648",
@@ -4832,7 +4830,7 @@
     "shift_summaries": 153,
     "projects": 95,
     "merged_projects": 37,
-    "command_receipts": 17588
+    "command_receipts": 17593
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
