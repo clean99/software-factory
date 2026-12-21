@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-21T06:42:26+00:00",
+  "generated_at": "2026-12-21T10:19:47+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-20T22:14:22+00:00",
@@ -242,7 +242,7 @@
     "prs_merged": {
       "label": "PRs merged",
       "group": "Output",
-      "value": 142,
+      "value": 143,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved merged outcome.",
@@ -257,7 +257,7 @@
     "prs_open": {
       "label": "PRs open",
       "group": "Output",
-      "value": 110,
+      "value": 109,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved open outcome. Open sub-states: awaiting-cla is agreement; otherwise no-reply requires silent status or explicit responded.maintainer=false and responded.community=false, with neither a true human response flag nor in-review/community-review status. A human response flag or in-review/community-review status is in-review; other submissions are unchecked. Source: factory/oss/followup.py:341-351,394-409; factory/oss/submit.py:336-339.",
@@ -334,13 +334,13 @@
       "definition": "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 158,
+        "covered": 159,
         "total": 268
       },
       "reason": null,
       "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
-      "numerator": 142,
-      "denominator": 158
+      "numerator": 143,
+      "denominator": 159
     },
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
@@ -446,7 +446,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 142
+        "total": 143
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -461,7 +461,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 142
+        "total": 143
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -596,7 +596,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 142
+        "total": 143
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -611,7 +611,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 142
+        "total": 143
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 250,
-        "total": 250
+        "covered": 258,
+        "total": 258
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -936,15 +936,15 @@
         "week": "2026-12-14",
         "opened": 13,
         "merged": 9,
-        "cohort_merged": 5,
+        "cohort_merged": 6,
         "cohort_no_rework": 3,
         "cohort_closed": 1,
-        "cohort_open": 7,
+        "cohort_open": 6,
         "history_covered": 13,
         "history_total": 13,
         "large_or_proposal_count": 11,
-        "weekly_merge_share": 0.3846,
-        "weekly_no_rework_share": 0.6,
+        "weekly_merge_share": 0.4615,
+        "weekly_no_rework_share": 0.5,
         "weekly_shift_completion_share": 0.7115,
         "median_lead_hours": 5.639,
         "lead_time_samples": 13,
@@ -955,7 +955,7 @@
       {
         "week": "2026-12-21",
         "opened": 1,
-        "merged": 0,
+        "merged": 1,
         "cohort_merged": 0,
         "cohort_no_rework": 0,
         "cohort_closed": 0,
@@ -979,8 +979,8 @@
         "total": 268
       },
       "merge_dates": {
-        "covered": 142,
-        "total": 142
+        "covered": 143,
+        "total": 143
       }
     }
   },
@@ -989,11 +989,11 @@
     "as_of": "2026-12-21",
     "since": "2026-11-21",
     "opened": 139,
-    "merged": 37,
+    "merged": 38,
     "merged_no_rework": 24,
     "closed": 6,
-    "open": 96,
-    "decided_merge_rate": 0.8605,
+    "open": 95,
+    "decided_merge_rate": 0.8636,
     "matured_window_days": 45,
     "matured_since": "2026-11-06",
     "matured_cutoff": "2026-12-07",
@@ -4331,8 +4331,8 @@
       "number": 665,
       "opened": "2026-12-18",
       "in_cohort": false,
-      "bucket": "open",
-      "reason": "no-reply",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4454,7 +4454,7 @@
       "opened": "2026-12-20",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "no-reply",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null

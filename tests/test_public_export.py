@@ -452,8 +452,9 @@ class PublicExportTests(unittest.TestCase):
                 patch.object(publication, "gh_json", side_effect=AssertionError("no GitHub calls")):
             yield pushes
 
-    def publish(self):
-        return public.publish(self.clone, root=self.source, config=self.config, rules=self.rules)
+    def publish(self, compaction=False):
+        config = {**self.config, "public": {**self.config["public"], "compaction": compaction}}
+        return public.publish(self.clone, root=self.source, config=config, rules=self.rules)
 
     def test_real_publish_first_unchanged_and_changed_snapshots(self):
         self.rules["generated"]["site/old.js"] = "const version = 1;\n"
@@ -509,7 +510,8 @@ class PublicExportTests(unittest.TestCase):
             local = self.git(self.clone, "rev-parse", "HEAD")
             result = self.publish()
             self.assertFalse(result["ok"] or result["changed"] or result["pushed"], result)
-            self.assertIn("ff-only", result["findings"][0])
+            self.assertIn("local clone has diverged from the remote and needs a manual decision",
+                          result["findings"][0])
             self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), local)
             self.assertEqual(self.git(self.bare, "rev-parse", "main"), remote)
             self.assertEqual(pushes.call_count, 1)

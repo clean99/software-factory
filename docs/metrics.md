@@ -88,6 +88,8 @@ Each cohort pull request that was not merged without rework has one recorded rea
 
 When several rework reasons apply, the first in the table is recorded. Closure reasons and maintainer-edit classes are kept in `ledger/pr-outcomes.json`, each with a public link. An entry without a link is not accepted.
 
+`bin/factory next` routes every owed entry as an `outcome-record` action in the feedback scope: closed pull requests without a closure reason and merged pull requests whose maintainer commits have no class. Record one with `bin/factory outcome add --closure <pr-url> --reason <reason> --evidence <public GitHub link>` or `bin/factory outcome add --edit <pr-url> --class <class> --evidence <public GitHub commit link>`, with an optional `--note` of at most 200 characters; an existing entry changes only with `--replace`.
+
 ## Process numbers
 
 These are counted inside the factory and do not depend on maintainers: candidates recorded, candidates stopped before publishing, candidates sent back by independent review, automated sessions that exited cleanly, and the factory's own test count. They explain the two rates. They are not targets, and none of them is a headline.

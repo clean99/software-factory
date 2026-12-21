@@ -410,6 +410,90 @@ class SubmitPreview(ReleaseCase):
             outgoing.write_text("Fixes #2\n\n" + disclosure.default_line() + "\n")
             self.assertTrue(publication.gh_release(args, self.clone, self.folder))
 
+    def test_body_edits_on_owner_typed_lanes_render_the_owner_prose_without_its_signature(self):
+        from factory.core import mailbus, publication
+        from factory.oss import lanes
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        self.item.file("owner-prose.md").write_text("Fixes #2 in my words.\n\n\n\u5f20\u4e09\n", encoding="utf-8")
+        write_json(self.item.file("owner-prose.json"), {"head_sha": HEAD, "short_id": "P9"})
+        outgoing = self.root / "body.txt"
+        args = ["pr", "edit", URL, "--body-file", str(outgoing)]
+        with patch.object(lanes, "prose_mode", return_value="email-hitl"), \
+                patch.dict(mailbus.CONFIG, {"private_terms": ["\u5f20\u4e09"]}), \
+                patch.object(publication, "gh_json", return_value={"headRefOid": HEAD, "createdAt": "2026-11-24T00:00:00Z"}), \
+                patch.object(publication, "release_gate", return_value=[]):
+            outgoing.write_text("Fixes #2 in my words.")
+            self.assertEqual(publication.gh_release(args, self.clone, self.folder), [], "the body submit publishes")
+            for body in ("Fixes #2\n", "Fixes #2 in my words.\n\n\n\u5f20\u4e09\n"):
+                with self.subTest(body=body):
+                    outgoing.write_text(body)
+                    self.assertTrue(publication.gh_release(args, self.clone, self.folder), "pr.md body or signed prose")
+            def retype(*args):
+                self.item.file("owner-prose.md").write_text("Other words.\n", encoding="utf-8")
+                return []
+            outgoing.write_text("Fixes #2 in my words.")
+            with patch.object(publication, "release_gate", side_effect=retype):
+                self.assertTrue(publication.gh_release(args, self.clone, self.folder), "prose changed after the check")
+            self.item.file("owner-prose.md").write_text("Fixes #2 in my words.\n", encoding="utf-8")
+            write_json(self.item.file("owner-prose.json"), {"head_sha": "b" * 40, "short_id": "P9"})
+            self.assertTrue(publication.gh_release(args, self.clone, self.folder), "prose recorded for another head")
+
+    def test_body_edits_follow_bot_and_maintainer_commits_on_top_of_the_reviewed_head(self):
+        from factory.core import publication
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        outgoing = self.root / "body.txt"
+        outgoing.write_text("Fixes #2\n")
+        args = ["pr", "edit", URL, "--body-file", str(outgoing)]
+        moved = "c" * 40
+        me = CONFIG["github_user"]
+        def commit(sha, author, committer="web-flow"):
+            return {"sha": sha, "author": {"login": author} if author else None, "committer": {"login": committer}}
+        on_top = [commit("d" * 40, "autofix-ci[bot]"), commit(moved, "maintainer")]
+        cases = (
+            ("bot and maintainer on top", {"status": "ahead", "ahead_by": 2, "behind_by": 0, "commits": on_top}, True),
+            ("our own unreviewed commit", {"status": "ahead", "ahead_by": 2, "behind_by": 0,
+                                           "commits": [on_top[0], commit(moved, me, me)]}, False),
+            ("rewritten branch", {"status": "diverged", "ahead_by": 2, "behind_by": 1, "commits": on_top}, False),
+            ("unlinked author", {"status": "ahead", "ahead_by": 1, "behind_by": 0, "commits": [commit(moved, None)]}, False),
+            ("truncated list", {"status": "ahead", "ahead_by": 300, "behind_by": 0, "commits": on_top}, False),
+            ("compare unreadable", None, False),
+        )
+        for name, compare, allowed in cases:
+            def gh(*words, **kwargs):
+                if words[0] == "api":
+                    self.assertEqual(words[1], f"repos/example/repo/compare/{HEAD}...{moved}")
+                    return compare
+                return {"headRefOid": moved, "createdAt": "2026-11-24T00:00:00Z"}
+            with self.subTest(name), patch.object(publication, "gh_json", side_effect=gh), \
+                    patch.object(publication, "release_gate", return_value=[]):
+                found = publication.gh_release(args, self.clone, self.folder)
+                self.assertEqual(found == [], allowed, found)
+
+    def test_text_edits_skip_only_the_merge_check_of_the_release_gate(self):
+        from factory.core import gate as gate_module, publication
+        def report(failing):
+            rep = gate_module.Report()
+            rep.add("merges cleanly", failing != "merges cleanly", "3 commits behind origin/main")
+            rep.add("hygiene", failing != "hygiene")
+            return rep
+        cases = ((None, False, True), ("merges cleanly", True, True), ("merges cleanly", False, False), ("hygiene", True, False))
+        for failing, text_only, allowed in cases:
+            with self.subTest(failing=failing, text_only=text_only), \
+                    patch.object(gate_module, "run", return_value=(report(failing), {"head_sha": HEAD})), \
+                    patch.object(Item, "head_sha", return_value=HEAD):
+                found = publication.release_gate(self.item, HEAD, text_only=text_only)
+                self.assertEqual(found == [], allowed, found)
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        outgoing = self.root / "body.txt"
+        outgoing.write_text("Fixes #2\n")
+        with patch.object(gate_module, "run", return_value=(report("merges cleanly"), {"head_sha": HEAD})), \
+                patch.object(Item, "head_sha", return_value=HEAD), \
+                patch.object(publication, "gh_json", return_value={"headRefOid": HEAD, "createdAt": "2026-11-24T00:00:00Z"}):
+            self.assertEqual(publication.gh_release(["pr", "edit", URL, "--body-file", str(outgoing)], self.clone, self.folder), [])
+
     def test_body_edit_without_creation_date_refuses_instead_of_removing_disclosure(self):
         from factory.core import publication
         self.item.meta["pr_url"] = URL

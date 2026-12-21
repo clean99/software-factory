@@ -451,11 +451,17 @@ def contribution_clone(cwd, *, proved=None):
     return None
 
 
-def release_gate(item, expected):
+# A body or title edit changes no code: whether the reviewed head still merges into today's base is the next push's
+# question, and on an open PR maintainers often resolve it themselves (UnoCSS #5598 merged main into the branch).
+TEXT_ONLY_EXEMPT = {"merges cleanly"}
+
+
+def release_gate(item, expected, text_only=False):
     from factory.core import gate
 
     report, result = gate.run(item, with_approval=True)
-    if not report.ok:
+    rows = getattr(report, "rows", None) if text_only else None
+    if not (report.ok or (rows and all(row["ok"] or row["check"] in TEXT_ONLY_EXEMPT for row in rows))):
         return ["release gate failed; use bin/factory submit after fixing the gate"]
     if result["head_sha"] != expected or item.head_sha() != expected:
         return ["release gate head differs from the publication head; use bin/factory submit for the current head"]
@@ -555,6 +561,29 @@ def push_release(args, cwd, item_dir, *, plan=None, advertised=None):
     return refuse(found)
 
 
+
+def others_on_top(repo, reviewed, head):
+    """True when the PR head descends from the reviewed head and every commit after it was made by someone else.
+
+    Bots and maintainers push to contribution branches (autofix.ci formatting, merges from main: UnoCSS #5598,
+    2026-12-21). Our reviewed change is still what the body describes, so a body or title edit stays bound to the
+    reviewed head; a commit of ours that never passed the gate, or a rewritten branch, still refuses."""
+    if not (isinstance(head, str) and head and reviewed):
+        return False
+    from factory.util import CONFIG
+    me = CONFIG["github_user"].lower()
+    compare = gh_json("api", f"repos/{repo}/compare/{reviewed}...{head}", timeout=GH_READ_TIMEOUT)
+    if not isinstance(compare, dict) or compare.get("status") != "ahead" or compare.get("behind_by") != 0:
+        return False
+    commits = compare.get("commits")
+    if not isinstance(commits, list) or not commits or len(commits) != compare.get("ahead_by") or commits[-1].get("sha") != head:
+        return False
+    for commit in commits:
+        logins = [((commit.get(role) or {}).get("login") or "").lower() for role in ("author", "committer")]
+        if not logins[0] or me in logins:
+            return False
+    return True
+
 def api_pr_edit(opts, words, cwd):
     if words[:1] != ["api"] or len(words) < 2:
         return False
@@ -616,6 +645,15 @@ def gh_release(args, cwd, item_dir):
     pr_path = os.path.relpath(item.file("pr.md"), cwd)
     reviewed_text = read_file(item.file("pr.md"))
     title, reviewed_body = parse_pr_md(reviewed_text.decode("utf-8"))
+    from factory.oss import lanes
+    from factory.oss.submit import owner_prose
+
+    owner_typed = lanes.prose_mode(item.meta["repo"]) == "email-hitl"
+    if owner_typed:
+        # submit publishes owner-prose.md (less its mail signature) on these lanes, so an edit must render the same body.
+        reviewed_body = owner_prose(item)
+        if not reviewed_body:
+            return [f"{item.meta['repo']} takes owner-typed PR descriptions; a body edit needs owner-prose.md recorded for the item HEAD"]
     approval = read_json(item.file("approval.json"), {})
     if approval.get("pr_sha256") != hashlib.sha256(reviewed_text).hexdigest():
         return [f"{pr_path} differs from its approval; approve the current PR text before bin/factory submit"]
@@ -636,11 +674,11 @@ def gh_release(args, cwd, item_dir):
     if any(value != title for value in titles):
         return [f"PR title differs from {pr_path}; use its reviewed title before bin/factory submit"]
     expected = item.head_sha()
-    found = release_gate(item, expected)
+    found = release_gate(item, expected, True)  # text only: the merge check belongs to the next push
     if found:
         return found
     pr = gh_json("pr", "view", url, "--json", "headRefOid,createdAt", timeout=GH_READ_TIMEOUT)
-    if not pr or pr.get("headRefOid") != expected:
+    if not pr or (pr.get("headRefOid") != expected and not others_on_top(item.meta["repo"], expected, pr.get("headRefOid"))):
         return ["PR head differs from the release gate head; use bin/factory submit first"]
     if body_options:
         try:
@@ -652,6 +690,8 @@ def gh_release(args, cwd, item_dir):
             return ["PR body or disclosure policy changed after approval was checked; render it again before publishing"]
     if read_file(item.file("pr.md")) != reviewed_text:
         return ["PR text changed after approval was checked; use bin/factory submit again"]
+    if owner_typed and owner_prose(item) != reviewed_body:
+        return ["owner-typed PR prose changed after approval was checked; render it again before publishing"]
     return []
 
 

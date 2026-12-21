@@ -351,6 +351,20 @@ def check_all():
     return 1 if errors else 0
 
 
+GLOBAL_LEASE_REASONS = (
+    re.compile(r"^all \d+ worker slots are in use\b"),
+    re.compile(r"^\d+ of \d+ slots are the most exploration may hold\b"),
+)
+
+
+def _lease_scope(lease):
+    """Machine-wide slot refusals are global contention; repository and item holds are task-specific."""
+    reason = lease.get("reason", "")
+    if any(pattern.match(reason) for pattern in GLOBAL_LEASE_REASONS) or isinstance(lease.get("busy"), list):
+        return "global"
+    return "repository"
+
+
 def cmd_brief(args):
     if getattr(args, "check_all", False):
         if any((args.role, args.item, args.repo, args.pr, args.task)):
@@ -368,8 +382,9 @@ def cmd_brief(args):
         if holder:
             lease = leases.acquire(holder, args.role, item.meta["repo"] if item else args.repo, str(args.item).rstrip("/") if args.item else None)
             if not lease["ok"]:
-                print(f"LEASE BUSY: {lease['reason']}.\nDo no work on this task now. Return verdict 'deferred' with summary "
-                      f"'lease busy: {lease['reason']}', the item you were given (or an empty item) and an empty head; the wave retries it later.")
+                scope = _lease_scope(lease)
+                print(f"LEASE BUSY ({scope}): {lease['reason']}.\nDo no work on this task now. Return verdict 'deferred' with summary "
+                      f"'lease busy ({scope}): {lease['reason']}', the item you were given (or an empty item) and an empty head; the wave retries it later.")
                 return 75
         if item and args.role in {"implement", "review", "fix", "follow", "coordinator-review", "takeover"}:
             clones.ensure(item)

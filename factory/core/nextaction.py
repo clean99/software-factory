@@ -12,7 +12,7 @@ import shlex
 import shutil
 import sys
 
-from factory.core import clean, clones, ledger, lessons, metrics, metrics_history, review, shiftlock, verdicts
+from factory.core import clean, clones, ledger, lessons, metrics, metrics_history, outcomes, review, shiftlock, verdicts
 from factory.core.commit import LIMIT, LOG_POLICY
 from factory.core.repos import canonical
 from factory.oss import followup, lanes, plan, profile_readme, sync, watch
@@ -32,7 +32,7 @@ FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict"} | HUM
 PROPOSAL_REPLIES = {"proposal-maintainer-reply", "proposal-community-reply"}
 FIRST_SEEN = HUMAN | PROPOSAL_REPLIES | {"bot-comment", "bot-unclassified"}
 ORDER = {kind: index for index, kind in enumerate(("push", "disk", "repair", "owner-action", "ci-triage", "bot-triage", "stale-head", "proposal-reply", "issue-taken",
-          "issue-confirmed", "lesson", "coordinator-review", "ship", "mail-request", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "release", "commit", "measure", "report"))}
+          "issue-confirmed", "lesson", "coordinator-review", "ship", "mail-request", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "outcome-record", "release", "commit", "measure", "report"))}
 ITEM_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 ITEM_STALL = dt.timedelta(days=5)
 HISTORY_REFRESH = dt.timedelta(hours=12)
@@ -41,7 +41,7 @@ HISTORY_REFRESH = dt.timedelta(hours=12)
 # to a new PR. "all" is the former mixed queue, used when no feedback kind is scheduled.
 SCOPE_ENV = "FACTORY_SCOPE"
 SCOPES = ("all", "feedback", "contribution")
-FEEDBACK_KINDS = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment", "owner-action"}
+FEEDBACK_KINDS = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment", "owner-action", "outcome-record"}
 CONTRIBUTION_KINDS = {"propose", "mail-request", "issue-taken", "issue-confirmed", "measure"}
 ITEM_KINDS = {"coordinator-review", "ship", "held", "takeover", "stalled-item", "repair"}
 FEEDBACK_ROLES = {"follow", "fix", "review", "takeover"}
@@ -837,6 +837,58 @@ def history_action(at):
     return entry
 
 
+def outcome_action(url, kind):
+    if kind == "closure":
+        commands = [command("gh", "--", "pr", "view", url, "--json", "state,comments,reviews"),
+                    "Read the public closing comment and any linked pull request. Pick the reason from the Reasons table in docs/metrics.md, "
+                    "using 'unexplained' when the maintainer gave no reason; link the closing comment or linked PR as evidence.",
+                    command("outcome", "add", "--closure", url, "--reason", "<reason>", "--evidence", "<public GitHub link>",
+                            "--note", "<why, at most 200 characters>")]
+        return action("outcome-record", url, [kind], "Record the closure reason",
+                      f"{url} closed without a recorded reason in ledger/pr-outcomes.json; the metrics reasons table counts it as unclassified until one is recorded.",
+                      commands,
+                      "ledger/pr-outcomes.json records a closure reason with public evidence for this PR; bin/factory next no longer lists it.",
+                      role="record")
+    commands = [command("gh", "--", "pr", "view", url, "--json", "state,comments,commits"),
+                command("gh", "--", "pr", "diff", url),
+                "Read the maintainer commit(s) and their diff. Pick the strongest class from docs/metrics.md#merged-without-rework "
+                f"({', '.join(sorted(metrics_history.EDIT_CLASSES))}); only repair counts as rework, and one maintainer commit is the evidence.",
+                command("outcome", "add", "--edit", url, "--class", "<class>", "--evidence", "<public GitHub commit or PR link>",
+                        "--note", "<why, at most 200 characters>")]
+    return action("outcome-record", url, [kind], "Classify the maintainer edit",
+                  f"{url} merged with maintainer commits whose class is not recorded in ledger/pr-outcomes.json; the metrics rates count it as reworked until classified.",
+                  commands,
+                  "ledger/pr-outcomes.json records a maintainer-edit class with public evidence for this PR; bin/factory next no longer lists it.",
+                  role="record")
+
+
+def outcome_actions(rows):
+    """Owed outcome entries: closures without a reason and maintainer edits without a class."""
+    if not isinstance(rows, list):
+        return []
+    prs, _, _ = metrics.normalize_prs(rows)
+    concluded = [row for row in prs if row["outcome"] in {"closed", "merged"}]
+    if not concluded:
+        return []
+    try:
+        recorded = outcomes.load()
+    except (CommandError, OSError):
+        return []
+    try:
+        cache = metrics_history.load_cache(path_from_config("ledger_file").with_name("pr-history.json"))
+    except CommandError:
+        cache = {"schema_version": metrics_history.SCHEMA_VERSION, "prs": {}}
+    upstream = metrics_history.observations(concluded, cache)
+    result = []
+    for row in concluded:
+        recorded_row = metrics_history.outcome(upstream.get(row["url"]), row, recorded)
+        if row["outcome"] == "closed" and recorded_row["reason"] == "unclassified":
+            result.append(outcome_action(row["url"], "closure"))
+        elif row["outcome"] == "merged" and recorded_row["unclassified_edit"]:
+            result.append(outcome_action(row["url"], "edit"))
+    return sorted(result, key=lambda entry: entry["target"])
+
+
 def profile_header_action(profile):
     try:
         checkout = pathlib.Path(profile).parent
@@ -1448,6 +1500,7 @@ def actions(observe=True, include_release=True):
                      " Only a build decision continues to implementation and bin/factory review check --item <returned item dir> review")
         result.append(action("wave", "shift", args, "Run the pending work wave", source + " Tasks are selected from current evidence, lane eligibility and available slots.", cmds, done))
     result += record_actions(rows, at, load_item)
+    result += outcome_actions(rows)
     problems = lessons.lint()
     if problems:
         result.append(action("route-lessons", "lessons", problems, "Route lessons", "\n".join(problems[:5]),
