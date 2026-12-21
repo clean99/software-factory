@@ -1,0 +1,188 @@
+"""Unit tests for schedule/event-loop.py lightweight 15-minute event loop."""
+import datetime as dt
+import fcntl
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import sys
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("event_loop_mod", ROOT / "schedule" / "event-loop.py")
+EVENT_LOOP = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(EVENT_LOOP)
+
+
+class EventLoopTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.lock_file = self.root / "event-loop.lock"
+        self.state_dir = self.root / "state"
+        self.logs_dir = self.root / "shift-logs"
+        self.lease_dir = self.root / "leases"
+        self.logs_dir.mkdir(parents=True)
+        self.lease_dir.mkdir(parents=True)
+        self.env_patch = patch.dict(os.environ, {
+            "FACTORY_EVENT_LOOP_LOCK": str(self.lock_file),
+            "FACTORY_MAIL_CONFIG": str(self.root / "missing-mail.json"),
+            "FACTORY_MAIL_STATE_DIR": str(self.state_dir),
+            "FACTORY_SHIFT_LOGS": str(self.logs_dir),
+            "FACTORY_LEASE_DIR": str(self.lease_dir),
+            "FACTORY_PUBLISH_STAMP": str(self.state_dir / "publish-stamp.json"),
+            "FACTORY_EVENT_LOOP_CHECK_SYSTEMD": "0",
+        })
+        self.env_patch.start()
+
+    def tearDown(self):
+        self.env_patch.stop()
+        self.tmp.cleanup()
+
+    def test_lock_exclusivity_skips_overlapping_tick(self):
+        with open(self.lock_file, "a+") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                out = EVENT_LOOP.run_tick(skip_feedback=True, skip_publish=True)
+                self.assertEqual(out, {"ok": True, "skipped": "event-loop-lock-busy"})
+            finally:
+                fcntl.flock(holder, fcntl.LOCK_UN)
+
+    def test_health_watchdog_detects_scheduler_down_oauth_and_consecutive_failures(self):
+        now_dt = dt.datetime(2026, 12, 15, 14, 0, tzinfo=dt.timezone.utc)
+        for idx, (name, status) in enumerate([
+            ("auto-daily-2026-12-15-0543", "blocked: Failed to authenticate: OAuth session expired"),
+            ("auto-daily-2026-12-15-1343", "stopped at the time limit"),
+        ]):
+            d = self.logs_dir / name
+            d.mkdir()
+            p = d / "summary.json"
+            p.write_text(json.dumps({"name": name, "run_key": name, "status": status}))
+            ts = now_dt.timestamp() - (100 - idx * 10)
+            os.utime(p, (ts, ts))
+
+        (self.lease_dir / "leases.json").write_text(json.dumps({
+            "holders": {"stale-worker": {"acquired_at": "2026-12-15T08:00:00+00:00"}}
+        }))
+
+        incidents = EVENT_LOOP.check_health(
+            logs_dir=self.logs_dir,
+            check_systemd=lambda: {"checked": True, "active": False, "state": "inactive"},
+            at=now_dt,
+        )
+        keys = {inc["key"] for inc in incidents}
+        self.assertIn("scheduler-down", keys)
+        self.assertIn("consecutive-shift-failures", keys)
+        self.assertIn("stale-worker-lease", keys)
+        self.assertTrue(any(k.startswith("oauth-expired-") for k in keys))
+
+    def test_unconfigured_mail_and_triggered_feedback_and_publish(self):
+        sent_alerts = []
+        launched = []
+        published = []
+        out = EVENT_LOOP.run_tick(
+            skip_publish=True,
+            logs_dir=self.logs_dir,
+            alert_sender=lambda k, t, b: sent_alerts.append((k, t)) or {"ok": True, "sent": False},
+            check_systemd=lambda: {"checked": True, "active": True, "state": "active"},
+            feedback_checker=lambda: True,
+            feedback_launcher=lambda cmd: launched.append(cmd) or {"triggered": True, "pid": 1234},
+            publish_runner=lambda cmd: published.append(cmd) or {"returncode": 0},
+        )
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["mail"]["configured"], False)
+        self.assertTrue(out["feedback"]["triggered"])
+        self.assertEqual(len(launched), 1)
+        # Publish ran only if public.clone is configured; test explicit publish helper directly too
+        with patch.dict(EVENT_LOOP.CONFIG, {"public": {"clone": str(self.root / "pub")}}):
+            p1 = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir, runner=lambda cmd: published.append(cmd) or {"returncode": 0})
+            p2 = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir, runner=lambda cmd: published.append(cmd) or {"returncode": 0})
+        self.assertTrue(p1["ran"])
+        self.assertEqual(p2["reason"], "unchanged")
+
+
+    def test_feedback_checker_handles_null_actions_json(self):
+        done = subprocess.CompletedProcess([], 0, json.dumps({"actions": None}), "")
+        with patch.object(EVENT_LOOP, "run_group", return_value=done):
+            res = EVENT_LOOP.maybe_trigger_feedback(dry_run=True)
+        self.assertEqual(res, {"triggered": False, "reason": "no-feedback-owed"})
+
+    def test_slow_subprocesses_fail_the_step_not_the_tick(self):
+        import subprocess
+
+        slow = subprocess.TimeoutExpired(cmd=["bin/factory"], timeout=1)
+        with patch.object(EVENT_LOOP, "run_group", side_effect=slow), \
+                patch.dict(EVENT_LOOP.CONFIG, {"public": {"clone": str(self.root / "pub")}}):
+            published = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir)
+            feedback = EVENT_LOOP.maybe_trigger_feedback()
+        self.assertEqual((published["ran"], published["ok"]), (True, False))
+        self.assertIn("timed out", published["error"])
+        self.assertFalse((self.state_dir / "publish-stamp.json").exists())
+        self.assertEqual(feedback, {"triggered": False, "reason": "next-timeout-60s"})
+
+
+    def test_a_publish_past_its_limit_takes_its_scanned_push_with_it(self):
+        root = self.root / "fake-root"
+        (root / "bin").mkdir(parents=True)
+        marker = self.root / "pushed"
+        (root / "bin" / "factory").write_text(
+            "import subprocess, sys, time\n"
+            "push = 'import pathlib, sys, time; time.sleep(1.5); pathlib.Path(sys.argv[1]).write_text(\"pushed\")'\n"
+            f"subprocess.Popen([sys.executable, '-c', push, {str(marker)!r}])\n"
+            "time.sleep(30)\n")
+        with patch.object(EVENT_LOOP, "ROOT", root), patch.object(EVENT_LOOP, "PUBLISH_TIMEOUT", 0.5), \
+                patch.dict(EVENT_LOOP.CONFIG, {"public": {"clone": str(self.root / "pub")}}):
+            published = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir)
+        self.assertEqual((published["ran"], published["ok"]), (True, False))
+        time.sleep(2.5)
+        self.assertFalse(marker.exists())
+
+
+class BoundedSteps(unittest.TestCase):
+    """run_group: subprocess.run semantics, with the whole process group ending at the limit."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.marker = pathlib.Path(temporary.name) / "late"
+        self.script = (
+            "import subprocess, sys, time\n"
+            "print('stage one started', file=sys.stderr, flush=True)\n"
+            "subprocess.Popen([sys.executable, '-c', 'import pathlib, sys, time; time.sleep(1.5); "
+            "pathlib.Path(sys.argv[1]).write_text(\"late\")', sys.argv[1]])\n"
+            "time.sleep(30)\n")
+
+    def test_the_limit_ends_the_step_and_its_children_and_keeps_the_output_so_far(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired) as raised:
+            EVENT_LOOP.run_group([sys.executable, "-c", self.script, str(self.marker)], timeout=0.5)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn("stage one started", raised.exception.stderr)
+        time.sleep(2.5)
+        self.assertFalse(self.marker.exists())
+
+    def test_any_other_exception_also_ends_the_group(self):
+        real, calls = subprocess.Popen.communicate, []
+
+        def interrupted(proc, *args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            return real(proc, *args, **kwargs)
+
+        with patch.object(subprocess.Popen, "communicate", interrupted), self.assertRaises(KeyboardInterrupt):
+            EVENT_LOOP.run_group([sys.executable, "-c", self.script, str(self.marker)], timeout=30)
+        time.sleep(2.5)
+        self.assertFalse(self.marker.exists())
+
+    def test_a_finished_step_returns_its_code_and_output(self):
+        done = EVENT_LOOP.run_group([sys.executable, "-c", "print('ok'); raise SystemExit(3)"], timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip()), (3, "ok"))
+
+
+if __name__ == "__main__":
+    unittest.main()

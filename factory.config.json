@@ -1,0 +1,52 @@
+{
+  "github_user": "factory-owner",
+  "git_name": "Contributor",
+  "git_email": "contributor@users.noreply.github.com",
+  "own_repositories": [],
+  "repos_dir": "workspace/repos",
+  "runs_dir": "runs",
+  "ledger_file": "ledger/prs.json",
+  "lessons_file": "lessons/LESSONS.md",
+  "repo_renames": {
+    "facebook/lexical": "meta/lexical"
+  },
+  "git_email_previous": [],
+  "public": {
+    "repository": "clean99/software-factory",
+    "dashboard_url": "https://clean99.github.io/software-factory/",
+    "disclosure_since": "2026-11-20"
+  },
+  "limits": {
+    "new_prs_per_day_target": 3,
+    "new_prs_per_day_cap": 3,
+    "core_pool_min_active": 14,
+    "explore_weekly_budget": 15,
+    "concurrency": 4,
+    "global_workers": 4,
+    "execution_reserve": 1,
+    "lease_ttl_minutes": 120,
+    "unresponsive_days": 30,
+    "unresponsive_min_prs": 3,
+    "responsiveness_record_days": 180,
+    "responsiveness_min_outside_prs": 10,
+    "responsiveness_min_outside_authors": 5,
+    "responsiveness_min_response_percent": 20,
+    "responsiveness_record_max_age_days": 30,
+    "merge_recency_days": 30,
+    "merge_recency_record_max_age_days": 7,
+    "first_contact_open_prs": 2,
+    "policy_record_max_age_hours": 168,
+    "qualify_max_age_hours": 12,
+    "warn_diff_lines": 200,
+    "max_diff_lines": 400,
+    "max_diff_lines_large": 900,
+    "max_pr_body_lines": 45,
+    "max_soft_slop_hits": 3,
+    "warn_test_lines": 1200,
+    "silent_days": 7,
+    "review_budget_minutes": 120,
+    "max_waiting_proposals_per_repo": 2,
+    "first_contact_probation_days": 21,
+    "min_stars": 1000
+  }
+}

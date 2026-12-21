@@ -1,0 +1,47 @@
+{
+  "enabled": true,
+  "runtime": {
+    "path": "~/.local/bin:~/.nvm/versions/node/v24.16.0/bin:~/.nvm/versions/node/v20.20.2/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "python": "",
+    "claude": "~/.local/bin/claude",
+    "router": "~/.local/bin/factory-model-router",
+    "router_port": "8080",
+    "shell": "/bin/zsh",
+    "notify": "{checkout}/bin/factory",
+    "logs": ""
+  },
+  "kinds": {
+    "daily": {
+      "enabled": true,
+      "zone": "Asia/Singapore",
+      "times": ["05:43", "13:43", "21:43"],
+      "main_model": "opus",
+      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "minutes": 120,
+      "grace_minutes": 90,
+      "drain_minutes": 20,
+      "max_segments": 1,
+      "continuation_gap_minutes": 10
+    },
+    "weekly": {
+      "enabled": true,
+      "zone": "Asia/Singapore",
+      "weekday": 6,
+      "time": "22:30",
+      "main_model": "opus",
+      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "minutes": 180,
+      "grace_minutes": 480
+    },
+    "feedback": {
+      "enabled": true,
+      "zone": "Asia/Singapore",
+      "every_hours": 6,
+      "main_model": "opus",
+      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "minutes": 60,
+      "grace_minutes": 30,
+      "drain_minutes": 10
+    }
+  }
+}
