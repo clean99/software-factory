@@ -1341,6 +1341,27 @@ class NextActions(unittest.TestCase):
         item.save()
         self.assertIsNone(self.wave())
 
+    def test_owner_typed_reply_answers_the_drafted_thread_only_on_email_hitl_lanes(self):
+        # unocss #5598 (2026-12-21): the owner's #R1 text went to the thread, but reply.md is never posted there.
+        item = self.item("dp743", status="submitted", pr_url="https://github.com/o/r/pull/1")
+        row = self.row(item=str(item.dir.relative_to(self.root)), last_check=self.clock.isoformat(), inline_pending=[11])
+        event = self.inline(row, 11)
+        item.file("reply.md").write_text("Fixed in the latest commit.")
+        write_json(item.file("follow.json"), {"event_keys": [event["key"]], "reply_file": "reply.md", "reply_to": 11,
+                                              "destination": "inline",
+                                              "requests": [{"request": "crash", "disposition": "accepted", "evidence": "receipt"}]})
+        self.clock += dt.timedelta(minutes=5)
+        posted = {"file": "owner-reply-r1.md", "url": row["url"] + "#r1", "at": self.clock.isoformat()}
+        item.meta["thread_replies"] = [{**posted, "comment_id": 12}]
+        item.save()
+        with patch.object(nextaction.lanes, "prose_mode", return_value="email-hitl"):
+            self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+        item.meta["thread_replies"] = [{**posted, "comment_id": 11}]
+        item.save()
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+        with patch.object(nextaction.lanes, "prose_mode", return_value="email-hitl"):
+            self.assertIsNone(self.wave())
+
     def test_settled_inline_thread_and_repeated_observation_do_not_redispatch(self):
         item = self.item("dp743", status="submitted", pr_url="https://github.com/o/r/pull/1")
         row = self.row(item=str(item.dir.relative_to(self.root)), last_check=self.clock.isoformat(), inline_pending=[11])

@@ -943,11 +943,16 @@ def _default_apply_action(entry, verb, body, message_id):
         comment_id = entry.get("comment_id")
         if comment_id is not None:
             from factory.oss import thread_reply
-            result = thread_reply.run(item, reply_file.name, body.strip(), int(comment_id))
-            if result.get("ok"):
-                return {"ok": True, "status": "replied", "reply": f"[已发送行内回复 | #{short_id}] {entry.get('pr_url', '')}"}
-            return {"ok": False, "status": "reply_failed", "reason": result.get("reason"),
-                    "reply": f"[发送回复失败 | #{short_id}] {result.get('reason', 'unknown error')}"}
+            # run returns the reply URL and refuses with SystemExit. Escaping here left the email unprocessed, so every
+            # tick re-ran the (idempotent) post and blocked later replies in the same poll (#R1, 2026-12-21).
+            try:
+                url = thread_reply.run(item, reply_file.name, body.strip(), int(comment_id))
+            except (SystemExit, Exception) as error:
+                reason = str(error) or type(error).__name__
+                return {"ok": False, "status": "reply_failed", "reason": reason,
+                        "reply": f"[发送回复失败 | #{short_id}] {reason[:240]}"}
+            return {"ok": True, "status": "replied", "url": url,
+                    "reply": f"[已发送行内回复 | #{short_id}] {url or entry.get('pr_url', '')}"}
         pr_url = entry.get("pr_url") or item.meta.get("pr_url")
         proc = subprocess.run(
             [str(ROOT / "bin/factory"), "gh", "--", "pr", "comment", pr_url, "--body-file", str(reply_file)],

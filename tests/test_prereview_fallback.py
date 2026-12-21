@@ -129,6 +129,8 @@ class PreSubmitReviewGateTests(unittest.TestCase):
     def test_submit_preconditions_enforce_prereview_gate(self):
         with patch.dict(os.environ, {"FACTORY_PRE_SUBMIT_REVIEW": "1"}, clear=False), \
                 patch.object(submit, "email_hitl_block", return_value=None):
+            # A feedback run exports FACTORY_SCOPE=feedback, which refuses a new PR before the review gate is reached.
+            os.environ.pop("FACTORY_SCOPE", None)
             reason = submit.preconditions(self.fake_item)
         self.assertIsNotNone(reason)
         self.assertIn("pre-submit external review required", reason)

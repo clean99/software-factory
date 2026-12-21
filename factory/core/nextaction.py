@@ -608,6 +608,15 @@ def reply_files(data):
     return [r["file"] for r in listed]
 
 
+def reply_destinations(data):
+    """(reply file, inline thread id or None) per destination, in reply_files order."""
+    listed = data.get("replies")
+    if listed is None:
+        return [(data.get("reply_file") or "", data.get("reply_to") if data.get("destination") == "inline" else None)]
+    reply_files(data)
+    return [(r["file"], r.get("reply_to") if r.get("destination", "inline") == "inline" else None) for r in listed]
+
+
 def follow_prepared(item, events):
     data = object_data(item.file("follow.json"))
     keys = set(data.get("event_keys", []))
@@ -649,10 +658,19 @@ def follow_replied(item, events):
     if settled_without_reply(item, data):
         return True
     replies = item.meta.get("replies", []) + item.meta.get("thread_replies", [])
+    owner_typed = lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl"
+
+    def answers(record, name, thread):
+        if record.get("file") == name:
+            return True
+        # On an email-hitl lane the drafted reply is never posted: the owner's own text (mailbus #R) answers its thread.
+        return (owner_typed and thread is not None and str(record.get("file") or "").startswith("owner-reply-")
+                and str(record.get("comment_id")) == str(thread))
+
     # Every destination must be posted; a failed or missing post keeps the feedback owed.
-    return all(any(r.get("file") == name and r.get("url") and r.get("at")
+    return all(any(answers(r, name, thread) and r.get("url") and r.get("at")
                    and all(parse_iso(r["at"]) >= parse_iso(e["at"]) for e in events) for r in replies)
-               for name in reply_files(data))
+               for name, thread in reply_destinations(data))
 
 
 def parking(item):

@@ -418,6 +418,31 @@ class MailbusTests(unittest.TestCase):
         self.assertEqual((item_dir / "owner-prose.md").read_text(encoding="utf-8"), "Owner text.\n")
         self.assertEqual(json.loads((item_dir / "owner-prose.json").read_text())["head_sha"], "abc123abc123")
 
+    def test_inline_owner_reply_settles_on_the_returned_url_and_a_refusal_is_reported(self):
+        # #R1 (2026-12-21): thread_reply.run returns the URL; treating it as a dict raised, the email stayed unprocessed
+        # and every tick re-ran the post.
+        from factory.oss import thread_reply
+        item_dir = self.root / "item-reply"
+        item_dir.mkdir()
+        (item_dir / "item.json").write_text(json.dumps({"repo": "unocss/unocss"}))
+        fake_item = Mock(dir=item_dir, meta={"repo": "unocss/unocss"})
+        fake_item.file.side_effect = lambda name: item_dir / name
+        fake_item.head_sha.return_value = "abc123abc123"
+        entry = {"short_id": "R1", "kind": "hitl_reply", "item_dir": str(item_dir), "expected_head_sha": "abc123abc123",
+                 "comment_id": 42, "pr_url": "https://github.com/o/r/pull/5"}
+        url = "https://github.com/o/r/pull/5#discussion_r7"
+        with patch.object(mailbus, "Item", return_value=fake_item), \
+                patch.object(thread_reply, "run", return_value=url) as posted:
+            out = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m6@ex>")
+        posted.assert_called_once_with(fake_item, "owner-reply-r1.md", "Owner text.", 42)
+        self.assertEqual((out["ok"], out["status"], out["url"]), (True, "replied", url))
+        self.assertIn(url, out["reply"])
+        with patch.object(mailbus, "Item", return_value=fake_item), \
+                patch.object(thread_reply, "run", side_effect=SystemExit("thread reply refused: PR is CLOSED")):
+            refused = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m7@ex>")
+        self.assertEqual((refused["ok"], refused["status"]), (False, "reply_failed"))
+        self.assertIn("PR is CLOSED", refused["reply"])
+
     def test_reply_to_a_submitted_or_removed_item_does_not_ship(self):
         item_dir = self.root / "item-done"
         item_dir.mkdir()
