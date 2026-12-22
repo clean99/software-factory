@@ -1556,7 +1556,8 @@ def actions(observe=True, include_release=True):
     # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget.
     explore_left, explore_why = plan.exploration(len(depth - stopped_depth), explored)
     def unscouted(entries):
-        return [(key[0], entry) for key, entry in entries.items() if key not in started and entry["key"] not in acks]
+        return [(key[0], entry) for key, entry in entries.items()
+                if key not in started and entry["key"] not in acks and not entry.get("taken")]
 
     if scope in {"express", "all"} and not day_full and not drain:
         # A lane may have stopped, filled its window or used up the exploration budget since the issue was found.

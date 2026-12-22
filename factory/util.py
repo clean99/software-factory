@@ -217,8 +217,36 @@ def _write_quota(state):
     write_json(path, state)
 
 
-def rate_limit_snapshot():
-    """GET /rate_limit (free of quota) saved as the latest snapshot; None when it cannot be read."""
+# GET /rate_limit shows one counter of each kind, but GitHub keeps more: a GraphQL query is paid by either of two, and
+# issue and pull-request reads are counted apart. On 2026-12-22 it showed 4600 GraphQL points left while half of all
+# queries were refused. Only the headers of real reads name the counter that pays.
+QUOTA_LOOKS = {"graphql": [("graphql", "-f", "query={rateLimit{remaining}}")] * 3,
+               "core": [("repos/cli/cli/issues/1",), ("repos/cli/cli/pulls/2",)]}
+
+
+def lowest_counter(resource):
+    """{"remaining", "limit", "reset"} of the emptiest counter a few real reads of `resource` met; None when none answered."""
+    seen = []
+    for look in QUOTA_LOOKS[resource]:
+        with contextlib.suppress(CommandError, OSError):
+            headers = run(["gh", "api", "-i", *look], timeout=30, check=False).stdout
+            found = {name: re.search(rf"^x-ratelimit-{name}:\s*(\d+)", headers, re.I | re.M) for name in ("remaining", "limit", "reset")}
+            if all(found.values()):
+                seen.append({name: int(match[1]) for name, match in found.items()})
+    return min(seen, key=lambda counter: counter["remaining"], default=None)
+
+
+def _still_lower(saved, entry):
+    """Whether an earlier look met an emptier counter whose window still runs; a counter only falls until its reset."""
+    try:
+        return saved["remaining"] < entry["remaining"] and saved["reset"] > now().timestamp()
+    except (KeyError, TypeError):
+        return False
+
+
+def rate_limit_snapshot(real_reads=False):
+    """GET /rate_limit (free of quota) saved as the latest snapshot; None when it cannot be read. `real_reads` spends
+    five requests on the counters it does not show, except for a resource that is paused."""
     try:
         resources = json.loads(run(["gh", "api", "rate_limit"], timeout=30).stdout)["resources"]
     except (CommandError, KeyError, TypeError, ValueError, OSError):
@@ -226,7 +254,13 @@ def rate_limit_snapshot():
     snapshot = {"at": iso(), "resources": {name: {"remaining": resources[name].get("remaining"), "limit": resources[name].get("limit"),
                                                   "reset": resources[name].get("reset")}
                                            for name in GITHUB_QUOTAS if isinstance(resources.get(name), dict)}}
+    counters = {name: lowest_counter(name) for name in QUOTA_LOOKS if not github_paused_until(name)} if real_reads else {}
+    snapshot["resources"].update({name: counter for name, counter in counters.items() if counter})
     state = quota_state()
+    saved = (state.get("snapshot") or {}).get("resources") or {}
+    for name, entry in snapshot["resources"].items():
+        if _still_lower(saved.get(name), entry):
+            snapshot["resources"][name] = saved[name]
     state["snapshot"] = snapshot
     _write_quota(state)
     return snapshot
@@ -253,7 +287,7 @@ def pause_github(reason, resource=None):
     SECONDARY_MAX_SECONDS. A primary refusal whose resource the snapshot does not show exhausted pauses that resource
     until the snapshot's reset for it when that lies within the hour, else a minute."""
     refusal = classify_refusal(reason) or {"kind": "secondary", "retry_after": None}
-    snapshot = rate_limit_snapshot()
+    snapshot = rate_limit_snapshot(real_reads=refusal["kind"] == "primary")
     state = quota_state()
     at, minute = now(), now() + dt.timedelta(seconds=60)
     note = " ".join(str(reason).split())[:300]

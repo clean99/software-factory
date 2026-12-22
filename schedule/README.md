@@ -21,6 +21,8 @@ The owner's limits of 2026-12-22 (`lines/oss/policy.md`, Speed) cannot be met by
 - When a scope has work due and no run of its group is active, the daemon claims a run at once under `<kind>-event-YYYY-MM-DD-HHMM`: `feedback` for messages and CI on existing PRs, `express` for new issues, `daily` to finish items already begun. A person's message starts a run immediately; findings from bots and CI wait 20 minutes so that one run answers the whole burst.
 - `daily` radar runs scout nothing (`FACTORY_FINISH_ONLY`) and end five minutes before the next timed shift.
 - The same work starts at most two runs in 24 hours, and `event_runs_per_day` bounds each kind; 0 turns radar runs off for it. Each refusal is an `event-run-refused` line in `<logs>/run-events.jsonl` with its reason. The timed slots stay as the safety net.
+- Each pass also saves how much is left on the emptiest GitHub counter, read from the headers of five real requests. That figure is what makes contribution work stop at `github_reserve` and leave the rest to messages and new issues; `GET /rate_limit` shows only one of the two GraphQL counters.
+- Every pass also asks, in one query, who has each new or chosen issue by now (closed, assigned, or a PR that closes it). A taken issue is neither triaged nor scouted, and it comes back when the claim goes away.
 - `radar-runs.md` says how such a run differs from a timed shift.
 - To restart the scheduler, create `<logs>/radar.pause`, wait until `agent-shift.py status` shows no running run, restart, and delete the file.
 - Test a trigger through its real command line and output, faking only GitHub, and read its log within a day of release: the trigger before this one never fired in 457 passes while its tests, which faked both, stayed green.

@@ -20,9 +20,9 @@ from urllib.parse import quote
 
 from factory.core import ledger
 from factory.core.repos import canonical
-from factory.oss import followup, lanes, plan
+from factory.oss import followup, lanes, plan, qualify
 from factory.util import (CONFIG, GH_READ_TIMEOUT, GITHUB_URL, ROOT, CommandError, gh_json, github_paused_until, iso, now, parse_iso,
-                          read_json, write_json)
+                          rate_limit_snapshot, read_json, write_json)
 
 STATE_ENV = "FACTORY_RADAR_STATE"
 # GitHub's search index trails the site by seconds to a few minutes; reading the overlap again costs nothing.
@@ -46,6 +46,10 @@ EXPRESS_HOURS = 6
 SETTLE = dt.timedelta(minutes=20)
 BODY_KEPT = 1500
 WANTED = re.compile(r"help.?wanted|good.?first|contributions?.?welcome|accepting", re.I)
+CLAIM_LOOKS = 50  # issues asked about in one query, which costs one GraphQL point
+GONE = "no longer there"
+CLAIM_FIELDS = ("state assignees(first:5){nodes{login}} "
+                "closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number state author{login}}}")
 NOT_OURS = re.compile(r"question|discussion|duplicate|invalid|wont.?fix|stale|needs?.?(?:repro|info|more)|awaiting.?(?:repro|info)|spam|release", re.I)
 FEEDBACK_WAKES = {"ci-triage", "bot-triage", "stale-head", "proposal-reply"}
 ITEM_WAKES = {"coordinator-review", "ship", "takeover", "propose", "mail-request"}
@@ -258,7 +262,8 @@ def skip_reason(issue, me):
         return f"labelled {labels}"
     if len((issue.get("body") or "").strip()) < 80:
         return "no description to work from"
-    return None
+    offer = qualify.contribution_intent(issue["body"])  # the rule every scout applies first
+    return f"its author offers the fix: {offer[:160]}" if offer else None
 
 
 def watched_repositories(rows):
@@ -320,6 +325,61 @@ def find_fresh(at, state, rows):
     return added
 
 
+def claimed(issue, me):
+    """Who has this issue already, or None. A PR that was closed without merging leaves it free."""
+    if issue["state"] != "OPEN":
+        return "closed"
+    assigned = [user["login"] for user in issue["assignees"]["nodes"] if user["login"].lower() != me]
+    if assigned:
+        return "assigned to " + ", ".join(assigned)
+    for pr in issue["closedByPullRequestsReferences"]["nodes"]:
+        author = (pr["author"] or {}).get("login") or "a deleted account"
+        if pr["state"] != "CLOSED" and author.lower() != me:
+            return f"PR #{pr['number']} by {author} closes it"
+    return None
+
+
+def read_claims(entries):
+    """{key: who has it, or None} for these issues, read in one query."""
+    fields = []
+    for index, entry in enumerate(entries):
+        owner, name = entry["repo"].split("/")
+        fields.append(f"i{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)})"
+                      f"{{issue(number:{int(entry['number'])}){{{CLAIM_FIELDS}}}}}")
+    try:
+        data = gh_json("api", "graphql", "-f", "query=query{" + " ".join(fields) + "}", timeout=GH_READ_TIMEOUT)["data"]
+    except CommandError as error:
+        if "could not resolve" not in str(error).lower():
+            raise
+        # One deleted or moved issue fails the whole query: find it, so that the next pass asks without it.
+        if len(entries) == 1:
+            return {entries[0]["key"]: GONE}
+        half = len(entries) // 2
+        return {**read_claims(entries[:half]), **read_claims(entries[half:])}
+    me = CONFIG["github_user"].lower()
+    return {entry["key"]: claimed(data[f"i{index}"]["issue"], me) for index, entry in enumerate(entries)}
+
+
+def mark_taken(at, state):
+    """Note on each new or chosen issue who has it by now, so that no worker is spent on finding out. On the first day
+    seven of the nine chosen issues got a PR from their own reporter, five of them within seven minutes. A claim that
+    goes away, like the PR of a deleted account, gives the issue back."""
+    waiting = [entry for entry in state["fresh"] if entry["status"] in {"new", "go"} and entry.get("taken") != GONE]
+    asking = sorted(waiting, key=lambda entry: entry["opened_at"], reverse=True)[:CLAIM_LOOKS]
+    if not asking:
+        return []
+    claims = read_claims(asking)
+    for entry in asking:
+        claim = claims[entry["key"]]
+        if claim:
+            entry["taken"] = claim
+            entry.setdefault("taken_at", iso(at))
+        else:
+            entry.pop("taken", None)
+            entry.pop("taken_at", None)
+    return [key for key, claim in claims.items() if claim]
+
+
 def prune(at, state):
     state["fresh"] = [entry for entry in state.get("fresh") or [] if at - parse_iso(entry["seen_at"]) < FRESH_KEPT]
 
@@ -330,9 +390,9 @@ def to_triage(at, state):
     waiting = []
     for entry in state["fresh"]:
         if entry["status"] == "new" and at - parse_iso(entry["seen_at"]) >= PR_WITHIN:
-            entry.update(status="skip", why="no usable triage answer in two hours")
+            entry.update(status="skip", why=entry.get("taken") or "no usable triage answer in two hours")
             entry.pop("body", None)
-        elif entry["status"] == "new":
+        elif entry["status"] == "new" and not entry.get("taken"):
             waiting.append(entry)
     waiting.sort(key=lambda entry: entry.get("opened_at") or "", reverse=True)
     batch = [entry for entry in waiting if entry.get("asked", 0) < 2][:TRIAGE_BATCH]
@@ -437,7 +497,8 @@ def tick(progress=None):
             if any(row.get("last_check") for row in ledger.load()):
                 state["threads_cursor"] = iso(at - CURSOR_MAX_AGE + dt.timedelta(hours=1))
         for part, work in (("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
-                           ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())])):
+                           ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())]),
+                           ("taken", lambda: mark_taken(at, state))):
             try:
                 report[part] = work()
             except (CommandError, OSError, ValueError, KeyError, TypeError) as error:
@@ -457,13 +518,12 @@ def tick(progress=None):
 
 def stale_room():
     """How many old reads this tick may add: none while GraphQL is paused or down to what running work needs. The
-    count comes from GraphQL itself, since GET /rate_limit can show points left when there are none."""
-    if github_paused_until("graphql"):
+    snapshot it saves is also what holds contribution work back in time (util.reserve_until): without a recent one the
+    reserve for messages and new issues only worked after GitHub had refused somebody."""
+    snapshot = rate_limit_snapshot(real_reads=True)
+    if snapshot is None or github_paused_until("graphql"):
         return 0
-    try:
-        left = gh_json("api", "graphql", "-f", "query={ rateLimit { remaining } }", timeout=GH_READ_TIMEOUT)["data"]["rateLimit"]["remaining"]
-    except (CommandError, KeyError, TypeError):
-        return 0
+    left = (snapshot["resources"].get("graphql") or {}).get("remaining") or 0
     return STALE_PER_TICK if left > 2000 else 0
 
 

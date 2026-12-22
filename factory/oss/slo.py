@@ -78,15 +78,19 @@ def pull_requests(since, at):
 
 
 def never_scouted(since, at):
-    """New issues the triage chose that are past their two hours with neither an item nor a scout's answer."""
+    """New issues the triage chose that are past their two hours with neither an item nor a scout's answer, unless
+    somebody else had taken them within those two hours."""
     from factory.core import nextaction
 
     started, acks = set(), nextaction.read_acks()
     for path in path_from_config("runs_dir").glob("*/*/item.json"):
         if meta := nextaction.saved_meta(path.parent):
             started.add(nextaction.issue_key(meta))
+    def lost(entry):
+        return bool(entry.get("taken")) and parse_iso(entry["taken_at"]) - parse_iso(entry["seen_at"]) <= radar.PR_WITHIN
+
     chosen = {**radar.express_issues(at), **radar.express_issues(at, late=True)}
-    return [entry["url"] for key, entry in chosen.items() if key not in started and entry["key"] not in acks
+    return [entry["url"] for key, entry in chosen.items() if key not in started and entry["key"] not in acks and not lost(entry)
             and parse_iso(entry["seen_at"]) >= since and at - parse_iso(entry["seen_at"]) > radar.PR_WITHIN]
 
 

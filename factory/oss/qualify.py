@@ -19,7 +19,8 @@ CONTRIBUTE = re.compile(
     r"^(?:yes[,!]?\s+)?(?:i\s+(?:would\s+like\s+to|want\s+to|can|could|will|am\s+willing\s+to|"
     r"am\s+happy\s+to|would\s+be\s+happy\s+to)|i['’]d\s+like\s+to|i['’]ll|i['’]m\s+(?:willing|happy)\s+to|happy\s+to)\s+"
     r"(?:(?:submit|open|send|raise|make|create)\s+(?:a\s+|the\s+)?(?:pr|pull\s+request|fix|patch)|"
-    r"(?:work\s+on|fix|take)\s+(?:this|it|the\s+(?:issue|bug|fix)))\b",
+    r"(?:work\s+on|fix|take)\s+(?:this|it|the\s+(?:issue|bug|fix)))\b|"
+    r"^i(?:['’]ve|\s+have)\s+(?:already\s+)?(?:got\s+)?a\s+(?:working\s+)?(?:fix|patch)\b",
     re.I,
 )
 MAINTAINER_TAKES = re.compile(r"^(?:(?:we['’]ll|i['’]ll|i will|we will|i['’]m) (?:fix|handle|look into|take care|address)\b|fixed (?:in|by)\b|duplicate of\b)", re.I)
