@@ -22,27 +22,47 @@ GENERIC_USE = re.compile(
     r"|AI (?:used|assisted)|AI[- ](?:generated|assisted)", re.I)
 CHOICE = re.compile(r"[-*] \[[ xX]\] (Yes|No), (.+)")
 NOT_FORM = re.compile(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/")
-TICKED = re.compile(r"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s+(.*)")
+TASK = re.compile(r"\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s*)?\[([ xX])\]\s*(.*)")
 
 
 def plain(text):
-    """Lowercase text without emphasis marks, HTML comments or repeated spaces."""
-    text = re.sub(r"[*_~`]", "", re.sub(r"<!--.*?-->", " ", text))
-    return " ".join(text.split()).lower()
+    """Lowercase words without HTML, emphasis marks, leading punctuation, a final period or repeated spaces."""
+    text = re.sub(r"<!--.*?-->|<[^>]*>", " ", text)
+    text = re.sub(r"[*_~`]", "", text)
+    return " ".join(text.split()).lower().lstrip("([{'\"-–—: ").rstrip(". ")
 
 
-def ticks_negative_answer(body, statement):
-    """Whether any ticked task item, in any Markdown shape, answers No or repeats the No statement."""
-    statement = plain(statement)
-    for line in body.splitlines():
-        match = TICKED.fullmatch(line)
-        if not match:
-            continue
-        item = plain(match[1])
-        if (statement in item or re.match(r"no\s*[,:;.)\-–—]", item)
-                or (re.match(r"no\b", item) and re.search(r"\b(?:ai|llm)\b", item))):
-            return True
-    return False
+NEGATION = re.compile(r"\b(?:not|none|never|no|nope|without|zero|n/a)\b|n't\b|-free\b")
+
+
+def keeps_negative_answer_unticked(body, statement, yes):
+    """Whether the body keeps the template's "No, <statement>" line unticked and ticks no No answer.
+
+    The choice block is the run of task items around that unticked line: there, any ticked item
+    other than "Yes, <yes>" refuses. Anywhere else a ticked item refuses when it starts
+    with a negation, repeats the No statement, or negates AI use."""
+    answer, statement, yes = plain("No, " + statement), plain(statement), plain("Yes, " + yes)
+    blocks, block = [], []
+    for line in body.splitlines() + [""]:
+        match = TASK.fullmatch(line)
+        if match:
+            block.append((match[1] != " ", plain(match[2])))
+        elif block:
+            blocks.append(block)
+            block = []
+    kept = False
+    for block in blocks:
+        choice = (False, answer) in block
+        kept = kept or choice
+        for ticked, item in block:
+            if not ticked:
+                continue
+            if choice and item != yes:
+                return False
+            if (NEGATION.match(item) or statement in item
+                    or (re.search(r"\b(?:ai|llm)\b", item) and NEGATION.search(item))):
+                return False
+    return kept
 
 
 def generic_attestation(text):
@@ -71,7 +91,9 @@ def pr_formats(formats):
         if not answer:
             continue
         word, no_statement, path, line = answer
-        if word != "no" or not re.search(r"\bnot\b", no_statement, re.I):
+        # Only a plain denial of AI involvement or use; a No about review or testing is a different question.
+        if (word != "no" or not re.search(r"\bnot (?:involved|used)\b", no_statement, re.I)
+                or re.search(r"review|test|verif|check", no_statement, re.I)):
             continue
         for index, yes in enumerate(kept):
             other = choice(yes)
@@ -83,7 +105,7 @@ def pr_formats(formats):
                 paired.add((other_path, other_line))
                 kept[index] = dict(yes, statement=yes_statement)
                 kept.remove(no)
-                unticked.append(dict(no, statement=no_statement))
+                unticked.append(dict(no, statement=no_statement, yes=yes_statement))
                 break
     return kept, unticked
 
@@ -179,8 +201,8 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
     formats, unticked = pr_formats(rules.get("disclosure_formats", []))
     for spec in unticked:
         # A ticked No is a claim we cannot make; refuse rather than judge its wording.
-        if ticks_negative_answer(body, spec["statement"]):
-            raise ValueError("the PR text ticks the negative answer of a disclosure choice: " + spec["text"])
+        if not keeps_negative_answer_unticked(body, spec["statement"], spec["yes"]):
+            raise ValueError("the PR text must keep the negative answer of a disclosure choice unticked: " + spec["text"])
     if not formats:
         if not policy.disclosure_required(rules):
             return without_default_line(body)

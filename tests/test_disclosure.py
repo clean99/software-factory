@@ -307,7 +307,14 @@ class Body(unittest.TestCase):
                         no.replace("[ ]", "[X]"), ticked_no + ".", ticked_no + " (docs only)", ticked_no + " <!-- -->",
                         ticked_no.replace("No,", "**No**,"), ticked_no.replace("No,", "~~No~~,"),
                         ticked_no.replace("- ", "1. ", 1), "> " + ticked_no, ticked_no.replace("assistants ", "assistants  "),
-                        ticked_no.replace("No,", "No:"), "- [x] No LLM/AI coding assistants were involved"):
+                        ticked_no.replace("No,", "No:"), "- [x] No LLM/AI coding assistants were involved",
+                        "- [x] No", "- [x] NO", "- [x] No!", "- [x] No (not involved)", "- [x] Not applicable",
+                        "[x] No, LLM/AI coding assistants were not involved", ticked_no.replace("[x] ", "[x]"),
+                        f"{no}\n- [x] AI coding assistants were not involved", f"{no}\n- [x] No", "",
+                        f"{no}\n- [x] Without AI", f"{no}\n- [x] AI-free", f"{no}\n- [x] (No)", f"{no}\n- [x] <b>No</b>",
+                        f"{no}\n- [x] Nope", f"{no}\n- [x] Not involved", f"{no}\n- [x] Zero AI involvement",
+                        f"{no}\n\nOther\n\n- [x] Uses no AI", f"{no}\n\nOther\n\n- [x] AI involvement: no",
+                        f"{no}\n- [x] Yes, LLM/AI coding assistants were involved only in the tests"):
             with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, "negative answer"):
                 disclosure.new_pr_body(body.replace(no, variant), scanned, at=DATE)
         with self.assertRaisesRegex(ValueError, "negative answer"):
@@ -323,7 +330,8 @@ class Body(unittest.TestCase):
                          "- [ ] Yes, AI tools were involved in creating the code",
                          "- [ ] No, AI tools were not involved\n- [ ] Yes, AI tools were involved in creating the code\n"
                          "- [ ] No, I have not verified the AI output",
-                         "- [ ] No, AI tools were not involved\n- [ ] Yes, AI tools were involved in creating the test code"):
+                         "- [ ] No, AI tools were not involved\n- [ ] Yes, AI tools were involved in creating the test code",
+                         "- [ ] Yes, AI tools were involved in creating the code\n- [ ] No, the AI code was not reviewed"):
             with self.subTest(template=template), self.assertRaises(ValueError):
                 self.render(source=template, path=".github/PULL_REQUEST_TEMPLATE.md")
         for statement in ("AI tools were involved in creating no code", "AI tools were involved in creating zero code"):
