@@ -4,7 +4,8 @@ Refuses unless the gate passes with a human approval bound to the current HEAD, 
 closed PR has a lesson, the repository's maintainers have not long left our work
 unanswered, the repository has merged an outside contributor's PR lately, the first-contact
 cap is not reached, and no PR exists for this branch yet (so a retry after a timeout never
-opens a duplicate). There is no other count cap: the per-shift number is a target, not a ceiling.
+opens a duplicate). There is no other count cap unless one is configured: the daily target is the day's
+floor to aim for, not a ceiling.
 """
 import copy
 import hashlib
@@ -61,10 +62,10 @@ def unresponsive(repo):
 def standing(repo):
     """Why a new PR must not be opened in this repository now (2026-11-30); None when it may.
 
-    The first-contact cap is read from the ledger. The merge-recency record is read from GitHub once and then reused
-    from the repository record while it is fresh. A record that cannot be read refuses, since nothing is known."""
+    The first-contact cap and the per-repository window are read from the ledger. The merge-recency record is read from
+    GitHub once and then reused from the repository record while it is fresh. A record that cannot be read refuses, since nothing is known."""
     rows = plan.repo_rows(repo)
-    capped = plan.first_contact(rows)
+    capped = plan.first_contact(rows) or plan.window_full(rows)
     if capped:
         return capped
     try:

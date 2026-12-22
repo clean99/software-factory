@@ -357,8 +357,23 @@ class MailbusTests(unittest.TestCase):
         with patch.dict(mailbus.CONFIG, {"private_terms": ["张三"]}):
             self.assertEqual(submit.owner_prose(fake_item), "Adds a plugin.\n\n- one")
 
+    def test_owner_prose_waits_quietly_while_the_repository_window_is_full(self):
+        from factory.oss import plan
+
+        item, runner = Mock(dir=self.root / "item", meta={"repo": "o/r"}), Mock()
+        with patch.object(plan, "repo_rows", return_value=[]), patch.object(plan, "window_full", return_value="window full"):
+            out = mailbus.ship_owner_prose(item, "P2", runner=runner)
+        runner.assert_not_called()
+        self.assertEqual((out["ok"], out["status"], out["step"]), (False, "submit_failed", "window"))
+        self.assertIn("[已保存，等待提交 | #P2]", out["reply"])
+
     def test_owner_prose_ships_through_the_ship_procedure_and_names_the_stopping_step(self):
-        item = Mock(dir=self.root / "item")
+        from factory.oss import plan
+
+        room = patch.object(plan, "repo_rows", return_value=[])
+        room.start()
+        self.addCleanup(room.stop)
+        item = Mock(dir=self.root / "item", meta={"repo": "o/r"})
         calls = []
 
         def stopped(ref):

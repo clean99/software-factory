@@ -1348,11 +1348,15 @@ def actions(observe=True, include_release=True):
     waiting_proposals = Counter()
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
-    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The target alone is not a
-    # ceiling (owner, 2026-12-03); the steady-pulse cap (2026-12-15) holds scouting, new work and new-PR shipping.
+    # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The target is the day's
+    # floor to aim for and never a ceiling (owner, 2026-12-22); an explicitly configured cap holds scouting, new work
+    # and new-PR shipping.
     opened_today, day_target = ledger.day_limit(at, rows)
     _, day_cap = ledger.day_cap(at, rows)
     day_full = bool(day_cap) and opened_today >= day_cap
+    grouped = plan.by_repo(rows)
+    # A repository slow to answer holds its next ship, like a sender with a full congestion window (owner, 2026-12-22).
+    full = {key: reason for key, group in grouped.items() if (reason := plan.window_full(group, at))}
     active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
     depth = {canonical(repo).lower() for repo in active["depth"]}
     # The exploration budget counts, per Asia/Singapore ISO week, every item created and every empty scout acknowledged
@@ -1383,7 +1387,8 @@ def actions(observe=True, include_release=True):
                         hunted.add(repo)
                     if repo not in inside and created.astimezone(ZONE).isocalendar()[:2] == week:
                         explored += 1
-            if unfinished_item and repo not in unobserved_repos:
+            waits_built = repo in full and entries.get(target, (None,))[0] == "ship_ready"
+            if unfinished_item and repo not in unobserved_repos and not waits_built:
                 triage = stalled_action(item, at)
                 if triage:
                     if item.dir in missing_clones:
@@ -1419,7 +1424,6 @@ def actions(observe=True, include_release=True):
     # Answering open-PR feedback comes before new work in the same wave.
     tasks.sort(key=lambda task: task["role"] != "follow")
     slots = {canonical(s["repo"]).lower(): s for s in state.get("repo_slots", [])}
-    grouped = plan.by_repo(rows)
     candidates = {lane: [] for lane in active}
     standing = {}
     depth_cleared = set()
@@ -1469,8 +1473,8 @@ def actions(observe=True, include_release=True):
         # reviews or scouting, which would only be cut at the deadline.
         tasks = [task for task in tasks if task["role"] != "value-review"]
     if day_full:
-        # Steady pulse (2026-12-15): once the day's cap is reached no new value review or implementation starts;
-        # reviews, fixes and feedback on work already built continue.
+        # Once an explicitly configured daily cap is reached no new value review or implementation starts;
+        # reviews, fixes and feedback on work already built continue (2026-12-22).
         tasks = [task for task in tasks if task["role"] not in {"value-review", "implement"}]
     # Each active lane is scouted at most once per shift, depth lanes (the Core Pool) first. Exploration lanes follow
     # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget.
@@ -1548,11 +1552,18 @@ def actions(observe=True, include_release=True):
     why = "Ledger totals use UTC+8 calendar days; owner actions count only open entries."
     if day_target:
         why += (f"\nToday (UTC+8) {opened_today} new PRs have been opened toward the day's target of {day_target}, one "
-                "count shared by all shifts; " + ("" if day_cap else "the target is not a ceiling, and ")
-                + "a shortfall is reported with its count and reason.")
+                "count shared by all shifts; the target is the day's floor to aim for"
+                + ("" if day_cap else " and not a ceiling")
+                + ", and a shortfall is reported with its count and reason.")
     # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
     new_prs = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
                      and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
+    ready = {target: canonical(items[target].meta["repo"]).lower() for target in new_prs}
+    result = [entry for entry in result if not (entry["kind"] == "ship" and ready.get(entry["target"]) in full)]
+    new_prs = [target for target in new_prs if ready[target] not in full]
+    for key in sorted(full.keys() & (standing.keys() | set(ready.values()))):
+        built = [target for target in sorted(ready) if ready[target] == key]
+        why += f"\nBacked off: {full[key]}." + (" Built and waiting to ship then: " + ", ".join(built) + "." if built else "")
     from factory.core import mailbus, prereview
     from factory.oss import submit as oss_submit
 

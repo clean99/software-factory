@@ -948,7 +948,7 @@ class Schedule(unittest.TestCase):
             plan = agent_shift.new_pr_plan(started)
             for phrase in ("the day's target is 30 qualified new PRs in total across all of the day's shifts",
                            "per Asia/Singapore calendar day and not per shift", "started at 2026-11-22T05:43:12+00:00",
-                           "it is a target and not a ceiling", "keeps shipping after it is reached",
+                           "it is the day's floor to aim for and not a ceiling", "keeps shipping after it is reached",
                            "Feedback on existing PRs and failing CI come before new work", "never disqualify",
                            "never fill it with weaker or split work", "updates, retries and reopens are not new PRs"):
                 self.assertIn(phrase, plan)

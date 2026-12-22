@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-21T23:35:20+00:00",
+  "generated_at": "2026-12-22T04:21:06+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-21T23:25:54+00:00",
@@ -287,24 +287,24 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.578,
+      "value": 0.576,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 230,
-        "total": 230
+        "covered": 231,
+        "total": 231
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
       "numerator": 133,
-      "denominator": 230,
+      "denominator": 231,
       "interval": [
-        0.5137,
-        0.6403
+        0.5113,
+        0.6377
       ],
-      "open": 83,
+      "open": 84,
       "closed": 14
     },
     "merged_no_rework_share": {
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 259,
-        "total": 259
+        "covered": 260,
+        "total": 260
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -986,8 +986,8 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-21",
-    "since": "2026-11-21",
+    "as_of": "2026-12-22",
+    "since": "2026-11-22",
     "opened": 142,
     "merged": 38,
     "merged_no_rework": 31,
@@ -995,15 +995,15 @@
     "open": 97,
     "decided_merge_rate": 0.8444,
     "matured_window_days": 45,
-    "matured_since": "2026-11-06",
-    "matured_cutoff": "2026-12-07",
-    "matured_n": 109,
-    "matured_merged": 36,
-    "matured_no_rework": 29,
+    "matured_since": "2026-11-07",
+    "matured_cutoff": "2026-12-08",
+    "matured_n": 107,
+    "matured_merged": 33,
+    "matured_no_rework": 27,
     "matured_closed": 4,
-    "matured_open": 69,
-    "matured_merge_rate": 0.3303,
-    "matured_no_rework_rate": 0.8056
+    "matured_open": 70,
+    "matured_merge_rate": 0.3084,
+    "matured_no_rework_rate": 0.8182
   },
   "milestones": [
     {
@@ -1025,19 +1025,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-21",
-    "cutoff": "2026-12-07",
-    "n": 230,
+    "as_of": "2026-12-22",
+    "cutoff": "2026-12-08",
+    "n": 231,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-07",
+    "last_opened": "2026-12-08",
     "merged": 133,
     "merged_no_rework": 97,
     "merged_reworked": 36,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 22,
     "closed": 14,
-    "open": 83,
-    "excluded_recent": 41,
+    "open": 84,
+    "excluded_recent": 40,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1148,11 +1148,11 @@
     {
       "repository": "other",
       "repositories": 68,
-      "opened": 110,
+      "opened": 111,
       "merged": 36,
       "merged_no_rework": 26,
       "closed": 8,
-      "open": 66
+      "open": 67
     }
   ],
   "pull_requests": [
@@ -4005,7 +4005,7 @@
       "repository": "visjs/vis-timeline",
       "number": 2187,
       "opened": "2026-12-08",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4625,7 +4625,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 75,
+        "n": 76,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/autonumeric/autonumeric/pull/839",
@@ -4689,6 +4689,7 @@
           "https://github.com/upstash/context7/pull/3936",
           "https://github.com/valentinh/react-easy-crop/pull/672",
           "https://github.com/vercel/ai/pull/24322",
+          "https://github.com/visjs/vis-timeline/pull/2187",
           "https://github.com/vuejs/core/pull/16074",
           "https://github.com/vuejs/core/pull/16433",
           "https://github.com/vuejs/core/pull/16447",

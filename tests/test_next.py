@@ -720,15 +720,55 @@ class NextActions(unittest.TestCase):
             # O/OLD's scout yesterday is o/current's, so the never-scouted lane goes first.
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/other", "o/current"])
 
-    def test_active_exploration_is_not_blocked_by_open_pr_count_or_short_waits(self):
+    def test_active_exploration_is_not_blocked_by_answered_prs_or_short_waits(self):
         self.exploration = ["o/probe", "o/waiting", "o/new"]
-        # One maintainer answer lifts the first-contact cap; after it the open count never closes a lane.
-        self.row(1, repo="o/probe", status="in-review", responded={"maintainer": True})
-        for number in range(2, 6):
-            self.row(number, repo="o/probe")
+        # Answered PRs leave the repository's window however many stay open.
+        for number in range(1, 5):
+            self.row(number, repo="o/probe", status="in-review", responded={"maintainer": True})
+        self.row(5, repo="o/probe")
         self.row(number=6, repo="o/waiting", status="silent", submitted_at=(self.clock - dt.timedelta(days=4)).isoformat())
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], self.exploration)
+
+    def fill_window(self, repo, first=1):
+        """One answered PR and two waiting ones, which fill the starting window of two."""
+        self.row(first, repo=repo, status="in-review", responded={"maintainer": True})
+        for number in (first + 1, first + 2):
+            self.row(number, repo=repo)
+
+    def test_a_full_window_stops_scouts_only_in_its_repository(self):
+        self.lanes = ["o/slow", "o/quick"]
+        self.assertEqual({task["repo"] for task in self.wave()["tasks"]}, {"o/slow", "o/quick"})
+        self.fill_window("o/slow")
+        with patch.object(nextaction.plan, "now", return_value=self.clock):
+            self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/quick"])
+
+    def test_a_full_window_holds_new_ships_and_keeps_started_work(self):
+        slow, quick = (self.item(name, "ship_ready", repo=f"o/{name}") for name in ("slow", "quick"))
+        building = self.item("building", "needs_implementation", repo="o/slow", schema=2)
+        old = (self.clock - dt.timedelta(days=30)).isoformat()
+        waiting = self.item("waiting", "ship_ready", repo="o/slow", created_at=old)
+        target = nextaction.item_target
+        with patch.object(nextaction.plan, "now", return_value=self.clock):
+            self.assertEqual([a["target"] for a in self.actions("stalled-item")], [target(waiting)])
+            self.assertEqual({a["target"] for a in self.actions("ship")}, {target(slow), target(quick)})
+            self.fill_window("o/slow")
+            self.assertEqual([a["target"] for a in self.actions("ship")], [target(quick)])
+            self.assertEqual(self.actions("stalled-item"), [], "built work may wait for the window")
+            self.assertIn(("implement", target(building)), [(t["role"], t.get("item")) for t in self.wave()["tasks"]])
+            why = next(a for a in self.actions() if a["kind"] == "report")["why"]
+        self.assertIn("Backed off: unanswered PRs of ours in o/slow (#2, #3) fill its window of 2; ", why)
+        self.assertIn(f"Built and waiting to ship then: {target(slow)}, {target(waiting)}.", why)
+
+    def test_a_full_window_asks_the_owner_for_no_prose(self):
+        from factory.core import mailbus
+
+        self.item("typed", "ship_ready", repo="o/typed")
+        with patch.object(nextaction.plan, "now", return_value=self.clock), patch.object(mailbus, "is_configured", return_value=True), \
+                patch.object(mailbus, "has_pending_for", return_value=None), patch.object(nextaction.lanes, "prose_mode", return_value="email-hitl"):
+            self.assertEqual(len(self.actions("mail-request")), 1)
+            self.fill_window("o/typed")
+            self.assertEqual(self.actions("mail-request"), [])
 
     def recency(self, repo, idle, outside=0):
         from factory.oss import health, records
@@ -924,10 +964,11 @@ class NextActions(unittest.TestCase):
         earlier = shiftlock.day_start(self.clock)
         started = self.clock + dt.timedelta(minutes=1)
         self.assertLess(earlier, started)
-        # The deployed values, read from factory.config.json: a steady pulse of three a day, a hard cap (2026-12-15).
-        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_target"], 3)
-        self.assertNotIn("new_prs_per_shift_target", load_config(ROOT)["limits"])
-        self.assertEqual(load_config(ROOT)["limits"]["new_prs_per_day_cap"], 3)
+        # The deployed values, read from factory.config.json: a floor of three a day and no cap (2026-12-22).
+        deployed = load_config(ROOT)["limits"]
+        self.assertEqual(deployed["new_prs_per_day_target"], 3)
+        self.assertNotIn("new_prs_per_day_cap", deployed)
+        self.assertNotIn("new_prs_per_shift_target", deployed)
         # The cap applies whatever its value.
         with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30, "new_prs_per_day_cap": 30}), \
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: started.isoformat()}):
@@ -967,7 +1008,7 @@ class NextActions(unittest.TestCase):
             pending = self.actions()
             report, = [a for a in pending if a["kind"] == "report"]
             self.assertIn("Today (UTC+8) 33 new PRs have been opened toward the day's target of 30", report["why"])
-            self.assertIn("the target is not a ceiling", report["why"])
+            self.assertIn("the target is the day's floor to aim for and not a ceiling", report["why"])
             self.assertNotIn("The limit is reached", report["why"])
             self.assertEqual([a["target"] for a in pending if a["kind"] == "ship"], [nextaction.item_target(ready)])
             self.assertEqual([task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"], ["o/depth"])
@@ -1200,7 +1241,8 @@ class NextActions(unittest.TestCase):
         self.assertEqual(len(self.actions("coordinator-review")), 1)
         self.assertEqual(self.actions("ship"), [])
         self.review(item, coordinator=True)
-        self.assertIn("bin/factory submit", " ".join(self.actions("ship")[0]["commands"]))
+        with patch.object(nextaction.plan, "window_full", return_value="full"):
+            self.assertIn("bin/factory submit", " ".join(self.actions("ship")[0]["commands"]), "a follow-up push is never held")
         item.meta["replies"] = [{"file": "reply.md", "url": row["url"] + "#comment", "at": self.clock.isoformat()}]
         item.save()
         self.assertIsNone(self.wave())

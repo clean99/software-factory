@@ -34,6 +34,7 @@ LEGACY = {
     "unresponsive-repo": "factory.oss.plan.unresponsive and factory.oss.submit.unresponsive: a long record of unanswered PRs pauses a repository",
     "merge-recency": "factory.oss.health.merge_recency and factory.oss.plan.idle_reason: no new PR where no outside contributor's PR merged lately",
     "first-contact": "factory.oss.plan.first_contact and factory.oss.submit.standing: few open PRs until a maintainer has answered one",
+    "repo-window": "factory.oss.plan.window_full and factory.oss.submit.standing: a repository slow to answer holds new PRs until it catches up",
     "missing-lesson": "factory.core.ledger.missing_lessons and factory.oss.submit.preconditions: lessons owed",
     "privacy-scan": "factory.core.privacy.findings and factory.core.privacy_git.scan: outgoing privacy checks",
     "gitleaks": "factory.core.leaks.scan: outgoing secret scan",

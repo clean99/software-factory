@@ -799,6 +799,12 @@ def ship_owner_prose(item, short_id, runner=None):
     ship records the standing approval and runs the release gate, which accepts the owner's prose for this head; a
     bare submit lacks the approval and so always failed (#P1, #P2, 2026-12-20/21). A refused item keeps its prose bound
     to the head and its request pending, so a later contribution shift ships it, or a new reply replaces the prose."""
+    from factory.oss import plan
+    held = plan.window_full(plan.repo_rows(item.meta["repo"]))
+    if held:
+        return {"ok": False, "status": "submit_failed", "step": "window", "reason": held,
+                "reply": (f"[已保存，等待提交 | #{short_id}] 这个仓库还有我们的 PR 没人回复，先不提新的。"
+                          "说明已绑定当前代码版本，等维护者回复后，贡献班次会自动提交，不用再回复。")}
     if runner is None:
         from factory.oss import ship
         runner = ship.run

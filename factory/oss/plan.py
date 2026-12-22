@@ -5,6 +5,7 @@ work ranks in the repos that took it.
 record=True, appends one line to ledger/influence.jsonl. Anything that cannot be checked is
 reported with the reason, never counted as passing.
 """
+import datetime as dt
 import json
 import statistics
 
@@ -219,6 +220,98 @@ def first_contact(rows):
             "wait for a response before opening another")
 
 
+def window_events(rows, at, timeout):
+    """Our PRs in one repository up to `at`: the sorted (time, kind, when the PR opened) events that move its window,
+    the PRs still waiting for a first answer, and when we opened the newest one.
+
+    A close uses last_check when closed_at is absent. An answer whose time was never recorded counts as in time."""
+    def past(value):
+        when = parse_iso(value) if value else None
+        return when if when and when <= at else None
+
+    events, in_flight, newest = [], [], None
+    for r in rows:
+        done = r.get("status") in ledger.DONE
+        end = (r.get("merged_at") or r.get("closed_at") or r.get("last_check")) if done else None
+        opened, ended = past(r.get("submitted_at")), past(end)
+        if not opened or r.get("status") == "abandoned" or (done and not end):
+            continue
+        newest = max(newest or opened, opened)
+        if ended and r["status"] == "merged":
+            events += [(ended, "answered", opened), (ended, "merged", opened)]
+        elif ended:
+            events.append((ended, "closed", opened))
+        first, latest = past(r.get("maintainer_first_answered_at")), past(r.get("maintainer_answered_at"))
+        events += [(when, "answered", opened) for when in (first, latest) if when]
+        undated = maintainer_answered(r) and not (r.get("maintainer_first_answered_at") or r.get("maintainer_answered_at"))
+        if undated:
+            events.append((ended or at, "answered", opened))
+        answered = first or latest or undated
+        waited = min(filter(None, (first, ended)), default=at) - opened
+        if waited >= timeout and (first or not answered):
+            events.append((opened + timeout, "lost", opened))
+        elif not answered and not ended:
+            in_flight.append(r)
+    return sorted(events), in_flight, newest
+
+
+def open_window(rows, at=None):
+    """How many unanswered PRs a repository that has answered us may hold at `at`, by TCP-style congestion control
+    (owner, 2026-12-22); None before its first answer, which first_contact governs, or when no window is configured.
+
+    A PR is in flight until a maintainer answers it, it ends, or repo_window_timeout_days pass, when it counts as lost.
+    The window starts at repo_window_start; a merge adds one, up to repo_window_max; a close without merge halves it,
+    and so do losses, once per timeout. When no maintainer answered anything of ours there since a lost PR opened, the
+    repository is silent: the next PR is a single probe one timeout after our newest PR there, and that wait doubles
+    with each further silent round, up to four timeouts, until a maintainer answers. A close alone is not an answer,
+    since a bot or we may have closed it."""
+    limits, at = CONFIG["limits"], at or now()
+    window, most, days = (limits.get(f"repo_window_{name}") for name in ("start", "max", "timeout_days"))
+    if not (window and most and days):
+        return None
+    timeout = dt.timedelta(days=days)
+    events, in_flight, newest = window_events(rows, at, timeout)
+    if not any(kind == "answered" for _, kind, _ in events):
+        return None
+
+    def new_round(previous, when):
+        return previous is None or when - previous >= timeout
+
+    silent_rounds, last_answer, last_loss, last_silence = 0, None, None, None
+    for when, kind, opened in events:
+        if kind == "answered":
+            last_answer, silent_rounds, last_silence = when, 0, None
+        elif kind == "merged":
+            window = min(most, window + 1)
+        elif kind == "closed":
+            window = (window + 1) // 2
+        else:
+            if new_round(last_loss, when):
+                window, last_loss = (window + 1) // 2, when
+            silent = last_answer is None or last_answer < opened
+            if silent and new_round(last_silence, when):
+                silent_rounds, last_silence = silent_rounds + 1, when
+    retry_at = newest + timeout * min(2 ** (silent_rounds - 1), 4) if silent_rounds else None
+    return {"window": window, "in_flight": in_flight, "retry_at": retry_at}
+
+
+def window_full(rows, at=None):
+    """Why another PR must wait in a repository that is slow to answer the ones already open; None otherwise."""
+    at = at or now()
+    state = open_window(rows, at)
+    if state is None:
+        return None
+    waiting, repo = state["in_flight"], canonical(rows[0].get("repo"))
+    if len(waiting) >= state["window"]:
+        numbers = ", ".join(f"#{r.get('number')}" for r in sorted(waiting, key=lambda r: r["submitted_at"]))
+        return (f"unanswered PRs of ours in {repo} ({numbers}) fill its window of {state['window']}; "
+                f"open another once fewer than {state['window']} wait, and work in other repositories until then")
+    if state["retry_at"] and at < state["retry_at"]:
+        return (f"{repo} let our last PRs time out unanswered; send one probe PR on or after "
+                f"{state['retry_at'].date().isoformat()}, or earlier once a maintainer answers")
+    return None
+
+
 def first_contact_probation_expired(rows, at=None):
     """Why a repository with zero merges and zero maintainer replies has exceeded first-contact probation (2026-12-16)."""
     limits = CONFIG["limits"]
@@ -297,7 +390,7 @@ def lane_standing(repo, rows):
     reasons = [reason for reason in (
         idle_reason(repo, rows, record),
         min_stars_reason(repo, rows, record),
-        first_contact(rows) if rows else None,
+        (first_contact(rows) or window_full(rows)) if rows else None,
     ) if reason]
     return {"reasons": reasons, "merged": sum(1 for r in rows if r.get("status") == "merged"),
             "outside_merges": (record or {}).get("outside_merges_in_window") or 0}

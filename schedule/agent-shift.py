@@ -778,18 +778,20 @@ def launch_status(kind, slot, deadline):
 
 
 def new_pr_plan(started):
-    """The day's new-PR target, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26). It was
-    a target and not a ceiling from 2026-12-03; limits.new_prs_per_day_cap, configured since 2026-12-15 (steady pulse),
-    is a hard ceiling that also stops new value reviews and implementation, so the target is not described as open-ended
-    while a cap is set."""
+    """The day's new-PR target floor, one count shared by every shift of the Asia/Singapore day (owner, 2026-11-26).
+    It was a target and not a ceiling from 2026-12-03; the hard cap of 2026-12-15 was removed on 2026-12-22, so the
+    target is the day's floor to aim for and qualified work keeps shipping after it is reached. An explicitly configured
+    limits.new_prs_per_day_cap is still honored as a hard ceiling that also stops new value reviews and implementation."""
     limits = CONFIG.get("limits", {})
     target, cap = limits.get("new_prs_per_day_target"), limits.get("new_prs_per_day_cap")
     if target is None and cap is None:
         return ""
     goal = (f"the day's target is {target} qualified new PRs in total across all of the day's shifts, counted per "
             "Asia/Singapore calendar day and not per shift" if target is not None else "")
-    if goal and cap is None:
-        goal += "; it is a target and not a ceiling, so qualified work keeps shipping after it is reached"
+    if goal:
+        goal += "; it is the day's floor to aim for"
+        if cap is None:
+            goal += " and not a ceiling, so qualified work keeps shipping after it is reached"
     limit = (f"; a hard cap of {cap} new PRs per day is configured and is a ceiling: once "
              "bin/factory next reports it reached, start no new value review, implementation or other new contribution "
              "and open no new PR until the next day, submit refuses one and built work ships then; review, fixes, "

@@ -730,10 +730,12 @@ def check_pr(r, me, actions):
     kinds = {response_kind(x, mergers) for x in comments + reviews}
     responded = {kind: kind in kinds for kind in ("maintainer", "community", "bot")}
     r["responded"] = responded
-    # When a maintainer last answered, so the unresponsive test compares answer times, not PR creation times.
+    # When a maintainer last answered, so the unresponsive test compares answer times, not PR creation times, and when
+    # one first did, so the repository window knows whether the PR waited out its timeout.
     answers = [x.get("submittedAt") or x.get("createdAt") for x in comments + reviews if response_kind(x, mergers) == "maintainer"]
     answers = [stamp for stamp in answers if stamp]
     r["maintainer_answered_at"] = max(answers, key=parse_iso) if answers else None
+    r["maintainer_first_answered_at"] = min(answers, key=parse_iso) if answers else None
     head = pr.get("headRefOid")
     if head:
         r["head_sha"] = head

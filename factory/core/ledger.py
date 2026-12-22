@@ -8,7 +8,8 @@ from factory.util import CONFIG, iso, parse_iso, path_from_config, read_json, wr
 
 DONE = {"merged", "closed", "abandoned"}
 STATUSES = ("submitted", "in-review", "community-review", "changes-requested", "ci-failing", "awaiting-cla", "silent", "merged", "closed", "abandoned")
-OBSERVED_FIELDS = frozenset({"status", "last_check", "feedback_since", "checks", "responded", "maintainer_answered_at", "merged_at",
+OBSERVED_FIELDS = frozenset({"status", "last_check", "feedback_since", "checks", "responded", "maintainer_answered_at",
+                             "maintainer_first_answered_at", "merged_at",
                              "closed_at", "silent", "cla_state", "head_sha", "inline_pending", "bot_pending", "waiting_on", "mergeable"})
 # The follow-up event log only grows; sealed segments keep every file well under the 2 MiB limit on committed files.
 EVENTS_SEGMENT_BYTES = 1 << 20
@@ -120,7 +121,8 @@ def day_limit(at, rows=None):
     """Today's new-PR count and the day's target, as (count, target); target is None when none is configured.
 
     One count per Asia/Singapore calendar day, shared by every shift and ad hoc submit of that day (owner,
-    2026-11-26). Since 2026-12-03 the target is reported, not enforced: 『SGT每日30是目标不封顶』."""
+    2026-11-26). Since 2026-12-22 the target is the day's floor to aim for, never a ceiling: 『我们不用设置上限，
+    但是可以考虑设置下限，agent能找到越多当然越好』."""
     from factory.core import shiftlock
 
     target = CONFIG.get("limits", {}).get("new_prs_per_day_target")
@@ -129,7 +131,7 @@ def day_limit(at, rows=None):
 
 def day_cap(at, rows=None):
     """Today's new-PR count against the configured hard cap, as (count, cap); cap is None when none is set.
-    The steady pulse of 2026-12-15 configures one, so a shift ends once the day's pulse is met."""
+    No cap is configured since 2026-12-22; setting limits.new_prs_per_day_cap explicitly restores the hard cap."""
     from factory.core import shiftlock
 
     cap = CONFIG.get("limits", {}).get("new_prs_per_day_cap")

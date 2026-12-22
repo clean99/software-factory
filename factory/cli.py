@@ -297,7 +297,9 @@ def cmd_open_issue(a):
     from factory.core import prereview
     item = Item(a.item)
     meta, draft = item.meta, item.file(a.file)
-    held = prereview.block_reason(item, "open-issue", text_file=draft)
+    from factory.oss import plan
+    rows = plan.repo_rows(meta["repo"])
+    held = prereview.block_reason(item, "open-issue", text_file=draft) or plan.first_contact(rows) or plan.window_full(rows)
     if held:
         raise SystemExit(held)
     approval = read_json(item.file(f"approval-{draft.stem}.json"))
