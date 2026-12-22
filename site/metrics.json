@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-22T05:50:48+00:00",
+  "generated_at": "2026-12-22T06:06:31+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-21T23:25:54+00:00",
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 290,
+      "value": 293,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -4867,7 +4867,7 @@
     "shift_summaries": 157,
     "projects": 95,
     "merged_projects": 37,
-    "command_receipts": 17694
+    "command_receipts": 17703
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
