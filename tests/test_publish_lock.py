@@ -110,6 +110,7 @@ class PostShiftRefresh(Isolated):
                        patch.object(agent_shift, "load_schedule", side_effect=lambda *a, **k: self.config),
                        patch.object(agent_shift, "load_config", return_value={"public": {"clone": "public-clone"}}),
                        patch.object(agent_shift, "github_paused_until", return_value=None),
+                       patch.object(agent_shift, "radar_pass", __name__="radar_pass", return_value={"ok": True, "owed": {}}),
                        patch.object(agent_shift, "notify")):
             mocker.start()
             self.addCleanup(mocker.stop)
@@ -185,7 +186,7 @@ class PostShiftRefresh(Isolated):
                 patch.object(agent_shift.time, "sleep", side_effect=[None, EndLoop]):
             with self.assertRaises(EndLoop):
                 agent_shift.daemon()
-        self.assertEqual(submitted, [(0, "execute_claim"), (1, "publish_after")])
+        self.assertEqual(submitted, [(0, "execute_claim"), (2, "radar_pass"), (1, "publish_after")])
         self.assertEqual(len(self.published), 1)
         self.assertTrue(self.summary("auto-daily-2026-12-15-1343")["public_refresh"]["pushed"])
 

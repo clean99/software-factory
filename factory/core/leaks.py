@@ -21,6 +21,8 @@ except ImportError:
 
 
 CONFIG_FILE = pathlib.Path(__file__).with_name("gitleaks.toml")
+# A small scan takes one or two seconds and passed eight on a loaded machine (2026-12-22); an unfinished scan still blocks publishing.
+SCAN_SECONDS = 30
 CACHE_FILE = ROOT / "workspace" / "cache" / "gitleaks-cache.sqlite"
 CACHE_DIR = ROOT / "workspace" / "cache" / "gitleaks-cache.d"
 REPORT_FIELDS = ("Fingerprint", "RuleID", "StartLine")
@@ -216,7 +218,7 @@ def scan(*, text=None, repo=None, revisions=None, item_dir=None, label="text", f
     command = [executable, "stdin"] if text is not None else [executable, "git", str(repo), "--log-opts", revisions]
     command += ["--config", str(CONFIG_FILE), "--gitleaks-ignore-path", os.devnull,
                 "--ignore-gitleaks-allow", "--redact=100", "--no-banner", "--no-color",
-                "--report-format", "json", "--report-path", "-", "--exit-code", "23", "--timeout", "8"]
+                "--report-format", "json", "--report-path", "-", "--exit-code", "23", "--timeout", str(SCAN_SECONDS)]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GITLEAKS_", "GIT_"))}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     try:
@@ -227,7 +229,7 @@ def scan(*, text=None, repo=None, revisions=None, item_dir=None, label="text", f
             rows = copy.deepcopy(reused)
         else:
             result = subprocess.run(command, input=text, text=True, capture_output=True,
-                                    cwd=CONFIG_FILE.parent, env=env, timeout=10)
+                                    cwd=CONFIG_FILE.parent, env=env, timeout=SCAN_SECONDS + 5)
             _reuse["runs"] += 1
             if result.returncode not in (0, 23):
                 return ["gitleaks scan failed; publishing blocked"]

@@ -1,7 +1,7 @@
 # Follow maintainer feedback
 
 ## Goal
-Address current feedback on an open PR and prepare an accurate reply to the right thread.
+Address current feedback on an open PR and prepare a reply to the right thread.
 
 ## Inputs
 Item, PR URL, remote head, live review threads (community too), failing job logs, maintainer decisions.
@@ -13,7 +13,7 @@ Item, PR URL, remote head, live review threads (community too), failing job logs
 4. Read each failing CI job log; compare the same job/version/error on base before classifying it.
 5. Reproduce accepted code findings with factory run.
 6. Archive the prior review to the next review-round<N> file before changing code.
-7. Fix accepted requests on the same branch. For conflicts, merge the PR base into the contribution branch. Rebase only when the repository's contribution rules require it: cite the rule and save the remote SHA before rebasing. After fresh reviews and approval, only the coordinator may publish: `bin/factory push -C <checkout> --item <item> -- --force-with-lease=refs/heads/<branch>:<observed-sha> fork HEAD:refs/heads/<branch>`. If the remote head changed, stop; never use bare --force or an implicit lease.
+7. Fix accepted requests on the same branch. For conflicts, merge the PR base into the contribution branch. Rebase only when the repository's contribution rules require it: cite the rule and save the remote SHA first. After fresh reviews and approval, only the coordinator may publish: `bin/factory push -C <checkout> --item <item> -- --force-with-lease=refs/heads/<branch>:<observed-sha> fork HEAD:refs/heads/<branch>`. If the remote head changed, stop; never use bare --force or an implicit lease.
 8. Add a regression test for the request.
 9. Update required changesets and repository docs.
 10. Run owning CI checks through factory run.
@@ -22,7 +22,7 @@ Item, PR URL, remote head, live review threads (community too), failing job logs
 13. Run `bin/factory redgreen <item>`.
 14. Update validation.md, verify.md and pr.md.
 15. Run `bin/factory slop <item>`.
-16. Draft a one-to-three-sentence reply answering the question, without process notes, argument or over-apology.
+16. Draft a one-to-three-sentence answer, without process notes, argument or over-apology.
 
 ## Produce
 `reply.md` (or next reply-N.md); `follow.json`: {reply_file, reply_to, destination:inline|conversation or per-thread replies:[{file,reply_to,destination}], reply_only, observed_head, requests:[{request, disposition, evidence}], ci:[{job, run, head, version, classification, evidence}]}.
@@ -39,7 +39,7 @@ Archive review.md as review-round<N>.md. Keep validation.md and verify.md; use p
 `bin/factory gate <item> --mode prepare`
 
 ## Time budget
-60 minutes, one round. Write partial findings before expiry; hand redesigns or repeated failures to the coordinator. Reply-only is preparation, not permission to post.
+60 minutes, one round; 25 when a maintainer is waiting. Write partial findings before expiry; hand redesigns or repeated failures to the coordinator. Reply-only is preparation, not permission to post.
 
 ## Never
 Treat a known job name as a CI waiver: external/base failures need current evidence and must not hide new head failures. Preserve CLA as a separate blocker. Merge main or bump a silent PR solely to make checks green. Overwrite someone else's new remote commit or confuse a review ID with an inline comment ID. Skip review because only text changed.

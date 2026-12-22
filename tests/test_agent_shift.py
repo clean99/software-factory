@@ -818,6 +818,8 @@ class Schedule(unittest.TestCase):
                        patch.object(shiftlock, "now", side_effect=lambda: self.now),
                        patch.object(agent_shift, "utcnow", side_effect=lambda: self.now),
                        patch.object(agent_shift, "require_runtime", side_effect=agent_shift.runtime_config),
+                       # The daemon under test must not start a real pass over GitHub.
+                       patch.object(agent_shift, "radar_pass", return_value={"ok": True, "owed": {}}),
                        patch.object(agent_shift, "notify")):
             mocker.start()
             self.addCleanup(mocker.stop)
@@ -1093,6 +1095,8 @@ class Schedule(unittest.TestCase):
 
     def test_grace_is_inclusive_and_old_slots_are_skipped(self):
         for kind, spec in self.config["kinds"].items():
+            if not agent_shift.slot_times(spec):
+                continue  # the radar starts express runs; they have no slot to miss
             slot = agent_shift.slot_at(self.now, spec)
             deadline = slot + dt.timedelta(minutes=spec["grace_minutes"])
             self.assertFalse(agent_shift.missed(slot, spec, deadline))

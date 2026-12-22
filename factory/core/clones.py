@@ -8,7 +8,7 @@ import pathlib
 import re
 import shutil
 
-from factory.core import clean, ledger
+from factory.core import clean, leases, ledger
 from factory.util import CONFIG, CommandError, Item, clone_dir, git, iso, now, path_from_config, read_json, run, write_json
 
 
@@ -448,9 +448,14 @@ def release_idle(active, dry_run=False):
     profile = clone_dir(f"{user}/{user}").resolve()
     uses = _items()
     reports = []
+    # A scout works in a repository's clone before it has an item, so its lease names only the repository.
+    leased = {entry["repo"] for entry in leases.status()["holders"].values() if entry.get("repo")}
+    leased_clones = {clone_dir(repo).name.lower() for repo in leased}
     checkouts = sorted(clean.checkouts(), key=lambda path: (not (path / ".git").is_file(), str(path)))
     for checkout in checkouts:
-        if checkout == profile or any(item.dir in active for item, _ in uses.get(checkout, [])):
+        if checkout == profile or checkout.name.lower() in leased_clones:
+            continue
+        if any(item.dir in active or leases.repo_key(item.meta.get("repo")) in leased for item, _ in uses.get(checkout, [])):
             continue
         reports.append(release(checkout, dry_run=dry_run))
     return {"reports": reports, "bytes": sum(report["bytes"] for report in reports)}

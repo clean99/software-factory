@@ -33,10 +33,11 @@ def current_scope():
 
 
 def state_path():
-    """The lease file of the current scope: the feedback run holds its own lease, so it runs beside a contribution
-    shift; every other scope shares the original lease."""
-    if current_scope() == "feedback":
-        return ROOT / STATE.replace(".json", "-feedback.json")
+    """The lease file of the current scope: the feedback and express runs each hold their own lease, so they run beside
+    a contribution shift; every other scope shares the original lease."""
+    scope = current_scope()
+    if scope in {"feedback", "express"}:
+        return ROOT / STATE.replace(".json", f"-{scope}.json")
     return ROOT / STATE
 
 

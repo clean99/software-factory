@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-22T07:35:36+00:00",
+  "generated_at": "2026-12-22T08:09:10+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-22T07:33:20+00:00",
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 292,
+      "value": 293,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 260,
-        "total": 260
+        "covered": 261,
+        "total": 261
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -4445,11 +4445,10 @@
       "reason": "change-requested",
       "flags": [
         "change-requested",
-        "author-update",
-        "maintainer-repair"
+        "author-update"
       ],
-      "evidence": null,
-      "edit_class": "unclassified"
+      "evidence": "https://github.com/unocss/unocss/commit/3f86aeb7b4094544389edc354d4498a4e7bce4a6",
+      "edit_class": "bot"
     },
     {
       "url": "https://github.com/mantinedev/mantine/pull/9671",
@@ -4506,7 +4505,7 @@
       "opened": "2026-12-22",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4883,7 +4882,7 @@
     "shift_summaries": 158,
     "projects": 95,
     "merged_projects": 37,
-    "command_receipts": 17895
+    "command_receipts": 17931
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

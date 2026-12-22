@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import shutil
 import sys
 import unittest
@@ -284,6 +285,20 @@ class ReleasedLoop(unittest.TestCase):
         self.assertIn(self.item.dir, active)
         self.assertEqual(clones.release_idle(active)["reports"], [])
         self.assertTrue(self.checkout.is_dir())
+
+    def test_checkouts_of_other_runs_are_not_idle(self):
+        self.item.file("review.md").unlink()
+        for scope in ("feedback", "express", "contribution"):
+            with self.subTest(scope=scope), patch.dict(os.environ, {"FACTORY_SCOPE": scope}):
+                self.assertIn(self.item.dir, nextaction.code_items())
+                self.assertEqual(os.environ["FACTORY_SCOPE"], scope)
+        with patch.object(nextaction, "actions", return_value=[]):
+            self.assertNotIn(self.item.dir, nextaction.code_items())
+            with patch.object(nextaction.leases, "status", return_value={"holders": {"feedback-1:x": {"item": str(self.item.dir)}}}):
+                self.assertIn(self.item.dir, nextaction.code_items(), "a live worker holds it")
+        scouting = {"holders": {"express-1:x": {"repo": clones.leases.repo_key(self.item.meta["repo"]), "item": None}}}
+        with patch.object(clones.leases, "status", return_value=scouting):
+            self.assertEqual(clones.release_idle([], dry_run=True)["reports"], [], "its scout has no item yet")
 
     def test_released_coordinator_actions_print_self_restoring_commands(self):
         for kind in ("coordinator-review", "ship", "takeover"):

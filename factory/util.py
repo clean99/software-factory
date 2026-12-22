@@ -296,9 +296,9 @@ def pause_github(reason, resource=None):
 def reserve_until(resource):
     """When contribution work may spend `resource` again because the saved snapshot shows its remaining budget at or
     below `github_reserve[resource]` in factory.config.json; None when it may. The reserve keeps budget for feedback and publication
-    checks: processes with FACTORY_GH_PRIORITY=feedback or publish, or in the feedback scope, may spend it."""
+    checks: processes with FACTORY_GH_PRIORITY=feedback or publish, or in the feedback or express scope, may spend it."""
     reserve = (CONFIG.get("github_reserve") or {}).get(resource)
-    if not reserve or os.environ.get("FACTORY_GH_PRIORITY") in {"feedback", "publish"} or os.environ.get("FACTORY_SCOPE") == "feedback":
+    if not reserve or os.environ.get("FACTORY_GH_PRIORITY") in {"feedback", "publish"} or os.environ.get("FACTORY_SCOPE") in {"feedback", "express"}:
         return None
     snapshot = quota_state().get("snapshot") or {}
     try:

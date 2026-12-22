@@ -21,7 +21,8 @@
       "grace_minutes": 90,
       "drain_minutes": 20,
       "max_segments": 1,
-      "continuation_gap_minutes": 10
+      "continuation_gap_minutes": 10,
+      "event_runs_per_day": 6
     },
     "weekly": {
       "enabled": true,
@@ -39,9 +40,20 @@
       "every_hours": 6,
       "main_model": "opus",
       "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
-      "minutes": 60,
+      "minutes": 90,
       "grace_minutes": 30,
-      "drain_minutes": 10
+      "drain_minutes": 10,
+      "event_runs_per_day": 24
+    },
+    "express": {
+      "enabled": true,
+      "zone": "Asia/Singapore",
+      "main_model": "opus",
+      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "minutes": 150,
+      "grace_minutes": 30,
+      "drain_minutes": 10,
+      "event_runs_per_day": 16
     }
   }
 }

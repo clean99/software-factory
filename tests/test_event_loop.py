@@ -47,7 +47,7 @@ class EventLoopTests(unittest.TestCase):
         with open(self.lock_file, "a+") as holder:
             fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             try:
-                out = EVENT_LOOP.run_tick(skip_feedback=True, skip_publish=True)
+                out = EVENT_LOOP.run_tick(skip_publish=True)
                 self.assertEqual(out, {"ok": True, "skipped": "event-loop-lock-busy"})
             finally:
                 fcntl.flock(holder, fcntl.LOCK_UN)
@@ -80,23 +80,19 @@ class EventLoopTests(unittest.TestCase):
         self.assertIn("stale-worker-lease", keys)
         self.assertTrue(any(k.startswith("oauth-expired-") for k in keys))
 
-    def test_unconfigured_mail_and_triggered_feedback_and_publish(self):
+    def test_unconfigured_mail_and_publish(self):
         sent_alerts = []
-        launched = []
         published = []
         out = EVENT_LOOP.run_tick(
             skip_publish=True,
             logs_dir=self.logs_dir,
             alert_sender=lambda k, t, b: sent_alerts.append((k, t)) or {"ok": True, "sent": False},
             check_systemd=lambda: {"checked": True, "active": True, "state": "active"},
-            feedback_checker=lambda: True,
-            feedback_launcher=lambda cmd: launched.append(cmd) or {"triggered": True, "pid": 1234},
             publish_runner=lambda cmd: published.append(cmd) or {"returncode": 0},
         )
         self.assertTrue(out["ok"])
         self.assertEqual(out["mail"]["configured"], False)
-        self.assertTrue(out["feedback"]["triggered"])
-        self.assertEqual(len(launched), 1)
+        self.assertNotIn("feedback", out, "the scheduler's radar starts feedback runs")
         # Publish ran only if public.clone is configured; test explicit publish helper directly too
         with patch.dict(EVENT_LOOP.CONFIG, {"public": {"clone": str(self.root / "pub")}}):
             p1 = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir, runner=lambda cmd: published.append(cmd) or {"returncode": 0})
@@ -104,12 +100,32 @@ class EventLoopTests(unittest.TestCase):
         self.assertTrue(p1["ran"])
         self.assertEqual(p2["reason"], "unchanged")
 
+    def test_the_public_page_is_published_for_a_new_outcome_and_not_for_a_new_reading(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "ledger").mkdir()
+        row = {"url": "https://github.com/o/r/pull/1", "status": "submitted", "last_check": "2026-12-22T08:00:00+00:00"}
 
-    def test_feedback_checker_handles_null_actions_json(self):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"actions": None}), "")
-        with patch.object(EVENT_LOOP, "run_group", return_value=done):
-            res = EVENT_LOOP.maybe_trigger_feedback(dry_run=True)
-        self.assertEqual(res, {"triggered": False, "reason": "no-feedback-owed"})
+        def digest(**changes):
+            (root / "ledger/prs.json").write_text(json.dumps([{**row, **changes}]))
+            return EVENT_LOOP.compute_publish_digest(self.logs_dir)
+
+        with patch.object(EVENT_LOOP, "ROOT", root):
+            first = digest()
+            self.assertEqual(digest(last_check="2026-12-22T08:04:00+00:00", head_sha="b" * 40), first)
+            seen = digest(checks={"total": 3, "failing": [], "pending": ["build"]})
+            self.assertEqual(digest(checks={"total": 4, "failing": [], "pending": []}), seen)
+            self.assertEqual(len({first, seen, digest(checks={"total": 4, "failing": ["build"]}), digest(responded=True)}), 4)
+            self.assertNotEqual(digest(status="merged", merged_at="2026-12-22T08:05:00+00:00"), first)
+
+    def test_a_radar_that_stopped_or_keeps_failing_is_reported(self):
+        at = EVENT_LOOP.now()
+        old = (at - EVENT_LOOP.RADAR_SILENCE * 2).isoformat()
+        for saved, reported in (({"at": at.isoformat(), "failing_since": None}, False), ({"at": old}, True),
+                                ({"at": at.isoformat(), "failing_since": old, "errors": ["search refused"]}, True)):
+            with self.subTest(saved=saved):
+                (self.logs_dir / "radar.json").write_text(json.dumps(saved))
+                found = EVENT_LOOP.check_health(logs_dir=self.logs_dir, check_systemd=lambda: {"checked": True, "active": True}, at=at)
+                self.assertEqual("radar-silent" in [entry["key"] for entry in found], reported)
 
     def test_slow_subprocesses_fail_the_step_not_the_tick(self):
         import subprocess
@@ -118,11 +134,9 @@ class EventLoopTests(unittest.TestCase):
         with patch.object(EVENT_LOOP, "run_group", side_effect=slow), \
                 patch.dict(EVENT_LOOP.CONFIG, {"public": {"clone": str(self.root / "pub")}}):
             published = EVENT_LOOP.maybe_trigger_publish(logs_dir=self.logs_dir)
-            feedback = EVENT_LOOP.maybe_trigger_feedback()
         self.assertEqual((published["ran"], published["ok"]), (True, False))
         self.assertIn("timed out", published["error"])
         self.assertFalse((self.state_dir / "publish-stamp.json").exists())
-        self.assertEqual(feedback, {"triggered": False, "reason": "next-timeout-60s"})
 
 
     def test_a_publish_past_its_limit_takes_its_scanned_push_with_it(self):

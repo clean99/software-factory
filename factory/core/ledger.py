@@ -9,7 +9,7 @@ from factory.util import CONFIG, iso, parse_iso, path_from_config, read_json, wr
 DONE = {"merged", "closed", "abandoned"}
 STATUSES = ("submitted", "in-review", "community-review", "changes-requested", "ci-failing", "awaiting-cla", "silent", "merged", "closed", "abandoned")
 OBSERVED_FIELDS = frozenset({"status", "last_check", "feedback_since", "checks", "responded", "maintainer_answered_at",
-                             "maintainer_first_answered_at", "merged_at",
+                             "maintainer_first_answered_at", "maintainer_waits", "merged_at",
                              "closed_at", "silent", "cla_state", "head_sha", "inline_pending", "bot_pending", "waiting_on", "mergeable"})
 # The follow-up event log only grows; sealed segments keep every file well under the 2 MiB limit on committed files.
 EVENTS_SEGMENT_BYTES = 1 << 20

@@ -973,7 +973,7 @@ class NextActions(unittest.TestCase):
         with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 30, "new_prs_per_day_cap": 30}), \
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: started.isoformat()}):
             for number in range(1, 31):
-                self.row(number, submitted_at=earlier.isoformat())
+                self.row(number, repo="o/elsewhere", submitted_at=earlier.isoformat())
                 if number not in (10, 29, 30):
                     continue
                 with self.subTest(opened=number):
@@ -1004,7 +1004,7 @@ class NextActions(unittest.TestCase):
                 patch.dict(os.environ, {shiftlock.RUN_STARTED: (self.clock + dt.timedelta(minutes=1)).isoformat()}):
             CONFIG["limits"].pop("new_prs_per_day_cap", None)
             for number in range(1, 34):
-                self.row(number, submitted_at=earlier.isoformat())
+                self.row(number, repo="o/elsewhere", submitted_at=earlier.isoformat())
             pending = self.actions()
             report, = [a for a in pending if a["kind"] == "report"]
             self.assertIn("Today (UTC+8) 33 new PRs have been opened toward the day's target of 30", report["why"])
@@ -1021,7 +1021,7 @@ class NextActions(unittest.TestCase):
         yesterday = shiftlock.day_start(self.clock) - dt.timedelta(minutes=1)
         with patch.dict(CONFIG["limits"], {"new_prs_per_day_target": 10, "new_prs_per_day_cap": 10}):
             for number in range(1, 13):
-                self.row(number, submitted_at=yesterday.isoformat())
+                self.row(number, repo="o/elsewhere", submitted_at=yesterday.isoformat())
             self.assertEqual(len(self.actions("ship")), 1)
             self.assertEqual([task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"], ["o/depth"])
             self.assertEqual(ledger.day_limit(self.clock), (0, 10))

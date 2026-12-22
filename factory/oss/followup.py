@@ -370,7 +370,9 @@ def observe_repository(rows, me, missing, progress):
     return observations, actions, observed_events
 
 
-def run(progress=None):
+def run(progress=None, only=None):
+    """Read our PRs and save what they owe. `only` limits the sweep to those PR URLs (factory/oss/radar.py picks the ones
+    that changed); without it every ledger row is read, which costs most of an hour's GraphQL quota."""
     from factory.util import global_hooks_drift, local_hooks_overrides
 
     _EVENTS.clear()
@@ -389,7 +391,8 @@ def run(progress=None):
     try:
         groups = {}
         for row in rows:
-            groups.setdefault(row["repo"].lower(), []).append(row)
+            if only is None or row["url"] in only:
+                groups.setdefault(row["repo"].lower(), []).append(row)
         missing = {row["url"] for row in ledger.missing_lessons(rows)}
         with ThreadPoolExecutor(max_workers=OBSERVATION_WORKERS) as pool:
             batches = pool.map(lambda group: observe_repository(group, me, missing, progress), groups.values())
@@ -400,7 +403,7 @@ def run(progress=None):
         # A repository can still owe a read after its last active PR has closed.
         from factory.core.nextaction import merger_error, observations as saved_observations
         attempted = {e.get("repo") for e in _EVENTS if merger_error(e) or e["kind"] == "repo-mergers-read"}
-        for entry in saved_observations(False)[0]:
+        for entry in saved_observations(False)[0] if only is None else ():
             if merger_error(entry):
                 repo = entry["url"].removeprefix("https://github.com/")
                 if re.fullmatch(r"[^/]+/[^/]+", repo) and repo not in attempted:
@@ -652,13 +655,12 @@ def watched_issues(item):
     return watched
 
 
-def waiting_issues(runs=None, progress=None):
-    """Issues an item still waits on: our own issues whose PR is not out yet, and other people's issues where we
-    posted a proposal or a later comment. Each watched issue is read once per sweep."""
+def issue_watches(runs=None):
+    """Every issue or discussion an item still waits on, as (order, item.json path, row, posted comment ids or None),
+    and the (order, path, error) of item records that cannot be read."""
     from factory.util import path_from_config, read_json
 
-    me = CONFIG["github_user"].lower()
-    results, groups = [], {}
+    watches, broken = [], []
     root = runs or path_from_config("runs_dir")
     for order, path in enumerate(sorted(root.glob("*/*/item.json"))):
         try:
@@ -666,16 +668,30 @@ def waiting_issues(runs=None, progress=None):
             if not isinstance(item, dict):
                 raise ValueError("item.json must contain an object")
         except (OSError, ValueError) as error:
-            actions = []
-            action(actions, {"item": str(path.parent)}, f"FOLLOWUP ERROR {path.parent}: {' '.join(str(error).split())}", kind="followup-error")
-            results.append((order, actions))
+            broken.append((order, path, error))
             continue
         discussions = discussion_threads(item)
         for (repo, number), posted in watched_issues(item).items():
             row = {"url": f"https://github.com/{repo}/issues/{number}", "repo": repo, "number": number, "item": str(path.parent)}
             if posted is not None and (repo.lower(), number) in discussions:
                 row.update(url=f"https://github.com/{repo}/discussions/{number}", discussion=True)
-            groups.setdefault(repo.lower(), []).append((order, path, row, posted))
+            watches.append((order, path, row, posted))
+    return watches, broken
+
+
+def waiting_issues(runs=None, progress=None, only=None):
+    """Issues an item still waits on: our own issues whose PR is not out yet, and other people's issues where we
+    posted a proposal or a later comment. Each watched issue is read once per sweep; `only` limits it to those URLs."""
+    me = CONFIG["github_user"].lower()
+    results, groups = [], {}
+    watches, broken = issue_watches(runs)
+    for order, path, error in broken:
+        actions = []
+        action(actions, {"item": str(path.parent)}, f"FOLLOWUP ERROR {path.parent}: {' '.join(str(error).split())}", kind="followup-error")
+        results.append((order, actions))
+    for watch in watches:
+        if only is None or watch[2]["url"] in only:
+            groups.setdefault(watch[2]["repo"].lower(), []).append(watch)
     with ThreadPoolExecutor(max_workers=OBSERVATION_WORKERS) as pool:
         for observed, observed_events in pool.map(lambda group: observe_issues(group, me, progress), groups.values()):
             results.extend(observed)
@@ -708,6 +724,32 @@ def waiting_on(r, pr):
     return parties or ["maintainer"]
 
 
+def maintainer_waits(pr, me, mergers):
+    """Each time a maintainer waited on us, as {"at", "answered_at", "asked"}: from their first message to our next
+    comment, inline reply (GitHub lists it as a review) or commit. A bare approval asks for nothing and starts no wait."""
+    mine = CONFIG["git_email"].lower()
+    said = [(c["createdAt"], c, "comment") for c in pr.get("comments") or [] if c.get("createdAt")]
+    said += [(v["submittedAt"], v, v.get("state")) for v in pr.get("reviews") or [] if v.get("submittedAt") and v.get("state") != "PENDING"]
+    timeline = [(c["committedDate"], None) for c in pr.get("commits") or [] if c.get("committedDate")
+                and any((a.get("login") or "").lower() == me or (a.get("email") or "").lower() == mine for a in c.get("authors") or [])]
+    for at, response, state in said:
+        if author_login(response).lower() == me:
+            timeline.append((at, None))
+        elif response_kind(response, mergers) == "maintainer" and state != "APPROVED":
+            timeline.append((at, state))
+    waits, opened = [], None
+    for at, state in sorted(timeline, key=lambda entry: (parse_iso(entry[0]), entry[1] is not None)):
+        if state is None:
+            if opened:
+                waits.append({**opened, "answered_at": at})
+            opened = None
+        elif opened is None:
+            opened = {"at": at, "asked": state == "CHANGES_REQUESTED"}
+        elif state == "CHANGES_REQUESTED":
+            opened["asked"] = True
+    return waits + ([{**opened, "answered_at": None}] if opened else [])
+
+
 def check_pr(r, me, actions):
     checked_at = iso(now())
     pr = gh_json("pr", "view", r["url"], "--json", FIELDS, timeout=GH_READ_TIMEOUT)
@@ -736,6 +778,7 @@ def check_pr(r, me, actions):
     answers = [stamp for stamp in answers if stamp]
     r["maintainer_answered_at"] = max(answers, key=parse_iso) if answers else None
     r["maintainer_first_answered_at"] = min(answers, key=parse_iso) if answers else None
+    r["maintainer_waits"] = maintainer_waits(pr, me, mergers)
     head = pr.get("headRefOid")
     if head:
         r["head_sha"] = head

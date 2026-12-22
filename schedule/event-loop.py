@@ -2,16 +2,14 @@
 """Lightweight 15-minute event loop (0 LLM tokens on idle ticks).
 
 Runs under an exclusive non-blocking file lock (workspace/leases/event-loop.lock)
-and performs four decoupled checks:
+and performs three decoupled checks:
   1. Poll Gmail weekly thread replies via mailbus and apply verified actions.
   2. Watchdog health checks (scheduler service, OAuth expiry, consecutive shift
-     failures, stale worker leases) -> deduplicated email alert on failure.
-  3. Lightweight upstream feedback trigger: when open PRs have new maintainer
-     responses or CI failures and the feedback lock is free, invoke a bounded
-     feedback shift immediately instead of waiting for the next periodic slot.
-  4. Decoupled public snapshot refresh: when ledger/suite inputs changed since
+     failures, stale worker leases, a silent radar) -> deduplicated email alert.
+  3. Decoupled public snapshot refresh: when ledger/suite inputs changed since
      the last publish stamp, invoke `bin/factory public publish` under its own
      publish.lock without touching shift active.lock.
+New feedback and new issues are the scheduler's radar (schedule/agent-shift.py), not this loop's.
 """
 import argparse
 import contextlib
@@ -27,7 +25,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Each bounded step runs in its own process group; the limit ends the step and every process it started.
 PUBLISH_TIMEOUT = 600
-FEEDBACK_CHECK_TIMEOUT = 60
+# The scheduler writes radar.json after every pass, minutes apart; this much silence means nobody is watching.
+RADAR_SILENCE = dt.timedelta(minutes=45)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -39,6 +38,15 @@ STAMP_FILES = (
     "ledger/pr-history.json",
     "ledger/pr-outcomes.json",
 )
+
+
+PUBLIC_FIELDS = ("url", "title", "status", "responded", "submitted_at", "merged_at", "closed_at")
+
+
+def checks_seen(row):
+    """What the page counts of a PR's CI: whether it was observed, and whether it failed."""
+    checks = row.get("checks") if isinstance(row.get("checks"), dict) else {}
+    return bool(checks.get("total")), bool(checks.get("failing"))
 
 
 def lock_path():
@@ -86,6 +94,10 @@ def check_systemd_unit(unit="software-factory-scheduler.service"):
         return {"checked": True, "active": proc.returncode == 0 and state == "active", "state": state}
     except (OSError, subprocess.TimeoutExpired) as error:
         return {"checked": False, "active": True, "error": str(error)}
+
+
+def folder_of(logs_dir):
+    return pathlib.Path(logs_dir) if logs_dir else shift_logs_dir()
 
 
 def recent_shift_summaries(logs_dir=None, limit=5):
@@ -160,16 +172,34 @@ def check_health(*, logs_dir=None, check_systemd=None, at=None):
             "body": "过期租约：\n- " + "\n- ".join(stale),
         })
 
+    radar = read_json(folder_of(logs_dir) / "radar.json", {})
+    failing = isinstance(radar, dict) and radar.get("failing_since")
+    seen = radar.get("at") if isinstance(radar, dict) else None
+    if seen and (when - parse_iso(seen) > RADAR_SILENCE or (failing and when - parse_iso(failing) > RADAR_SILENCE)):
+        incidents.append({
+            "key": "radar-silent",
+            "title": "雷达没有在扫描 GitHub",
+            "body": f"最近一次扫描 {seen}，连续失败自 {failing or '无'}：{'; '.join(radar.get('errors') or [])[:400] or '没有报错'}。"
+                    "新 issue 和维护者消息现在只能等定时班处理。",
+        })
+
     return incidents
 
 
 def compute_publish_digest(logs_dir=None):
+    """Changes when the public page would. The radar rewrites the ledger every few minutes with read times and CI
+    states, so its rows count by their public outcome and not by the file's time."""
     h = hashlib.sha256()
     for rel in STAMP_FILES:
         path = ROOT / rel
-        if path.is_file():
-            st = path.stat()
-            h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+        if not path.is_file():
+            continue
+        if rel == "ledger/prs.json":
+            rows = read_json(path, [])
+            h.update(json.dumps([[*(row.get(field) for field in PUBLIC_FIELDS), *checks_seen(row)] for row in rows]).encode())
+            continue
+        st = path.stat()
+        h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode())
     suite = (pathlib.Path(logs_dir) if logs_dir else shift_logs_dir()) / "suite.json"
     if suite.is_file():
         st = suite.stat()
@@ -211,43 +241,9 @@ def maybe_trigger_publish(*, logs_dir=None, dry_run=False, runner=None):
     return {"ran": True, "ok": False, "returncode": res.get("returncode"), "error": res.get("stderr") or res.get("stdout")}
 
 
-def maybe_trigger_feedback(*, dry_run=False, checker=None, launcher=None):
-    if mailbus.is_paused():
-        return {"triggered": False, "reason": "factory-paused"}
-    if checker is not None:
-        owed = checker()
-    else:
-        # Lightweight check against saved nextaction queue for feedback scope (zero LLM calls).
-        try:
-            proc = run_group([sys.executable, str(ROOT / "bin/factory"), "next", "--scope", "feedback", "--json"],
-                             timeout=FEEDBACK_CHECK_TIMEOUT, cwd=ROOT)
-        except subprocess.TimeoutExpired:
-            return {"triggered": False, "reason": "next-timeout-60s"}
-        if proc.returncode != 0:
-            return {"triggered": False, "reason": f"next-exit-{proc.returncode}"}
-        try:
-            data = json.loads(proc.stdout or "{}")
-            actions = (data.get("actions") or []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-        except ValueError:
-            actions = []
-        actionable = [a for a in actions if isinstance(a, dict) and a.get("kind") not in {"report", "idle", "commit", "push"}]
-        owed = len(actionable) > 0
-
-    if not owed:
-        return {"triggered": False, "reason": "no-feedback-owed"}
-    if dry_run:
-        return {"triggered": False, "reason": "dry-run", "would_trigger": True}
-
-    cmd = [sys.executable, str(ROOT / "schedule/agent-shift.py"), "run", "feedback"]
-    if launcher is not None:
-        return launcher(cmd)
-    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return {"triggered": True, "pid": proc.pid}
-
-
-def run_tick(*, dry_run=False, skip_feedback=False, skip_publish=False, logs_dir=None,
+def run_tick(*, dry_run=False, skip_publish=False, logs_dir=None,
              mail_poller=None, alert_sender=None, check_systemd=None,
-             feedback_checker=None, feedback_launcher=None, publish_runner=None):
+             publish_runner=None):
     with exclusive_lock() as acquired:
         if not acquired:
             return {"ok": True, "skipped": "event-loop-lock-busy"}
@@ -293,11 +289,6 @@ def run_tick(*, dry_run=False, skip_feedback=False, skip_publish=False, logs_dir
                         alerts.append({"key": key, "ok": False, "error": str(error)})
         result["alerts"] = alerts
 
-        if not skip_feedback:
-            result["feedback"] = maybe_trigger_feedback(
-                dry_run=dry_run, checker=feedback_checker, launcher=feedback_launcher
-            )
-
         if not skip_publish:
             pub = maybe_trigger_publish(logs_dir=logs_dir, dry_run=dry_run, runner=publish_runner)
             result["publish"] = pub
@@ -313,10 +304,9 @@ def run_tick(*, dry_run=False, skip_feedback=False, skip_publish=False, logs_dir
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Lightweight 15-minute OSS factory event loop")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--skip-feedback", action="store_true")
     parser.add_argument("--skip-publish", action="store_true")
     args = parser.parse_args(argv)
-    out = run_tick(dry_run=args.dry_run, skip_feedback=args.skip_feedback, skip_publish=args.skip_publish)
+    out = run_tick(dry_run=args.dry_run, skip_publish=args.skip_publish)
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if out.get("ok") else 1
 

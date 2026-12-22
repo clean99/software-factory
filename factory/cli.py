@@ -148,7 +148,7 @@ def cmd_park(a):
 
 
 def cmd_new(a):
-    from factory.oss import policy, qualify
+    from factory.oss import policy, qualify, radar
 
     if "#" in normalize_ref(a.ref):
         repo, num = split_ref(a.ref)
@@ -175,7 +175,7 @@ def cmd_new(a):
     meta = {
         "line": "oss", "repo": repo, "issue": num, "slug": a.slug, "branch": branch, "base": base,
         "clone": str(clone), "kind": a.kind, "lane": a.lane, "implementer": a.implementer, "status": "preparing",
-        "created_at": iso(), "test_cmd": None, "test_cwd": ".", "test_files": [], "keywords": [],
+        "created_at": iso(), "discovered_at": (num and radar.discovered_at(repo, num)) or iso(), "test_cmd": None, "test_cwd": ".", "test_files": [], "keywords": [],
         "no_test_reason": None, "comment_justification": None, "allow_lockfile": False, "title_pattern": None,
         "ai_disclosure": None, "ai_disclosure_lines": [], "precondition_met": None,
         "target": target, "schema": 2, "required_checks": [], "tags": [],
@@ -341,7 +341,7 @@ def cmd_open_issue(a):
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
             f.write(body + "\n")
         url = run(["gh", "issue", "create", "-R", meta["repo"], "--title", title, "--body-file", f.name]).stdout.strip().splitlines()[-1]
-    meta.update(tracking_issue=url, status="awaiting-maintainer")
+    meta.update(tracking_issue=url, tracking_issue_at=iso(), status="awaiting-maintainer")
     if not meta.get("issue"):
         meta.update(issue=int(url.rstrip("/").rsplit("/", 1)[1]), target="issue", precondition_met=url)
     pr = item.file("pr.md")
@@ -913,6 +913,10 @@ def main(argv=None):
     mailbus.register(sub)
     prereview.register(sub)
     outcomes.register(sub)
+    from factory.oss import radar, slo
+
+    radar.register(sub)
+    slo.register(sub)
 
     a = p.parse_args(argv)
     try:
