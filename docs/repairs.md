@@ -186,7 +186,7 @@ Any other `kind` is refused. A docs-only item has no `redgreen.json` command, so
 
 A change whose regression fails without it and passes with it is finished work, and every day it lies here somebody else may send the same fix. `bin/factory park` refuses such an item unless `--waits-for` names the owner, a maintainer, an upstream change or a defect in it. Everything else has a way on:
 
-1. A check that cannot run on this machine (no container runtime, no such browser or operating system), that needs a person's consent, or that fails the same way on the untouched base: take it out of `required_checks`, run the closest part that does work here, and name in `validation.md` what was left to the upstream CI and why, with the failing receipt from the base. Never say that it passed.
+1. A check that cannot run on this machine (no container runtime, no such browser or operating system), that needs a person's consent, that takes more than ten minutes or belongs to a package the change does not touch, or that fails the same way on the untouched base: take it out of `required_checks`, run the closest part that does work here, and name in `validation.md` what was left to the upstream CI and why, with the failing receipt from the base. Never say that it passed.
 2. A review that is only fix-needed because a rerun failed for a reason outside the change (a rate limit, a removed worktree, leftover files): repair the cause, then `bin/factory review round --item <item>` and a fresh independent and coordinator review with fresh receipts. The archived round keeps the failed ones.
 3. An old base: rebase, run the required checks once at the new head, review the difference. Read first whether the issue is still open and nobody else has a PR.
 

@@ -290,6 +290,32 @@ class Body(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 self.render(source=source, path=".github/PULL_REQUEST_TEMPLATE.md")
 
+    def test_yes_no_choice_ticks_yes_and_ignores_issue_forms(self):
+        no = "- [ ] No, LLM/AI coding assistants were not involved"
+        yes = "- [ ] Yes, LLM/AI coding assistants were involved in creating the C code or other included content"
+        flags, formats = policy.automation_rules({
+            ".github/PULL_REQUEST_TEMPLATE.md": f"#### LLM/AI Coding Assistants\n<!-- Tick exactly one. -->\n{no}\n{yes}\n",
+            ".github/ISSUE_TEMPLATE/bug_report.md": "- [ ] LLM/AI Assistants were involved in discovery, analysis or submission of the issue\n"})
+        self.assertEqual(len(formats), 3)
+        scanned = {"flags": flags, "disclosure_formats": formats}
+        body = disclosure.new_pr_body(f"Fixes #7\n\n{no}\n{yes}\n", scanned, at=DATE)
+        self.assertEqual(body, f"Fixes #7\n\n{no}\n{yes.replace('[ ]', '[x]')}\n")
+        self.assertNotIn("Prepared by", body)
+        self.assertEqual(disclosure.new_pr_body(body, scanned, at=DATE), body)
+        with self.assertRaisesRegex(ValueError, "negative answer"):
+            disclosure.new_pr_body(body.replace("- [ ] No,", "- [x] No,"), scanned, at=DATE)
+
+    def test_choice_needs_an_adjacent_generic_yes(self):
+        no = "- [ ] No, LLM/AI coding assistants were not involved"
+        for template in (f"{no}\n\nOther text\n\n- [ ] Yes, LLM/AI coding assistants were involved in creating the code",
+                         f"{no}\n- [ ] Yes, I used AI only to write tests.",
+                         f"{no}\n- [ ] Yes, AI wrote it and I reviewed it personally."):
+            with self.subTest(template=template), self.assertRaises(ValueError):
+                self.render(source=template, path=".github/PULL_REQUEST_TEMPLATE.md")
+        issue_only = rules("- [ ] LLM/AI Assistants were involved in discovery, analysis or submission of the issue",
+                           ".github/ISSUE_TEMPLATE/bug_report.md")
+        self.assertEqual(disclosure.new_pr_body("Fixes #7\n", issue_only, at=DATE), "Fixes #7\n")
+
     def test_forbidden_example_is_not_a_literal_disclosure(self):
         source = 'Disclose the AI tool in this section; do not just write "AI used".'
         scanned = rules(source)

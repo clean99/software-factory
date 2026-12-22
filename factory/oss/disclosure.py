@@ -16,12 +16,46 @@ GENERIC_USE = re.compile(
     r"|(?:this (?:contribution|pull request|PR|change) (?:was |is )?)?"
     r"(?:generated|prepared|assisted) (?:with|by) (?:AI|an? LLM)"
     r"|this (?:contribution|pull request|PR|change) (?:includes|contains) AI[- ](?:generated|assisted) (?:code|content|changes)"
+    r"|(?:LLM/AI|AI/LLM|AI|LLM)(?: coding)? (?:assistants?|tools?) (?:were|was) involved in creating"
+    r" (?:the )?(?:[\w+#]+ )?code(?: or other (?:included )?content)?"
     r"|AI (?:used|assisted)|AI[- ](?:generated|assisted)", re.I)
+CHOICE = re.compile(r"[-*] \[[ xX]\] (Yes|No), (.+)")
+NOT_FORM = re.compile(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/")
 
 
 def generic_attestation(text):
     statement = re.sub(r"^[-*] \[[ xX]\] ", "", text).strip("_*. ")
     return bool(GENERIC_USE.fullmatch(statement))
+
+
+def pr_formats(formats):
+    """The formats that govern a PR body, and the checkbox lines it must leave unticked.
+
+    Issue and discussion forms do not govern PR bodies. Adjacent template lines
+    "Yes, <generic AI use>" and "No, ... not ..." are one choice: the Yes line is
+    ticked, its statement without "Yes, " is what gets attested, and the No line
+    must stay unticked. A negative checkbox outside such a pair stays, so it still refuses."""
+    formats = [spec for spec in formats if not NOT_FORM.search(spec.get("source", ""))]
+
+    def choice(spec):
+        path, _, line = spec.get("source", "").rpartition(":")
+        match = CHOICE.fullmatch(spec["text"]) if spec["kind"] == "checkbox" and line.isdigit() else None
+        return (match[1].lower(), match[2].strip("_*. "), path, int(line)) if match else None
+
+    kept, unticked = list(formats), []
+    for no in formats:
+        answer = choice(no)
+        if not answer or answer[0] != "no" or not re.search(r"\bnot\b", answer[1], re.I):
+            continue
+        for index, yes in enumerate(kept):
+            other = choice(yes)
+            if (other and other[0] == "yes" and other[2] == answer[2] and abs(other[3] - answer[3]) == 1
+                    and GENERIC_USE.fullmatch(other[1])):
+                kept[index] = dict(yes, statement=other[1])
+                kept.remove(no)
+                unticked.append(no["text"])
+                break
+    return kept, unticked
 
 
 def existing_pr_body(body, rules, created_at, *, provenance=None):
@@ -107,12 +141,16 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
     blocked = policy.blockers(rules)
     if blocked:
         raise ValueError("automation policy blocks submission: " + "; ".join(blocked))
-    formats = rules.get("disclosure_formats", [])
     flags = rules.get("flags", {})
-    resolved = {spec.get("rule") for spec in formats}
+    resolved = {spec.get("rule") for spec in rules.get("disclosure_formats", [])}
     unresolved = [rule for rule in flags.get("ai_disclosure_format", []) if rule not in resolved]
     if unresolved:
         raise ValueError("unsupported disclosure format; read the quoted rule: " + "; ".join(unresolved))
+    formats, unticked = pr_formats(rules.get("disclosure_formats", []))
+    for text in unticked:
+        pattern = re.escape(text).replace(r"\[\ \]", r"\[[xX]\]")
+        if re.search("(?m)^" + pattern + "$", body):
+            raise ValueError("the PR text ticks the negative answer of a disclosure choice: " + text)
     if not formats:
         if not policy.disclosure_required(rules):
             return without_default_line(body)
@@ -123,7 +161,7 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
         raise ValueError("disclosure format requires a human attestation: " +
                          "; ".join(spec["text"] for spec in formats))
     for spec in formats:
-        if spec["kind"] in {"checkbox", "literal"} and not generic_attestation(spec["text"]):
+        if spec["kind"] in {"checkbox", "literal"} and not generic_attestation(spec.get("statement", spec["text"])):
             raise ValueError("unsupported disclosure attestation; provenance cannot establish this statement: " + spec["text"])
         if spec["kind"] == "section" and not policy.SECTION.fullmatch(spec["text"]):
             raise ValueError("unsupported disclosure format: " + spec["text"])

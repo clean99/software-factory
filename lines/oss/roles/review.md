@@ -12,7 +12,7 @@ Item, live threads, diff/tests, demand/validation, verify.md/pr.md, issue/reply 
 3. Probe the weakest entry at base and head, not a familiar-probe shortcut.
 4. Create a detached merge-base worktree outside factory; install dependencies there.
 5. `bin/factory run --item "$item" --cwd "$clone" -- <command>`: same proof at both revisions; base uses its worktree cwd plus `--expect-fail` before `--`. Bind head receipts to classes.
-6. Match required_checks to CI/toolchain matrix; include exact redgreen.json command/cwd unless no_test_reason or a docs-only exemption applies. Receipts don't prove completeness.
+6. Match required_checks to the CI/toolchain matrix of the touched packages; include exact redgreen.json command/cwd unless no_test_reason or a docs-only exemption applies. Receipts don't prove completeness.
 7. Check pr.md per craft pr-text, issue/reply accuracy, checkboxes. Collisions: `bin/factory qualify <target>`.
 8. Keep proof inputs in item; remove only your base worktree. Distinguish regressions/spec misses from pre-existing gaps not worsened here.
 9. Docs-only exemption: `docs/repairs.md` "Docs-only change"; rerun adjudication kinds env, base-flaky, workspace-hygiene: "Failed rerun not caused by the change".

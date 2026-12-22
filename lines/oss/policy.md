@@ -53,6 +53,7 @@ Rules in force as of 2026-12-15. [Decisions](decisions.md) preserves the dated s
 
 ## Review
 
+- Run here the regression and the lint, type checks, build and tests of the packages a change touches. The suites of other packages, and any suite of more than ten minutes, are left to the upstream CI the same way as below; run the part of a long suite that covers the change (2026-12-23).
 - A required check that cannot run on the factory's machine (it has no container runtime, browser or operating system for it), that needs a person's consent, or that fails the same way on the untouched base does not hold a change back: leave it to the upstream CI, name it with that evidence in `validation.md`, and never claim that it passed (2026-12-23).
 - Park a finished change only when it waits for the owner, a maintainer or an upstream change, or has a defect. A failed rerun, a rate limit, a removed worktree or an old base gets a fresh review round instead (2026-12-23).
 - Complete repository-required lint, formatting, typechecks, builds and tests and prove the regression fails without the fix; a declaration that tests passed is not evidence (2026-10-24).
