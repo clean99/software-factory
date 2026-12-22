@@ -1,19 +1,19 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-22T07:25:34+00:00",
+  "generated_at": "2026-12-22T07:35:36+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-21T23:25:54+00:00",
+    "as_of": "2026-12-22T07:33:20+00:00",
     "as_of_local_date": "2026-12-22",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-21T23:25:54+00:00",
+      "checked_at": "2026-12-22T07:33:20+00:00",
       "error": null
     },
     "today": {
       "date": "2026-12-22",
-      "opened": 3,
-      "merged": 0,
+      "opened": 4,
+      "merged": 1,
       "closed_unmerged": 0,
       "partial": true
     },
@@ -182,15 +182,15 @@
       },
       {
         "date": "2026-12-22",
-        "opened": 3,
-        "merged": 0,
+        "opened": 4,
+        "merged": 1,
         "closed_unmerged": 0
       }
     ],
     "window_days": 28,
     "totals": {
-      "opened": 271,
-      "merged": 143,
+      "opened": 272,
+      "merged": 144,
       "closed_unmerged": 17,
       "open": 111,
       "first_opened_local_date": "2026-10-25",
@@ -207,8 +207,8 @@
     "reopened": 5,
     "reconciliation": {
       "ok": true,
-      "opened": 271,
-      "outcomes": 271,
+      "opened": 272,
+      "outcomes": 272,
       "difference": 0,
       "unclassified": 0,
       "invalid_replacements": 0,
@@ -351,7 +351,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 271,
+        "covered": 272,
         "total": 272
       },
       "reason": null,
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 271,
+        "covered": 272,
         "total": 272
       },
       "reason": null,
@@ -383,13 +383,13 @@
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 271,
+        "covered": 272,
         "total": 272
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
       "samples": 15,
-      "requests": 15
+      "requests": 16
     },
     "median_lead_hours": {
       "label": "Median candidate-to-PR lead time",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 157
+        "total": 158
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 4703.0,
+      "value": 4814.6,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 130,
-        "total": 157
+        "covered": 131,
+        "total": 158
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 16920,
+      "value": 17062,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 130,
-        "total": 157
+        "covered": 131,
+        "total": 158
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.452,
+      "value": 0.456,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 157,
-        "total": 157
+        "covered": 158,
+        "total": 158
       },
       "reason": null,
       "note": null,
-      "numerator": 71,
-      "denominator": 157,
+      "numerator": 72,
+      "denominator": 158,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -960,7 +960,7 @@
         "cohort_no_rework": 0,
         "cohort_closed": 0,
         "cohort_open": 5,
-        "history_covered": 4,
+        "history_covered": 5,
         "history_total": 5,
         "large_or_proposal_count": 0,
         "weekly_merge_share": 0.0,
@@ -4441,11 +4441,15 @@
       "number": 5598,
       "opened": "2026-12-20",
       "in_cohort": false,
-      "bucket": "merged_unverified",
-      "reason": null,
-      "flags": [],
+      "bucket": "merged_reworked",
+      "reason": "change-requested",
+      "flags": [
+        "change-requested",
+        "author-update",
+        "maintainer-repair"
+      ],
       "evidence": null,
-      "edit_class": null
+      "edit_class": "unclassified"
     },
     {
       "url": "https://github.com/mantinedev/mantine/pull/9671",
@@ -4734,9 +4738,9 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-21T23:25:54+00:00",
-    "github": 271,
-    "ledger": 271,
+    "checked_at": "2026-12-22T07:33:20+00:00",
+    "github": 272,
+    "ledger": 272,
     "github_only": 0,
     "ledger_only": 0
   },
@@ -4876,7 +4880,7 @@
   "population": {
     "prs": 272,
     "items": 577,
-    "shift_summaries": 157,
+    "shift_summaries": 158,
     "projects": 95,
     "merged_projects": 37,
     "command_receipts": 17895
