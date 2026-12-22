@@ -68,6 +68,15 @@ class Park(Workspace):
                 self.assertIn(status, str(code))
                 self.assertEqual(self.meta()["status"], status)
 
+    def test_a_finished_change_is_parked_only_for_something_outside_the_factory(self):
+        """2026-12-22: eight finished fixes lay blocked on a rate limit, a removed worktree or a missing Docker."""
+        write_json(self.dir / "redgreen.json", {"red_exit": 1, "green_exit": 0})
+        code, _ = self.call("park", str(self.dir), "--reason", self.REASON, "--blocked")
+        self.assertIn("--waits-for", str(code))
+        self.assertEqual(self.meta()["status"], "ready")
+        self.assertEqual(self.call("park", str(self.dir), "--reason", self.REASON, "--blocked", "--waits-for", "maintainer")[0], 0)
+        self.assertEqual((self.meta()["status"], self.meta()["waits_for"]), ("blocked", "maintainer"))
+
     def test_actions_name_the_command(self):
         with patch.object(nextaction, "item_target", return_value="runs/2026-01-01/fix"):
             text = nextaction.parking(Item(self.dir))

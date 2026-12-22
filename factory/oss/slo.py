@@ -16,7 +16,7 @@ from factory.core import leases, ledger
 from factory.core.metrics import ACTIVITY_ZONE
 from factory.core.repos import canonical
 from factory.oss import lanes, plan, radar
-from factory.util import CONFIG, Item, iso, now, parse_iso, path_from_config, read_json
+from factory.util import CONFIG, ROOT, Item, iso, now, parse_iso, path_from_config, read_json
 
 SINCE = "2026-12-22T08:00:00+00:00"
 GO_AHEAD = {"issue-confirmed", "proposal-maintainer-reply"}  # event kinds, as followup.py saves them
@@ -24,6 +24,10 @@ GO_AHEAD = {"issue-confirmed", "proposal-maintainer-reply"}  # event kinds, as f
 
 def _hours(start, end):
     return round((end - start).total_seconds() / 3600, 2)
+
+
+def _minutes(start, end):
+    return round((end - start).total_seconds() / 60, 1)
 
 
 def go_aheads():
@@ -95,47 +99,129 @@ def never_scouted(since, at):
 
 
 def feedback_runs(directory):
-    """When each feedback run reached a session."""
+    """When each feedback run reached a session, and which thread it was for (None for a general run)."""
+    from factory.core import nextaction
+
     starts = []
     for path in (directory / "runs").glob("feedback-*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if record.get("started_at"):
-            starts.append(parse_iso(record["started_at"]))
+        if not isinstance(record, dict) or not record.get("started_at"):
+            continue
+        issue = record.get("issue") or None
+        name = nextaction.session_run_name(issue, record.get("run_key"), "feedback") if record.get("run_key") else None
+        starts.append({"at": parse_iso(record["started_at"]), "issue": issue, "name": name})
     return starts
 
 
-def feedback_workers():
-    """{repository: when a feedback run put a worker on it}."""
-    found = {}
+def feedback_workers(runs):
+    """When a feedback run put a worker on a repository, and which thread it belonged to (None for a general run)."""
+    issues = {run["name"]: run["issue"] for run in runs if run["name"]}
+    found = []
     for line in ledger.event_lines(leases.events_path()):
         if '"lease"' in line and '"feedback-' in line:
             entry = json.loads(line)
-            if entry.get("event") == "lease" and entry.get("repo"):
-                found.setdefault(entry["repo"], []).append(parse_iso(entry["at"]))
+            if entry.get("event") == "lease" and entry.get("repo") and entry.get("at"):
+                run = str(entry.get("holder") or "").split(":", 1)[0]
+                found.append({"repo": entry["repo"], "at": parse_iso(entry["at"]), "issue": issues.get(run)})
     return found
 
 
+def _name(url):
+    key = radar.thread_key(url)
+    return f"{key[0]}#{key[1]}" if key else url
+
+
 def messages(since, at, directory):
-    """Every time a maintainer waited on us since `since`: hours to pickup and to our answer."""
-    starts, workers, found = feedback_runs(directory), feedback_workers(), []
+    """Every time a maintainer waited on us since `since`: hours to pickup and to our answer. A session or worker counts
+    for a thread only when it is that thread's, or a general run's (2026-12-22)."""
+    runs = feedback_runs(directory)
+    all_workers, found = feedback_workers(runs), []
     for row in ledger.load():
+        name, repo = _name(row["url"]), canonical(row["repo"]).lower()
+        starts = [run["at"] for run in runs if run["issue"] is None or run["issue"] == name]
+        workers = [worker["at"] for worker in all_workers if worker["repo"] == repo and (worker["issue"] is None or worker["issue"] == name)]
         for wait in row.get("maintainer_waits") or []:
             said = parse_iso(wait["at"])
             if said < since:
                 continue
             answer = parse_iso(wait["answered_at"]) if wait.get("answered_at") else None
-            # Picked up when a feedback run started after the message, put a worker on the repository, or answered. A run
+            # Picked up when a feedback run for this thread started after the message, put a worker on it, or answered. A run
             # that was merely active proves nothing.
-            seen = [moment for moment in (*starts, *workers.get(canonical(row["repo"]).lower(), []), answer) if moment and moment >= said]
+            seen = [moment for moment in (*starts, *workers, answer) if moment and moment >= said]
             began = min(seen, default=None)
-            found.append({"pr": row["url"], "at": wait["at"], "asked": bool(wait.get("asked")),
+            found.append({"pr": row["url"], "name": name, "at": wait["at"], "asked": bool(wait.get("asked")),
                           "pickup_minutes": round(_hours(said, began) * 60) if began else None,
                           "answer_hours": _hours(said, answer or at), "answered": answer is not None,
                           "owner_text": lanes.prose_mode(row["repo"]) == "email-hitl"})
     return found
+
+
+def chosen_waits(since, at):
+    """Chosen issues seen since `since`: how long from triage until the first worker lease on the issue's fresh task or
+    item (2026-12-22). A lease taken before triage counts as no wait; an issue somebody else took, or whose item is
+    closed, is not still waiting."""
+    from factory.core import nextaction
+
+    runs = path_from_config("runs_dir").resolve()
+    item_issues, inactive = {}, set()
+    for path in runs.glob("*/*/item.json"):
+        try:
+            meta = read_json(path)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or not meta.get("repo"):
+            continue
+        key = nextaction.issue_key(meta)
+        if key is None:
+            continue
+        item_issues[str(path.parent.resolve())] = key
+        item_issues[f"{path.parent.parent.name}/{path.parent.name}"] = key
+        if meta.get("status") in plan.INACTIVE:
+            inactive.add(key)
+    first = {}
+    for event in leases.read_events():
+        if event.get("event") != "lease" or not isinstance(event.get("holder"), str) or not event.get("at"):
+            continue
+        try:
+            moment = parse_iso(event["at"])
+        except (TypeError, ValueError):
+            continue
+        tail = event["holder"].rsplit(":", 1)[-1]
+        key = tail if tail.startswith("fresh-") else None
+        item = event.get("item")
+        if key is None and isinstance(item, str) and item:
+            path = pathlib.Path(item)
+            resolved = (path if path.is_absolute() else ROOT / path).resolve()
+            key = item_issues.get(str(resolved))
+            if key is None and len(path.parts) >= 2:
+                key = item_issues.get("/".join(path.parts[-2:]))
+        if key is not None and (key not in first or moment < first[key]):
+            first[key] = moment
+    waited, waiting = [], []
+    for entry in radar.load_state().get("fresh") or []:
+        key = entry.get("key")
+        if entry.get("status") != "go" or not key or not entry.get("triaged_at") or not entry.get("seen_at"):
+            continue
+        try:
+            seen, triaged = parse_iso(entry["seen_at"]), parse_iso(entry["triaged_at"])
+        except (TypeError, ValueError):
+            continue
+        if seen < since:
+            continue
+        repo, number = entry.get("repo"), entry.get("number")
+        issue = (canonical(repo).lower(), int(number)) if repo and str(number or "").isdigit() else None
+        moment = min((m for k, m in first.items() if k == key or (issue is not None and k == issue)), default=None)
+        row = {"key": key, "url": entry.get("url")}
+        if moment is None:
+            if entry.get("taken") or (issue is not None and issue in inactive):
+                continue
+            waiting.append({**row, "waiting_minutes": _minutes(triaged, at)})
+        else:
+            waited.append({**row, "minutes": max(0.0, _minutes(triaged, moment)), "first_worker_at": iso(moment)})
+    return waited, waiting
 
 
 def report(since=None, at=None, directory=None):
@@ -143,6 +229,8 @@ def report(since=None, at=None, directory=None):
     directory = pathlib.Path(directory or os.environ.get("FACTORY_SHIFT_LOGS") or path_from_config("repos_dir").parent / "shift-logs")
     done, late = pull_requests(since, at)
     waits = messages(since, at, directory)
+    first_workers, waiting_workers = chosen_waits(since, at)
+    first_minutes = [entry["minutes"] for entry in first_workers]
     ours = [entry for entry in done if not entry["owner_text"]]
     # Every message counts for the pickup. Whether an unanswered comment that requested no change needed an answer cannot
     # be told from the records, so those are reported apart. A message still inside its limit is neither met nor missed.
@@ -152,6 +240,15 @@ def report(since=None, at=None, directory=None):
     notes = [entry for entry in counted if not entry["answered"] and not entry["asked"]]
     settled = [entry for entry in counted if entry["answered"] or (entry["asked"] and entry["answer_hours"] > answer_limit)]
     noticed = [entry for entry in counted if entry["pickup_minutes"] is not None or entry["answer_hours"] * 60 > pickup_limit]
+    # Threads still waiting: the worst pickup so far, naming the threads, and the time a message never picked up has waited.
+    waiting = [entry for entry in counted if not entry["answered"]]
+    waited_minutes = lambda entry: round(entry["answer_hours"] * 60)
+    elapsed = lambda entry: entry["pickup_minutes"] if entry["pickup_minutes"] is not None else waited_minutes(entry)
+    worst = max((elapsed(entry) for entry in waiting), default=None)
+    still_waiting = {"worst_pickup_minutes": worst,
+                     "worst_threads": sorted({entry["name"] for entry in waiting if elapsed(entry) == worst}) if waiting else [],
+                     "threads": [{"name": entry["name"], "pr": entry["pr"], "pickup_minutes": entry["pickup_minutes"],
+                                  "waiting_minutes": waited_minutes(entry)} for entry in waiting]}
     days = {}
     for row in ledger.load():
         if row.get("submitted_at") and parse_iso(row["submitted_at"]) >= since:
@@ -168,7 +265,10 @@ def report(since=None, at=None, directory=None):
                      "picked_up_of": len(noticed),
                      "answered": sum(entry["answered"] and entry["answer_hours"] <= answer_limit for entry in settled),
                      "answered_of": len(settled),
-                     "unanswered_notes": len(notes), "all": waits},
+                     "unanswered_notes": len(notes), "all": waits, "still_waiting": still_waiting},
+        "chosen_wait": {"median_minutes": statistics.median(first_minutes) if first_minutes else None,
+                        "worst_minutes": max(first_minutes) if first_minutes else None,
+                        "waited": first_workers, "waiting": waiting_workers},
         "per_day": {"least": CONFIG["limits"].get("new_prs_per_day_target"), "opened": dict(sorted(days.items()))},
     }
 
@@ -181,14 +281,22 @@ def _zone():
 
 def line(data):
     """One sentence for the closing report and the owner's digest."""
-    prs, notes = data["pull_requests"], data["messages"]
+    prs, notes, chosen = data["pull_requests"], data["messages"], data.get("chosen_wait") or {}
+    waited = ("median {median_minutes:g} min, worst {worst_minutes:g} min".format(**chosen)
+              if chosen.get("worst_minutes") is not None else "none yet")
     return (f"PR within {prs['limit_hours']:g} h of discovery: {prs['met']}/{prs['of']}"
             + (f" (median {prs['median_hours']:g} h)" if prs["of"] else "")
             + (f", {len(prs['overdue_now'])} started and overdue" if prs["overdue_now"] else "")
             + (f", {len(prs['never_scouted'])} chosen issues never scouted" if prs["never_scouted"] else "")
             + f"; maintainer messages picked up within {notes['pickup_limit_minutes']:g} min: {notes['picked_up']}/{notes['picked_up_of']}"
             + f", answered within {notes['answer_limit_hours']:g} h: {notes['answered']}/{notes['answered_of']}"
-            + (f"; {notes['unanswered_notes']} comments without a change request are unanswered" if notes["unanswered_notes"] else "") + ".")
+            + (f"; {notes['unanswered_notes']} comments without a change request are unanswered" if notes["unanswered_notes"] else "") + "."
+            + f" Chosen issues to first worker: {waited}"
+            + (f"; {len(chosen['waiting'])} still waiting" if chosen.get("waiting") else "") + "."
+            + (f" Threads still waiting: {len(notes['still_waiting']['threads'])}; worst pickup "
+               f"{notes['still_waiting']['worst_pickup_minutes']:g} min ({', '.join(notes['still_waiting']['worst_threads'])}); "
+               f"waiting: {', '.join(sorted({row['name'] for row in notes['still_waiting']['threads']}))}."
+               if notes.get("still_waiting", {}).get("threads") else ""))
 
 
 def cmd_slo(args):

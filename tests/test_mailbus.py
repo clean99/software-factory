@@ -540,6 +540,12 @@ class MailbusTests(unittest.TestCase):
             self.assertIn("#P2", gate.owner_typed(fake_item))
             fake_item.head_sha.return_value = "cafebabe5678"
             self.assertEqual(gate.owner_typed(fake_item), "")
+            # knip #2672, 2026-12-22: more commits on the PR the owner described do not need the same description typed again.
+            fake_item.meta["pr_url"] = "https://github.com/webpro-nl/knip/pull/2672"
+            self.assertIn("#P2", gate.owner_typed(fake_item))
+            (item_dir / "owner-prose.md").unlink()
+            self.assertEqual(gate.owner_typed(fake_item), "")
+            (item_dir / "owner-prose.md").write_text("Owner text.\n", encoding="utf-8")
         fake_item.head_sha.return_value = "deadbeef1234"
         with patch.object(lanes, "read_json", return_value={"depth": [], "explore": []}):
             self.assertEqual(gate.owner_typed(fake_item), "")

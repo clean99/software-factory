@@ -3,6 +3,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -200,27 +201,293 @@ class FactoryCommit(unittest.TestCase):
         self.assertEqual(self.scans, [])
         self.push.assert_not_called()
 
-    def test_explicit_paths_refuse_unrelated_staging_without_changing_it(self):
-        before = self.prestage()
+    def test_explicit_paths_commit_beside_other_staged_changes(self):
+        """Another run's staged records stay staged and uncommitted while --path commits only the selected change."""
+        self.prestage()
         result = commit.run_commit("selected", paths=[str(self.root / "notes.md")], push=False)
-        self.assertFalse(result["ok"])
-        self.assertIn("staged changes outside --path", result["refused_reason"])
-        self.assertEqual(self.index(), before)
-        self.assertEqual(self.head(), self.base)
-        self.assertEqual(self.scans, [])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["staged"], ["M notes.md"])
+        self.assertNotEqual(self.head(), self.base)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "not staged yet")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:ledger.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "staged by hand")
+        self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "")
+        self.push.assert_not_called()
 
-    def test_selected_staged_deletion_still_refuses_unrelated_staging(self):
+    def test_selected_staged_deletion_commits_beside_other_staged_changes(self):
         (self.root / "ledger.md").write_text("unrelated staged record\n")
         sh(self.root, "git", "add", "ledger.md")
         sh(self.root, "git", "rm", "notes.md")
-        before = self.index()
         result = commit.run_commit("selected deletion", paths=[str(self.root / "notes.md")], push=False)
-        self.assertFalse(result["ok"])
-        self.assertIn("staged changes outside --path", result["refused_reason"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["staged"], ["D notes.md"])
+        self.assertEqual(sh(self.root, "git", "ls-tree", "--name-only", "HEAD").split(), ["ledger.md"])
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:ledger.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "unrelated staged record")
+        self.assertEqual(sh(self.root, "git", "ls-files", "--stage", "--", "notes.md"), "")
+        self.push.assert_not_called()
+
+    def test_selected_new_file_commits_beside_other_staged_changes(self):
+        (self.root / "ledger.md").write_text("unrelated staged\n")
+        sh(self.root, "git", "add", "ledger.md")
+        new = self.root / "records" / "new.md"
+        new.parent.mkdir()
+        new.write_text("new record\n")
+        result = commit.run_commit("new", paths=[str(new)], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["staged"], ["A records/new.md"])
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:records/new.md"), "new record")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "unrelated staged")
+
+    def test_unrelated_partially_staged_file_is_preserved(self):
+        partial = self.root / "partial.md"
+        partial.write_text("seed\n")
+        sh(self.root, "git", "add", "partial.md")
+        sh(self.root, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "partial")
+        self.base = self.head()
+        partial.write_text("staged version\n")
+        sh(self.root, "git", "add", "partial.md")
+        partial.write_text("working version\n")
+        (self.root / "ledger.md").write_text("staged record\n")
+        sh(self.root, "git", "add", "ledger.md")
+        (self.root / "notes.md").write_text("selected notes\n")
+        result = commit.run_commit("selected", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "selected notes")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:partial.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "show", ":partial.md"), "staged version")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only").splitlines(), ["ledger.md", "partial.md"])
+        self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "partial.md")
+        self.assertEqual(partial.read_text(), "working version\n")
+
+    def test_selected_path_without_changes_leaves_other_staging_alone(self):
+        (self.root / "ledger.md").write_text("other staged\n")
+        sh(self.root, "git", "add", "ledger.md")
+        before = self.index()
+        result = commit.run_commit("nothing selected", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["commit"], result["staged"]), (None, []))
         self.assertEqual((self.index(), self.head()), (before, self.base))
         self.assertEqual(self.scans, [])
 
-    def test_staged_deletion_does_not_skip_a_recreated_file_or_broken_symlink(self):
+    def test_selected_path_staged_the_same_by_another_run_is_committed(self):
+        (self.root / "notes.md").write_text("staged notes\n")
+        sh(self.root, "git", "add", "notes.md")
+        (self.root / "ledger.md").write_text("other staged\n")
+        sh(self.root, "git", "add", "ledger.md")
+        result = commit.run_commit("selected", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "staged notes")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "other staged")
+
+    def test_selected_path_staged_differently_by_another_run_is_refused(self):
+        (self.root / "notes.md").write_text("staged version\n")
+        sh(self.root, "git", "add", "notes.md")
+        (self.root / "notes.md").write_text("working version\n")
+        before = self.index()
+        result = commit.run_commit("selected", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIn("notes.md has staged changes that differ from the working tree", result["refused_reason"])
+        self.assertEqual((self.index(), self.head()), (before, self.base))
+        self.assertEqual(self.scans, [])
+        self.push.assert_not_called()
+
+    def test_staged_rename_crossing_path_is_refused_and_both_inside_commits(self):
+        records = self.root / "records"
+        records.mkdir()
+        (records / "old.md").write_text("moved\n")
+        sh(self.root, "git", "add", ".")
+        sh(self.root, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "records")
+        base = self.head()
+        sh(self.root, "git", "mv", "records/old.md", "moved-out.md")
+        before = self.index()
+        result = commit.run_commit("selected", paths=[str(records / "old.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIn("staged rename records/old.md -> moved-out.md crosses --path", result["refused_reason"])
+        self.assertEqual((self.index(), self.head()), (before, base))
+        self.assertEqual(self.scans, [])
+        sh(self.root, "git", "mv", "moved-out.md", "records/new.md")
+        result = commit.run_commit("moved", paths=[str(records)], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "ls-tree", "-r", "--name-only", "HEAD").splitlines(),
+                         ["ledger.md", "notes.md", "records/new.md"])
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "")
+
+    def test_staged_rename_outside_path_stays_staged(self):
+        """A rename another run staged with git mv stays staged while --path commits its own record."""
+        (self.root / "ledger.md").write_text("selected ledger\n")
+        sh(self.root, "git", "mv", "notes.md", "moved-notes.md")
+        result = commit.run_commit("ledger", paths=[str(self.root / "ledger.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:ledger.md"), "selected ledger")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "R100\tnotes.md\tmoved-notes.md")
+        self.assertEqual(sh(self.root, "git", "show", ":moved-notes.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "ls-files", "--stage", "--", "notes.md"), "")
+
+    def test_real_gitleaks_refuses_a_secret_in_selected_paths_and_keeps_other_staging(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / "ledger.md").write_text("other staged\n")
+        sh(self.root, "git", "add", "ledger.md")
+        (self.root / "notes.md").write_text(f'token = "{token}"\n')
+        result = commit.run_commit("secret", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("gitleaks found 1 leak(s): gitlab-pat in notes.md:1", result["refused_reason"])
+        self.assertNotIn(token, json.dumps(result))
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "other staged")
+        self.assertEqual(sh(self.root, "git", "show", ":notes.md"), "seed")
+        self.assertEqual(len(self.scans), 1)
+        self.assertIn("factory-commit-", self.scan_envs[0]["GIT_INDEX_FILE"])
+        self.push.assert_not_called()
+
+    def test_real_gitleaks_ignores_a_secret_staged_by_another_run(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / "ledger.md").write_text(f'token = "{token}"\n')
+        sh(self.root, "git", "add", "ledger.md")
+        (self.root / "notes.md").write_text("clean notes\n")
+        result = commit.run_commit("notes", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "clean notes")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:ledger.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), f'token = "{token}"')
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "ledger.md")
+        self.assertEqual(len(self.scans), 1)
+        self.assertIn("factory-commit-", self.scan_envs[0]["GIT_INDEX_FILE"])
+
+    def test_concurrent_commit_during_scan_refuses_and_keeps_the_other_commit(self):
+        def other_commit():
+            (self.root / "b-evidence.md").write_text("b\n")
+            sh(self.root, "git", "add", "b-evidence.md")
+            sh(self.root, "git", "-c", "user.name=b", "-c", "user.email=b@users.noreply.github.com", "commit", "-qm", "b", "--", "b-evidence.md")
+
+        (self.root / "notes.md").write_text("a notes\n")
+        self.during_scan = other_commit
+        result = commit.run_commit("a", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["commit"])
+        self.assertIn("HEAD changed", result["refused_reason"])
+        self.assertIn("nothing was committed", result["refused_reason"])
+        self.assertNotEqual(self.head(), self.base)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:b-evidence.md"), "b")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "notes.md")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "")
+        self.push.assert_not_called()
+
+    def test_other_run_staging_during_the_scan_is_kept_staged(self):
+        (self.root / "notes.md").write_text("a notes\n")
+
+        def other_stages():
+            (self.root / "ledger.md").write_text("staged during scan\n")
+            sh(self.root, "git", "add", "ledger.md")
+
+        self.during_scan = other_stages
+        result = commit.run_commit("a", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "a notes")
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:ledger.md"), "seed")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-status"), "M\tledger.md")
+        self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "staged during scan")
+
+    def test_two_selected_commits_at_once_have_one_winner(self):
+        (self.root / "notes.md").write_text("a change\n")
+        (self.root / "ledger.md").write_text("b change\n")
+        sh(self.root, "git", "add", "ledger.md")
+        barrier = threading.Barrier(2, timeout=10)
+        self.during_scan = lambda: barrier.wait()
+        results = {}
+
+        def worker(path):
+            results[path] = commit.run_commit("race", paths=[str(self.root / path)], push=False)
+
+        threads = [threading.Thread(target=worker, args=(path,)) for path in ("notes.md", "ledger.md")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        winners = [path for path, outcome in results.items() if outcome["ok"]]
+        self.assertEqual(len(winners), 1, results)
+        winner = winners[0]
+        loser = ({"notes.md", "ledger.md"} - {winner}).pop()
+        self.assertIn("nothing was committed", results[loser]["refused_reason"])
+        self.assertEqual(sh(self.root, "git", "show", f"HEAD:{winner}"), "a change" if winner == "notes.md" else "b change")
+        self.assertEqual(sh(self.root, "git", "show", f"HEAD:{loser}"), "seed")
+        if loser == "notes.md":
+            self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "notes.md")
+            self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "")
+        else:
+            self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "ledger.md")
+            self.assertEqual(sh(self.root, "git", "show", ":ledger.md"), "b change")
+            self.assertEqual(sh(self.root, "git", "diff", "--name-only"), "")
+
+    def test_selected_commit_runs_git_hooks_with_the_private_index(self):
+        hooks = self.root / ".git" / "path-hooks"
+        hooks.mkdir()
+        log = self.root / "hook-log.txt"
+        (hooks / "pre-commit").write_text(f'#!/bin/sh\ngit diff --cached --name-only >> "{log}"\n')
+        (hooks / "prepare-commit-msg").write_text('#!/bin/sh\nprintf "\\nprepared by hook\\n" >> "$1"\n')
+        (hooks / "commit-msg").write_text('#!/bin/sh\nprintf "checked by hook\\n" >> "$1"\n')
+        (hooks / "post-commit").write_text(f'#!/bin/sh\necho post >> "{log}"\n')
+        for hook in hooks.iterdir():
+            hook.chmod(0o755)
+        sh(self.root, "git", "config", "core.hooksPath", str(hooks))
+        (self.root / "ledger.md").write_text("other staged\n")
+        sh(self.root, "git", "add", "ledger.md")
+        (self.root / "notes.md").write_text("hooked notes\n")
+        result = commit.run_commit("hooked", paths=[str(self.root / "notes.md")], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(log.read_text().splitlines(), ["notes.md", "post"])
+        message = sh(self.root, "git", "log", "-1", "--format=%B")
+        self.assertIn("prepared by hook", message)
+        self.assertIn("checked by hook", message)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "hooked notes")
+        self.assertEqual(sh(self.root, "git", "diff", "--cached", "--name-only"), "ledger.md")
+
+    def test_selected_commit_refuses_hook_rejection_and_hook_staging(self):
+        hooks = self.root / ".git" / "rejecting-hooks"
+        hooks.mkdir()
+        (hooks / "pre-commit").write_text("#!/bin/sh\necho refused >&2\nexit 1\n")
+        (hooks / "pre-commit").chmod(0o755)
+        sh(self.root, "git", "config", "core.hooksPath", str(hooks))
+        self.prestage()
+        (self.root / "notes.md").write_text("hook rejects\n")
+        before = self.index()
+        result = commit.run_commit("hooked", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIn("pre-commit hook failed (1): refused", result["refused_reason"])
+        self.assertEqual((self.index(), self.head()), (before, self.base))
+        self.assertEqual(len(self.scans), 1)
+        self.push.assert_not_called()
+        (hooks / "pre-commit").write_text(f'#!/bin/sh\necho extra > "{self.root / "extra.md"}"\ngit add extra.md\n')
+        (hooks / "pre-commit").chmod(0o755)
+        result = commit.run_commit("hooked", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIn("a hook changed the staged changes after the secret scan", result["refused_reason"])
+        self.assertEqual((self.index(), self.head()), (before, self.base))
+        self.assertEqual(len(self.scans), 2)
+        self.push.assert_not_called()
+
+    def test_selected_commit_does_not_write_past_another_process_index_lock(self):
+        lock = self.root / ".git" / "index.lock"
+        (self.root / "notes.md").write_text("a notes\n")
+        before = self.index()
+        self.during_scan = lambda: lock.write_bytes(b"theirs")
+        result = commit.run_commit("a", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"])
+        self.assertIn(f"could not take {lock}", result["refused_reason"])
+        self.assertEqual((self.index(), self.head(), lock.read_bytes()), (before, self.base, b"theirs"))
+        self.push.assert_not_called()
+
+    def test_a_staged_deletion_of_the_selected_path_is_refused_and_kept(self):
         for symlink in (False, True):
             with self.subTest(symlink=symlink):
                 sh(self.root, "git", "rm", "notes.md")
@@ -229,9 +496,13 @@ class FactoryCommit(unittest.TestCase):
                     path.symlink_to("missing.txt")
                 else:
                     path.write_text("replacement\n")
+                before = self.index()
                 result = commit.run_commit("replacement", paths=[str(path)], push=False)
-                self.assertTrue(result["ok"], result)
-                self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "missing.txt" if symlink else "replacement")
+                self.assertFalse(result["ok"], result)
+                self.assertIn("notes.md is staged as deleted in the shared index", result["refused_reason"])
+                self.assertEqual((self.index(), self.head()), (before, self.base))
+                self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "seed")
+                sh(self.root, "git", "reset", "-q", "--hard", self.base)
 
     def test_missing_selected_path_is_not_mistaken_for_a_staged_deletion(self):
         sh(self.root, "git", "rm", "notes.md")
@@ -442,6 +713,7 @@ class FactoryCommit(unittest.TestCase):
             with patch.object(leaks.shutil, "which", return_value="gitleaks"), \
                     patch.object(leaks.subprocess, "run", return_value=Mock(returncode=0, stdout="[]")) as scanned:
                 self.assertEqual(leaks.scan(text="clean"), [])
+        self.assertEqual(self.scan_envs[0].pop("GIT_ATTR_SOURCE"), commit.empty_tree(), "the scan ignores every .gitattributes")
         self.assertEqual(self.scan_envs, [scanned.call_args.kwargs["env"]])
         self.assertNotIn("GITLEAKS_CONFIG", self.scan_envs[0])
         self.assertNotIn("GIT_TERMINAL_PROMPT", self.scan_envs[0])
@@ -483,6 +755,128 @@ class FactoryCommit(unittest.TestCase):
         self.assertEqual(self.head(), self.base)
         self.assertEqual(self.scans, [])
         self.push.assert_not_called()
+
+    def test_a_staged_deletion_by_another_run_is_not_overwritten(self):
+        sh(self.root, "git", "rm", "-q", "--cached", "notes.md")
+        (self.root / "notes.md").write_text("changed by us\n")
+        before = self.index()
+        result = commit.run_commit("ours", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("notes.md is staged as deleted in the shared index", result["refused_reason"])
+        self.assertEqual((self.index(), self.head()), (before, self.base))
+        self.assertEqual(self.scans, [])
+        self.push.assert_not_called()
+
+    def test_committing_a_path_never_drops_another_runs_staged_directory_entry(self):
+        for case in ("directory-to-file", "file-to-directory"):
+            with self.subTest(case=case):
+                sh(self.root, "git", "reset", "-q", "--hard", self.base)
+                sh(self.root, "git", "clean", "-fdq")
+                if case == "directory-to-file":
+                    (self.root / "foo").mkdir()
+                    (self.root / "foo" / "bar.md").write_text("staged\n")
+                    sh(self.root, "git", "add", "foo/bar.md")
+                    (self.root / "foo" / "bar.md").unlink()
+                    (self.root / "foo").rmdir()
+                    (self.root / "foo").write_text("now a file\n")
+                    selected = self.root / "foo"
+                else:
+                    (self.root / "foo").write_text("staged\n")
+                    sh(self.root, "git", "add", "foo")
+                    (self.root / "foo").unlink()
+                    (self.root / "foo").mkdir()
+                    (self.root / "foo" / "bar.md").write_text("new\n")
+                    selected = self.root / "foo" / "bar.md"
+                before = self.index()
+                result = commit.run_commit("df", paths=[str(selected)], push=False)
+                self.assertFalse(result["ok"], result)
+                self.assertIn("would drop or change another run's staged entry", result["refused_reason"])
+                self.assertEqual((self.index(), self.head()), (before, self.base))
+                self.push.assert_not_called()
+
+    def test_real_gitleaks_scans_although_an_untracked_gitattributes_marks_the_file_binary(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / ".gitattributes").write_text("notes.md binary\n")
+        (self.root / "notes.md").write_text(f'token = "{token}"\n')
+        result = commit.run_commit("secret", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("gitleaks found 1 leak(s): gitlab-pat in notes.md:1", result["refused_reason"])
+        self.assertNotIn(token, json.dumps(result))
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "seed")
+
+    def test_real_gitleaks_scans_a_file_marked_binary_by_committed_attributes(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / ".gitattributes").write_text("notes.md binary\n")
+        sh(self.root, "git", "add", ".gitattributes")
+        sh(self.root, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "attrs")
+        base = self.head()
+        (self.root / "notes.md").write_text(f'token = "{token}"\n')
+        result = commit.run_commit("secret", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("gitleaks found 1 leak(s): gitlab-pat in notes.md:1", result["refused_reason"])
+        self.assertEqual(self.head(), base)
+
+    def test_real_gitleaks_scans_a_file_the_same_commit_marks_binary(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / ".gitattributes").write_text("notes.md -diff\n")
+        (self.root / "notes.md").write_text(f'token = "{token}"\n')
+        result = commit.run_commit("secret", paths=[str(self.root / ".gitattributes"), str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("gitleaks found 1 leak(s): gitlab-pat in notes.md:1", result["refused_reason"])
+        self.assertEqual(self.head(), self.base)
+
+    def test_a_binary_file_cannot_hide_a_secret(self):
+        self.gitleaks = None
+        token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"
+        (self.root / "notes.md").write_bytes(b"\x00\x01" + token.encode() + b"\x00")
+        result = commit.run_commit("binary", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("binary files cannot be scanned for secrets", result["refused_reason"])
+        self.assertEqual(self.head(), self.base)
+        self.assertEqual(self.scans, [])
+
+    def test_a_screenshot_still_commits(self):
+        (self.root / "after.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+        result = commit.run_commit("evidence", paths=[str(self.root / "after.png")], push=False)
+        self.assertTrue(result["ok"], result)
+
+    def test_a_selected_file_with_a_newline_in_its_name_commits(self):
+        name = "line\nbreak.md"
+        (self.root / name).write_text("content\n")
+        result = commit.run_commit("odd name", paths=[str(self.root / name)], push=False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sh(self.root, "git", "show", f"HEAD:{name}"), "content")
+
+    def test_a_gitlink_update_commits_without_reading_the_submodule_objects(self):
+        sub = self.root.parent / (self.root.name + "-sub")
+        sub.mkdir()
+        try:
+            sh(sub, "git", "init", "-q", "-b", "main")
+            (sub / "file.txt").write_text("a\n")
+            sh(sub, "git", "add", ".")
+            sh(sub, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "a")
+            old = sh(sub, "git", "rev-parse", "HEAD")
+            sh(self.root, "git", "update-index", "--add", "--cacheinfo", f"160000,{old},vendor/lib")
+            sh(self.root, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "gitlink")
+            base = self.head()
+            (self.root / "vendor").mkdir()
+            sub.rename(self.root / "vendor" / "lib")
+            sub = self.root / "vendor" / "lib"
+            (sub / "file.txt").write_text("b\n")
+            sh(sub, "git", "add", ".")
+            sh(sub, "git", "-c", "user.name=seed", "-c", "user.email=seed@users.noreply.github.com", "commit", "-qm", "b")
+            result = commit.run_commit("update submodule", paths=[str(sub)], push=False)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["staged"], ["M vendor/lib"])
+            self.assertNotEqual(self.head(), base)
+            self.assertIn("160000 commit", sh(self.root, "git", "ls-tree", "HEAD", "vendor/lib"))
+        finally:
+            if sub.exists() and sub.parent == self.root.parent:
+                shutil.rmtree(sub, ignore_errors=True)
 
     def test_path_outside_the_factory_is_refused_before_staging(self):
         before = self.prestage()

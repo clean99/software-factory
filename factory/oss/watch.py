@@ -16,8 +16,9 @@ TRACKING = re.compile(r"\b(?:tracking|roadmap)\b", re.I)
 UNCHECKED = re.compile(r"^\s*-\s+\[ \]\s+\S")
 BUG = re.compile(r"\bbug\b", re.I)
 PRIORITY = {"own-followup": 0, "invite": 1, "tracking-item": 2}
-HELP = ("Read-only delta scan: at most 3 GitHub calls per repo, each with a 120-second timeout. "
-        "One search covers issues and merged PRs; two optional calls inspect changed files and sibling directories. "
+HELP = ("Read-only delta scan: at most 4 GitHub calls per repo, each with a 120-second timeout. "
+        "One search covers issues and merged PRs; up to three optional calls read the threads of our own merged PRs, changed files "
+        "and sibling directories. "
         "Empty watch.json defaults to the active depth lanes (the Core Pool), plus the active exploration lanes only while "
         "the exploration circuit breaker is open (while it is closed their cursors move to the scan start unread); "
         "--repo may name any active lane. A new bug report is a candidate at once; the open-PR, claim and "
@@ -46,14 +47,15 @@ QUERY = """query($merged:String!,$issues:String!,$own:String!){
     }
   }}
   own:search(query:$own,type:ISSUE,first:100){issueCount pageInfo{hasNextPage} nodes{
-    ... on PullRequest{number title url author{login} authorAssociation mergedAt labels(first:100){nodes{name}}
-      comments(last:100){pageInfo{hasPreviousPage} nodes{body createdAt url authorAssociation author{login}}}
-      reviews(last:100){pageInfo{hasPreviousPage} nodes{body submittedAt url authorAssociation author{login}
-        comments(last:20){pageInfo{hasPreviousPage} nodes{body createdAt url authorAssociation author{login}}}
-      }}
-    }
+    ... on PullRequest{number title url author{login} authorAssociation mergedAt labels(first:100){nodes{name}}}
   }}
 }"""
+# GitHub charges a query by what it may return, not by what it does: asked inside the search, these threads made one repository
+# cost 109 points, nearly always for none of our PRs, and a scan of 71 repositories spent the hour's 5,000 (2026-12-22).
+THREADS = """comments(last:100){pageInfo{hasPreviousPage} nodes{body createdAt url authorAssociation author{login}}}
+  reviews(last:100){pageInfo{hasPreviousPage} nodes{body submittedAt url authorAssociation author{login}
+    comments(last:20){pageInfo{hasPreviousPage} nodes{body createdAt url authorAssociation author{login}}}
+  }}"""
 
 
 def timestamp(value):
@@ -254,6 +256,16 @@ def own_followups(repo, node, since, until, me):
     return candidates
 
 
+def pull_requests(repo, nodes, fields):
+    """{number: fields} of these pull requests, in one read."""
+    if not nodes:
+        return {}
+    owner, name = repo.split("/")
+    asked = " ".join(f'p{node["number"]}:pullRequest(number:{node["number"]}){{{fields}}}' for node in nodes)
+    found = graphql("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){" + asked + "}}", owner=owner, name=name)["repository"]
+    return {node["number"]: found[f'p{node["number"]}'] for node in nodes}
+
+
 def scan(repo, since, until, known):
     start = since.strftime("%Y-%m-%dT%H:%M:%SZ")
     me = CONFIG["github_user"].lower()
@@ -275,17 +287,17 @@ def scan(repo, since, until, known):
     candidates = []
     for node in issues.values():
         candidates.extend(issue_candidates(repo, node, since, until, me))
+    threads = pull_requests(repo, own, THREADS)
     for node in own:
-        candidates.extend(own_followups(repo, node, since, until, me))
+        candidates.extend(own_followups(repo, {**node, **threads[node["number"]]}, since, until, me))
 
     fixes = [node for node in merged if FIX.search(node["title"]) or any(FIX.search(label) for label in labels(node))]
     trees, changes = {}, {}
     if fixes:
         owner, name = repo.split("/")
-        fields = " ".join(f'p{node["number"]}:pullRequest(number:{node["number"]}){{files(first:100){{pageInfo{{hasNextPage}} nodes{{path}}}}}}' for node in fixes)
-        details = graphql("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){" + fields + "}}", owner=owner, name=name)["repository"]
+        details = pull_requests(repo, fixes, "files(first:100){pageInfo{hasNextPage} nodes{path}}")
         for node in fixes:
-            files = details[f'p{node["number"]}']["files"]
+            files = details[node["number"]]["files"]
             if files["pageInfo"]["hasNextPage"]:
                 raise CommandError(f'watch PR #{node["number"]} exceeds the 100-file budget; cursor retained')
             changes[node["number"]] = [file["path"] for file in files["nodes"]]

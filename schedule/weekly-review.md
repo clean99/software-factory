@@ -21,6 +21,8 @@ Use a seven-day event window ending at this slot, with explicit Asia/Singapore b
 
 Use `bin/factory sync retro --since <window-start> --write workspace/retro/<date>` for source material and refresh the supported metrics snapshot. Run `bin/factory lanes --reconcile --apply` to auto-demote unresponsive, probation-expired, or idle Core Pool lanes to dormant so healthy pool turnover stays automatic. Read `docs/metrics.md` before comparing cohorts. The historical `2026-11-09-weekly-retro.md` is useful as a case record, not a template for volume targets, response-time targets, or current metric denominators. Do not time or pressure maintainers. Do not rotate a lane on less than a comparable two-week observation window.
 
+Run `bin/factory census` once (about 1,500 GraphQL-read repositories, no model calls). Take the strongest candidates of at least four languages, read their rules with `bin/factory policy`, their record with `bin/factory health <repo> --responsiveness`, and their open bug reports, and add those that pass the tests in `lines/oss/policy.md` to `lanes.json` with a dated reason: at most five a week, so that each gets scouted. Report how many of the active lanes are in each language.
+
 ## Choose and test improvements
 
 Choose one or two substantive improvements that address the evidence. State what they change, which failure they prevent, and which number should move. Avoid cosmetic churn, padding, and speculative cleanup.

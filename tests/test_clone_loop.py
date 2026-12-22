@@ -25,6 +25,8 @@ class ReleasedLoop(unittest.TestCase):
     make_item = test_clones.Clones.make_item
     commit = test_clones.Clones.commit
     record = test_clones.Clones.record
+    age = test_clones.Clones.age
+    big_file = test_clones.Clones.big_file
 
     def setUp(self):
         test_clones.Clones.setUp(self)
@@ -44,6 +46,7 @@ class ReleasedLoop(unittest.TestCase):
         self.use(patch.object(nextaction, "commit_action", return_value=None))
         self.use(patch.object(nextaction, "record_actions", return_value=[]))
         self.use(patch.object(nextaction, "observations", return_value=([], "saved")))
+        self.age(self.checkout)
 
     def release(self):
         report = clones.release(self.checkout)
@@ -260,7 +263,10 @@ class ReleasedLoop(unittest.TestCase):
         self.item.save()
         dirty = self.checkout.with_name("dirty")
         self.command("git", "clone", self.upstream.as_uri(), str(dirty))
-        (dirty / "untracked.txt").write_text("keep me\n")
+        self.big_file(dirty, "untracked.txt")
+        self.age(dirty)
+        self.assertNotIn("release", [entry["kind"] for entry in nextaction.actions(observe=False)], "the scheduler does it while there is space")
+        self.use(patch.object(clones, "space_short", return_value=True))
         entries = nextaction.actions(observe=False)
         action = next(entry for entry in entries if entry["kind"] == "release")
         self.assertEqual(action["title"], "Release idle clones")
@@ -277,7 +283,14 @@ class ReleasedLoop(unittest.TestCase):
         report = clones.release_idle(nextaction.code_items())
         self.assertTrue(any(row["released"] for row in report["reports"]))
         self.assertEqual([entry for entry in nextaction.actions(observe=False) if entry["kind"] == "release"], [])
-        self.assertTrue((dirty / "untracked.txt").exists())
+        self.assertEqual((dirty / "untracked.txt").stat().st_size, 21 * 1024 ** 2)
+
+    def test_a_background_pass_keeps_unfinished_work_until_space_is_short(self):
+        self.item.file("review.md").unlink()
+        self.assertEqual(clones.reap_idle()["reports"], [])
+        with patch.object(clones, "space_short", return_value=True):
+            self.assertTrue(clones.reap_idle()["reports"][0]["released"])
+        self.assertFalse(self.checkout.exists())
 
     def test_review_work_protects_checkout_from_idle_release(self):
         self.item.file("review.md").unlink()

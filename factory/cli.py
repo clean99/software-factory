@@ -138,6 +138,12 @@ def cmd_park(a):
     meta = item.meta
     if meta.get("status") in {"merged", "closed", "dropped", "abandoned"}:
         raise SystemExit(f"the item is already {meta['status']}; nothing to park")
+    if a.waits_for:
+        meta["waits_for"] = a.waits_for
+    elif (read_json(item.file("redgreen.json")) or {}).get("green_exit") == 0:
+        raise SystemExit("this change is finished: its regression fails without it and passes with it. Name what it waits for with "
+                         "--waits-for: owner, maintainer, upstream (a competing PR or a closed issue) or defect (in the change). A check "
+                         "that cannot run here, a failed rerun or a stale review is no reason to park: docs/repairs.md, \"Finish what is built\"")
     key = "blocked_reason" if a.blocked else "parked_reason"
     meta.update(status="blocked" if a.blocked else "parked", parked_at=iso())
     meta[key] = reason
@@ -854,7 +860,7 @@ def main(argv=None):
     # loop-v2: commit-lock
     s = sub.add_parser("commit", help="commit selected factory paths (all tracked changes if omitted), check size and gitleaks, push")
     s.add_argument("-m", "--message", required=True)
-    s.add_argument("--path", action="append", help="stage only these paths inside the factory; refuse unrelated staged changes (repeatable)")
+    s.add_argument("--path", action="append", help="commit only these paths inside the factory; what others staged stays staged (repeatable)")
     s.add_argument("--no-push", action="store_true")
     s.set_defaults(fn=cmd_commit)
 
@@ -902,6 +908,7 @@ def main(argv=None):
     s.add_argument("--blocked", action="store_true",
                    help="record status blocked: the item waits on something outside the factory")
     s.add_argument("--reopen-when")
+    s.add_argument("--waits-for", choices=("owner", "maintainer", "upstream", "defect"), help="needed once the change is finished")
     s.set_defaults(fn=cmd_park)
 
     clones.register(sub)
@@ -913,9 +920,11 @@ def main(argv=None):
     mailbus.register(sub)
     prereview.register(sub)
     outcomes.register(sub)
-    from factory.oss import radar, slo
+    from factory.oss import census, radar, seen, slo
 
+    census.register(sub)
     radar.register(sub)
+    seen.register(sub)
     slo.register(sub)
 
     a = p.parse_args(argv)

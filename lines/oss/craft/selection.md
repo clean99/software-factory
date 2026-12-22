@@ -1,6 +1,6 @@
 # Selection
 
-Depth beats filling slots. Prefer maintainer follow-ups on merged work, endorsed unclaimed issues, then unchecked tracking goals. Each unit needs an objective done-check and a user-visible benefit. TypeScript/React/Node tooling and frontend/full-stack work fit best; other languages are fine when valuable and locally verifiable.
+Depth beats filling slots. Prefer maintainer follow-ups on merged work, endorsed unclaimed issues, then unchecked tracking goals. Each unit needs an objective done-check and a user-visible benefit. Every language and layer counts the same, from a kernel tool to a UI library: what matters is a real problem, a maintainer who merges, and tests that run here.
 
 Start from a concrete unresolved issue and reuse the repository record in `ledger/repo-records/` while current. Reject a repository for unresponsiveness only on the long record in the selection policy, never on a short window, a small sample, stars or a flood index. There is no cooldown or count cap.
 

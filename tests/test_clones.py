@@ -8,13 +8,15 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from support import setup_module
 from factory import cli, util
-from factory.core import clean, clones, nextaction
-from factory.util import CONFIG, CommandError, Item, git, read_json, write_json
+from factory.core import clean, clones, leases, nextaction, shiftlock
+from factory.util import CONFIG, CommandError, Item, git, iso, now, read_json, write_json
 
 
 def setUpModule():
@@ -52,6 +54,7 @@ class Clones(unittest.TestCase):
         ticks, start = itertools.count(), util.now()
         self.use(patch.object(clones, "now", side_effect=lambda: start + dt.timedelta(seconds=next(ticks))))
         write_json(self.root / "ledger.json", [])
+        leases.events_path().unlink(missing_ok=True)
         for repo in (self.upstream, self.fork):
             self.command("git", "init", "--bare", "-b", "main", str(repo))
             git(repo, "config", "uploadpack.allowFilter", "true")
@@ -68,6 +71,7 @@ class Clones(unittest.TestCase):
         git(self.checkout, "remote", "set-url", "--push", "fork", str(self.fork))
         self.base = git(self.checkout, "rev-parse", "HEAD")
         self.item = self.make_item("fix")
+        self.age()
 
     def use(self, manager):
         value = manager.__enter__()
@@ -106,6 +110,26 @@ class Clones(unittest.TestCase):
 
     def record(self, item=None):
         return read_json((item or self.item).meta_path).get("released")
+
+    def age(self, path=None, minutes=60):
+        """Move a checkout's use times into the past so idle release treats it as quiet."""
+        path = pathlib.Path(path or self.checkout)
+        stamp = (clones.now() - dt.timedelta(minutes=minutes)).timestamp()
+        gitdir = path / ".git"
+        if gitdir.is_file():
+            text = gitdir.read_text().strip()
+            if text.startswith("gitdir:"):
+                gitdir = pathlib.Path(text.split(":", 1)[1].strip())
+        targets = [path, *[entry for entry in path.iterdir() if entry.name != ".git"]]
+        targets += [entry for entry in path.rglob("*") if ".git" not in entry.relative_to(path).parts]
+        targets += [gitdir / name for name in ("index", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "packed-refs", "refs", "logs")]
+        for target in targets:
+            if target.exists() and not target.is_symlink():
+                os.utime(target, (stamp, stamp))
+
+    def big_file(self, path, name="big.bin"):
+        with (pathlib.Path(path) / name).open("wb") as handle:
+            handle.truncate(21 * 1024 ** 2)
 
     def missing_record(self, head):
         data = read_json(self.item.meta_path)
@@ -204,8 +228,9 @@ class Clones(unittest.TestCase):
         rows = sorted(existing + [f"{self.base} {name}" for name in names], key=lambda row: row.split(" ", 1)[1])
         packed.write_text("# pack-refs with: peeled fully-peeled sorted \n" + "\n".join(rows) + "\n")
         self.assertEqual(git(self.checkout, "rev-parse", names[-1]), self.base)
+        self.age(self.checkout)
         rows = [row for row in clones.status() if row["path"] == str(self.checkout)]
-        self.assertEqual([(row["releasable"], row["why"]) for row in rows], [(True, [])])
+        self.assertEqual([(row["idle"], row["why"]) for row in rows], [(True, [])])
         report = clones.release(self.checkout)
         self.assertTrue(report["released"], report)
         self.assertEqual(self.command("git", "bundle", "list-heads", report["bundle"]).splitlines(),
@@ -252,11 +277,14 @@ class Clones(unittest.TestCase):
         git(self.checkout, "add", "more.txt")
         git(self.checkout, "commit", "-m", "follow-up")
         advanced = Item(self.item.dir).head_sha()
+        self.age(self.checkout)
         rows = [row for row in clones.status() if row["path"] == str(self.checkout)]
-        self.assertEqual([(row["releasable"], row["why"]) for row in rows], [(True, [])])
+        self.assertEqual([(row["idle"], row["why"]) for row in rows], [(True, [])])
         again = clones.release(self.checkout)
         self.assertTrue(again["released"], again)
-        self.assertEqual(self.record(other), sibling)
+        kept = self.record(other)
+        self.assertEqual((kept["head"], kept["base"]), (sibling["head"], sibling["base"]))
+        self.assertTrue(pathlib.Path(kept["bundle"]).is_file())
         self.assertEqual(self.record()["head"], advanced)
         self.assertNotEqual(self.record()["bundle"], sibling["bundle"])
         clones.ensure(Item(other.dir))
@@ -308,18 +336,34 @@ class Clones(unittest.TestCase):
         self.assertIsNone(self.record())
         self.assertEqual(report["bytes"], 0)
 
-    def test_refuses_dirty_tracked_file(self):
+    def test_saves_and_restores_dirty_tracked_file(self):
         (self.checkout / "file.txt").write_text("work in progress\n")
-        self.assert_kept("uncommitted")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertIn("leftover", self.command("git", "bundle", "list-heads", report["bundle"]))
+        result = clones.ensure(self.item)
+        self.assertEqual((self.checkout / "file.txt").read_text(), "work in progress\n")
+        self.assertTrue(result["leftovers"]["restored"], result)
 
-    def test_refuses_untracked_file(self):
+    def test_saves_and_restores_untracked_file(self):
         (self.checkout / "new.txt").write_text("work in progress\n")
-        self.assert_kept("uncommitted")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "new.txt").read_text(), "work in progress\n")
 
-    def test_refuses_stash(self):
+    def test_saves_and_restores_stash_entries(self):
         (self.checkout / "file.txt").write_text("stashed\n")
         git(self.checkout, "stash", "push")
-        self.assert_kept("stash")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        self.assertIn("stashed", git(self.checkout, "stash", "show", "-p", "stash@{0}"))
+        self.assertEqual((self.checkout / "file.txt").read_text(), "base\n")
+
+    def test_refuses_a_leftover_over_twenty_megabytes(self):
+        self.big_file(self.checkout, "big.bin")
+        self.assert_kept("big.bin")
 
     def test_refuses_linked_worktree_on_primary_clone(self):
         worktree = self.root / "workspace" / "run" / "fix"
@@ -447,18 +491,20 @@ class Clones(unittest.TestCase):
         with patch.object(clones, "run", side_effect=AssertionError("already cloned")):
             self.assertEqual(clones.ensure_repo("example/project"), self.checkout)
 
-    def test_status_reports_items_and_ledger_status_without_writing(self):
+    def test_status_reports_size_last_use_and_idle(self):
         write_json(self.root / "ledger.json", [{"item": str(self.item.dir), "status": "merged"}])
         rows = clones.status()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["path"], str(self.checkout))
         self.assertGreater(rows[0]["size"], 0)
         self.assertEqual(rows[0]["items"], [{"item": str(self.item.dir), "status": "merged"}])
-        self.assertTrue(rows[0]["releasable"])
+        self.assertTrue(rows[0]["idle"])
+        self.assertEqual(rows[0]["why"], [])
+        self.assertIsNotNone(rows[0]["last_use"])
         (self.checkout / "untracked").write_text("keep\n")
         row = clones.status()[0]
-        self.assertFalse(row["releasable"])
-        self.assertIn("uncommitted", " ".join(row["why"]))
+        self.assertFalse(row["idle"])
+        self.assertIn("used 0 minutes ago", " ".join(row["why"]))
 
     def test_release_idle_keeps_active_items(self):
         result = clones.release_idle({self.item.dir})
@@ -474,7 +520,8 @@ class Clones(unittest.TestCase):
         dirty = self.root / "repos" / "dirty"
         for checkout in (profile, dirty):
             self.command("git", "clone", self.upstream.as_uri(), str(checkout))
-        (dirty / "keep.txt").write_text("work in progress\n")
+        self.big_file(dirty, "keep.txt")
+        self.age(dirty)
         before = {p.relative_to(profile): p.read_bytes() for p in profile.rglob("*") if p.is_file()}
         alias = self.root / "repos-alias"
         alias.symlink_to(profile.parent, target_is_directory=True)
@@ -487,12 +534,13 @@ class Clones(unittest.TestCase):
                     self.assertEqual(before, {p.relative_to(profile): p.read_bytes() for p in profile.rglob("*") if p.is_file()})
                     self.assertTrue(profile.is_dir())
                     self.assertEqual(self.checkout.exists(), dry_run)
-                    self.assertEqual((dirty / "keep.txt").read_text(), "work in progress\n")
+                    self.assertEqual((dirty / "keep.txt").stat().st_size, 21 * 1024 ** 2)
 
     def test_idle_cli_succeeds_with_protected_clones_and_reports_each_result(self):
         dirty = self.root / "repos" / "dirty"
         self.command("git", "clone", self.upstream.as_uri(), str(dirty))
-        (dirty / "keep.txt").write_text("work in progress\n")
+        self.big_file(dirty, "keep.txt")
+        self.age(dirty)
         with patch.object(nextaction, "code_items", return_value=set()):
             code, result = self.invoke("release", "--idle", "--dry-run")
             self.assertEqual(code, 0, result)
@@ -530,6 +578,7 @@ class Clones(unittest.TestCase):
     def test_release_idle_removes_worktrees_before_primary(self):
         worktree = self.root / "workspace" / "run" / "other"
         git(self.checkout, "worktree", "add", "-b", "contrib/other", str(worktree), "origin/main")
+        self.age(worktree)
         result = clones.release_idle(set())
         self.assertEqual([r["checkout"] for r in result["reports"]], [str(worktree), str(self.checkout)])
         self.assertTrue(all(r["released"] for r in result["reports"]), result)
@@ -541,7 +590,7 @@ class Clones(unittest.TestCase):
         code, report = self.invoke("release", "--item", self.item.dir, "--dry-run")
         self.assertEqual(code, 0)
         self.assertTrue(report["would_release"])
-        (self.checkout / "untracked").write_text("keep\n")
+        self.big_file(self.checkout, "untracked")
         code, report = self.invoke("release", "--item", self.item.dir)
         self.assertEqual(code, 1)
         self.assertFalse(report["released"])
@@ -589,6 +638,7 @@ class Clones(unittest.TestCase):
         self.assertEqual(clones.release_idle({self.item.dir})["reports"], [])
         self.assertEqual(self.item.meta_path.read_bytes(), protected)
         self.assertEqual(other.meta_path.read_bytes(), before)
+        self.age(self.checkout)
         with patch.object(clones, "iso", return_value="2099-01-01T00:00:00Z"):
             report = clones.release_idle(set())
         self.assertTrue(report["reports"][0]["released"], report)
@@ -601,12 +651,15 @@ class Clones(unittest.TestCase):
         second = self.commit(other)
         self.assertTrue(clones.release(self.checkout)["released"])
         clones.ensure(self.item)
+        self.age(self.checkout)
         original = self.record(other)
         row = clones.status()[0]
-        self.assertEqual((row["releasable"], row["why"]), (True, []))
+        self.assertEqual((row["idle"], row["why"]), (True, []))
         report = clones.release(self.checkout)
         self.assertTrue(report["released"], report)
-        self.assertEqual(self.record(other), original)
+        kept = self.record(other)
+        self.assertEqual((kept["head"], kept["base"]), (original["head"], original["base"]))
+        self.assertTrue(pathlib.Path(kept["bundle"]).is_file())
         self.assertEqual(self.record()["head"], head)
         clones.ensure(Item(other.dir))
         self.assertEqual(Item(other.dir).head_sha(), second)
@@ -633,10 +686,16 @@ class Clones(unittest.TestCase):
         self.assertTrue(report["released"], report)
         self.assertEqual(pathlib.Path(report["bundle"]).parent, self.checkout.parent.parent / "archive")
 
-    def test_refuses_a_detached_commit_with_no_branch(self):
+    def test_saves_a_detached_commit_and_says_how_to_get_it(self):
         git(self.checkout, "checkout", "--detach")
         git(self.checkout, "commit", "--allow-empty", "-m", "detached work")
-        self.assert_kept("detached")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        result = clones.ensure(self.item)
+        self.assertTrue(any("checkout --detach" in line for line in result["leftovers"]["how"]), result)
+        stamp = pathlib.Path(report["bundle"]).stem.split("-", 1)[1]
+        self.assertEqual(git(self.checkout, "rev-parse", f"refs/factory/leftover/{stamp}/main/detached"), head)
 
     def test_multiple_unpushed_branches_share_a_verified_bundle(self):
         first = self.commit()
@@ -670,7 +729,8 @@ class Clones(unittest.TestCase):
         self.assertEqual((self.checkout / "file.txt").read_text(), "new work\n")
 
     def test_cli_idle_protection_succeeds_but_a_missing_item_is_an_error(self):
-        (self.checkout / "untracked").write_text("keep\n")
+        self.big_file(self.checkout, "untracked")
+        self.age(self.checkout)
         with patch.object(nextaction, "code_items", return_value=set(), create=True):
             code, report = self.invoke("release", "--idle", "--dry-run")
         self.assertEqual(code, 0)
@@ -849,11 +909,11 @@ class Clones(unittest.TestCase):
         report = clones.release(self.checkout)
         self.assertTrue(report["released"], report)
         self.assertIsNotNone(report["bundle"])
-        self.assertNotIn("bundle", self.record())
+        self.assertEqual(self.record()["bundle"], report["bundle"])
         heads = self.command("git", "bundle", "list-heads", report["bundle"])
         self.assertIn(tip + " " + ref, heads)
-        clones.ensure(self.item)
-        git(self.checkout, "fetch", report["bundle"], ref + ":" + ref)
+        result = clones.ensure(self.item)
+        self.assertIn(ref, result["leftovers"]["restored"])
         self.assertEqual(git(self.checkout, "rev-parse", ref), tip)
         self.assertEqual(git(self.checkout, "rev-parse", ref + "^{commit}"), head)
 
@@ -898,7 +958,9 @@ class Clones(unittest.TestCase):
         git(self.checkout, "config", "status.showUntrackedFiles", "no")
         (self.checkout / "precious.txt").write_text("keep\n")
         self.assertFalse(git(self.checkout, "status", "--porcelain"))
-        self.assert_kept("uncommitted")
+        self.assertTrue(clones.release(self.checkout)["released"])
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "precious.txt").read_text(), "keep\n")
 
     def test_global_status_config_cannot_hide_untracked_files(self):
         config = self.root / "gitconfig"
@@ -906,7 +968,9 @@ class Clones(unittest.TestCase):
         (self.checkout / "precious.txt").write_text("keep\n")
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}):
             self.assertFalse(git(self.checkout, "status", "--porcelain"))
-            self.assert_kept("uncommitted")
+            self.assertTrue(clones.release(self.checkout)["released"])
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "precious.txt").read_text(), "keep\n")
 
     def add_submodule(self, parent=None, path="modules/child"):
         if parent is None:
@@ -1230,6 +1294,1052 @@ class Clones(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["reports"], [])
         active.assert_called_once_with()
+
+    def test_idle_requires_no_recent_use_lease_or_session(self):
+        self.assertEqual([row["checkout"] for row in clones.release_idle(set(), dry_run=True)["reports"]], [str(self.checkout)])
+        (self.checkout / "file.txt").write_text("recent\n")
+        self.assertEqual(clones.release_idle(set(), dry_run=True)["reports"], [])
+        self.age(self.checkout)
+        self.assertTrue(leases.acquire("worker-1:implement", "implement", "example/project")["ok"])
+        try:
+            self.assertEqual(clones.release_idle(set(), dry_run=True)["reports"], [])
+        finally:
+            leases.release("worker-1:implement")
+        self.age(self.checkout)
+        with patch.object(shiftlock, "ROOT", self.root):
+            lock = self.root / ".shift-lock-express-2.json"
+            write_json(lock, {"owner": "auto-express-event-2026-12-22-1343-s2-example-project-2672-abcd1234",
+                              "acquired_at": iso(), "expires_at": iso(now() + dt.timedelta(hours=1)), "generation": "g"})
+            self.assertEqual(clones.release_idle(set(), dry_run=True)["reports"], [])
+            lock.unlink()
+
+    def test_release_renames_checkout_aside_before_deleting(self):
+        seen = []
+        original = shutil.rmtree
+
+        def observe(path, *args, **kwargs):
+            path = pathlib.Path(path)
+            if ".deleting-" in path.name:
+                seen.append((path.name, self.checkout.exists(), path.exists()))
+                self.assertFalse(self.checkout.exists())
+            return original(path, *args, **kwargs)
+
+        with patch.object(shutil, "rmtree", side_effect=observe):
+            report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0][0].startswith(".example__project.deleting-"))
+        self.assertFalse(seen[0][1])
+        self.assertTrue(seen[0][2])
+        self.assertFalse(self.checkout.exists())
+
+    def test_two_releases_never_overlap(self):
+        held, release_it = threading.Event(), threading.Event()
+        result, worker = {}, None
+
+        def hold():
+            with clones._release_lock(blocking=True):
+                held.set()
+                release_it.wait(5)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.assertTrue(held.wait(5))
+        try:
+            self.assertEqual(clones.release_idle(set(), dry_run=True), {"reports": [], "bytes": 0})
+            self.assertEqual(clones.release(self.checkout, dry_run=True)["status"], "busy")
+            finished = threading.Event()
+
+            def run():
+                result["report"] = clones.release(self.checkout)
+                finished.set()
+
+            worker = threading.Thread(target=run)
+            worker.start()
+            time.sleep(0.2)
+            self.assertFalse(finished.is_set(), "a second release waits for the first")
+        finally:
+            release_it.set()
+            holder.join(5)
+        worker.join(10)
+        self.assertTrue(result["report"]["released"], result)
+
+    def test_ensure_waits_while_checkout_is_being_released(self):
+        self.assertTrue(clones.release(self.checkout)["released"])
+        started, result = threading.Event(), {}
+        with clones._checkout_lock(self.checkout.resolve(), blocking=True):
+            def restore():
+                started.set()
+                result["value"] = clones.ensure(self.item)
+
+            worker = threading.Thread(target=restore)
+            worker.start()
+            self.assertTrue(started.wait(5))
+            time.sleep(0.2)
+            self.assertTrue(worker.is_alive(), "ensure waits for the checkout lock")
+            self.assertFalse(self.checkout.exists())
+        worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(result["value"]["created"])
+        self.assertEqual(self.item.head_sha(), self.base)
+
+    def test_reap_idle_releases_idle_checkouts(self):
+        self.age(self.checkout)
+        result = clones.reap_idle()
+        self.assertEqual([report["checkout"] for report in result["reports"]], [str(self.checkout)])
+        self.assertTrue(result["reports"][0]["released"], result)
+        self.assertFalse(self.checkout.exists())
+
+    def test_a_background_pass_is_bounded_and_leaves_what_must_stay_alone_for_hours(self):
+        others = [self.root / "repos" / f"example__other{number}" for number in range(3)]
+        for number, other in enumerate(others):
+            self.command("git", "clone", self.upstream.as_uri(), str(other))
+            self.age(other, minutes=300 - number)
+        (others[0] / "big.bin").write_bytes(b"0" * (clones.MAX_LEFTOVER_BYTES + 1))
+        self.age(others[0], minutes=300)
+        self.age()
+        with patch.object(clones, "REAP_BATCH", 2):
+            first, second = clones.reap_idle()["reports"], clones.reap_idle()["reports"]
+        self.assertEqual([(report["checkout"], report["released"]) for report in first], [(str(others[0]), False), (str(others[1]), True)],
+                         "the longest unused go first")
+        self.assertEqual([report["checkout"] for report in second], [str(others[2]), str(self.checkout)], "the refused one is not tried again")
+
+    def test_a_background_pass_stops_when_a_remote_refuses(self):
+        other = self.root / "repos" / "example__other"
+        self.command("git", "clone", self.upstream.as_uri(), str(other))
+        for path in (other, self.checkout):
+            self.age(path)
+        self.upstream.rename(self.root / "gone.git")
+        reports = clones.reap_idle()["reports"]
+        self.assertEqual([report["status"] for report in reports], ["error"], "GitHub said no once; the rest waits for the next pass")
+        self.assertTrue(other.exists() and self.checkout.exists())
+
+    def test_space_is_short_below_the_clone_limit(self):
+        for free, short in ((5, True), (20, False)):
+            with patch.dict(CONFIG, limits={"min_clone_free_gib": 12}), \
+                    patch.object(clones.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(100 * 2**30, (100 - free) * 2**30, free * 2**30)):
+                self.assertEqual(clones.space_short(), short)
+
+    def test_staged_untracked_and_caches_round_trip(self):
+        (self.checkout / "file.txt").write_text("staged\n")
+        git(self.checkout, "add", "file.txt")
+        (self.checkout / "new.txt").write_text("new\n")
+        for cache in (".cache", "coverage", ".turbo"):
+            (self.checkout / cache).mkdir()
+            (self.checkout / cache / "x").write_text("junk\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertIn("refs/factory/leftover/", self.command("git", "bundle", "list-heads", report["bundle"]))
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "file.txt").read_text(), "staged\n")
+        self.assertEqual((self.checkout / "new.txt").read_text(), "new\n")
+        for cache in (".cache", "coverage", ".turbo"):
+            self.assertFalse((self.checkout / cache).exists())
+
+    def test_large_stash_file_is_refused_naming_it(self):
+        (self.checkout / "file.txt").write_bytes(b"x" * (21 * 1024 ** 2))
+        git(self.checkout, "stash", "push")
+        report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("file.txt", " ".join(report["why"]))
+        self.assertIn("20 MB", " ".join(report["why"]))
+        self.assertTrue(self.checkout.exists())
+        self.assertEqual(len(git(self.checkout, "stash", "list").splitlines()), 1)
+
+    def test_unverified_bundle_keeps_checkout(self):
+        self.commit()
+        with patch.object(clones, "_verify_bundle", side_effect=CommandError("bundle restore check failed")):
+            report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("bundle restore check failed", " ".join(report["why"]))
+        self.assertTrue(self.checkout.exists())
+        self.assertIsNone(self.record())
+        self.assertEqual(list((self.root / "archive").glob("*.bundle")), [])
+
+    def test_release_saves_and_removes_idle_own_worktree(self):
+        worktree = self.root / "worktrees" / "baseline"
+        git(self.checkout, "worktree", "add", "-b", "contrib/baseline", str(worktree), "origin/main")
+        (worktree / "file.txt").write_text("baseline work\n")
+        other = self.make_item("baseline", create_branch=False)
+        other.meta.update(clone=str(worktree), branch="contrib/baseline")
+        other.save()
+        self.age(worktree)
+        self.age(self.checkout)
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertFalse(self.checkout.exists())
+        self.assertFalse(worktree.exists())
+        self.assertIsNotNone(self.record(other)["bundle"])
+        result = clones.ensure(Item(other.dir))
+        self.assertEqual((worktree / "file.txt").read_text(), "baseline work\n")
+        self.assertTrue(any("/worktree-" in ref for ref in result["leftovers"]["restored"]), result)
+
+    def test_a_comparison_worktree_goes_with_its_clone_wherever_the_factory_works(self):
+        """2026-12-22: bases left in baselines/, validation/ and /tmp kept 23 of 80 checkouts."""
+        scratch = self.root.parent / f"{self.root.name}-scratch"
+        scratch.mkdir()
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        places = [self.root / "baselines" / "one", scratch / "two"]
+        for worktree in places:
+            git(self.checkout, "worktree", "add", "--detach", str(worktree), self.base)
+        (places[1] / "notes.txt").write_text("keep\n")
+        for path in (*places, self.checkout):
+            self.age(path)
+        with patch.object(clones, "SCRATCH", ()):
+            report = clones.release(self.checkout)
+            self.assertFalse(report["released"])
+            self.assertIn(f"{places[1]} is outside the places the factory works in", " ".join(report["why"]))
+            self.assertTrue(all(path.exists() for path in (*places, self.checkout)))
+        with patch.object(clones, "SCRATCH", (scratch,)):
+            report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertFalse(any(path.exists() for path in (*places, self.checkout)))
+        ref = self.record()["leftovers"]["worktrees"][0]["ref"]
+        self.assertIn("worktree-two", ref)
+        self.assertIn(ref, git(self.upstream, "bundle", "list-heads", self.record()["bundle"]))
+
+    def test_release_refuses_busy_own_worktree(self):
+        worktree = self.root / "review-worktrees" / "baseline"
+        git(self.checkout, "worktree", "add", "-b", "contrib/baseline", str(worktree), "origin/main")
+        self.age(self.checkout)
+        report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn(str(worktree), " ".join(report["why"]))
+        self.assertIn("not idle", " ".join(report["why"]))
+        self.assertTrue(worktree.exists() and self.checkout.exists())
+
+    def test_release_compacts_older_bundle_after_repointing_sibling(self):
+        first = self.commit()
+        other = self.make_item("second")
+        second = self.commit(other)
+        r1 = clones.release(self.checkout)
+        self.assertTrue(r1["released"], r1)
+        old = pathlib.Path(r1["bundle"])
+        clones.ensure(self.item)
+        clones.ensure(other)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("advanced\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "advance")
+        advanced = self.item.head_sha()
+        r2 = clones.release(self.checkout)
+        self.assertTrue(r2["released"], r2)
+        new = pathlib.Path(r2["bundle"])
+        self.assertNotEqual(old, new)
+        self.assertFalse(old.exists())
+        self.assertEqual(self.record(other)["bundle"], str(new))
+        self.assertEqual(self.record(other)["head"], second)
+        self.assertEqual(self.record()["head"], advanced)
+        self.assertEqual(r2["compacted"]["removed"], [str(old)])
+
+    def test_release_keeps_bundle_holding_unique_commit(self):
+        first = self.commit()
+        r1 = clones.release(self.checkout)
+        old = pathlib.Path(r1["bundle"])
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        git(self.checkout, "reset", "--hard", self.base)
+        (self.checkout / "file.txt").write_text("divergent\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "divergent")
+        r2 = clones.release(self.checkout)
+        self.assertTrue(r2["released"], r2)
+        self.assertTrue(old.exists())
+        self.assertEqual([entry["bundle"] for entry in r2["compacted"]["kept"]], [str(old)])
+        self.assertNotIn(first, self.command("git", "bundle", "list-heads", r2["bundle"]))
+
+    def test_compact_archive_dry_run_and_real(self):
+        first = self.commit()
+        r1 = clones.release(self.checkout)
+        old = pathlib.Path(r1["bundle"])
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        git(self.checkout, "reset", "--hard", self.base)
+        (self.checkout / "file.txt").write_text("divergent\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "divergent")
+        r2 = clones.release(self.checkout)
+        new = pathlib.Path(r2["bundle"])
+        self.assertTrue(old.exists())
+        sibling = self.make_item("sibling", create_branch=False)
+        sibling.meta["released"] = {"at": "2026-01-01T00:00:00+00:00", "branch": "contrib/sibling", "head": first,
+                                    "base": self.base, "origin": self.upstream.as_uri(),
+                                    "remotes": {"origin": {"url": self.upstream.as_uri()}, "fork": {"url": self.fork.as_uri()}},
+                                    "bundle": str(old)}
+        sibling.save()
+        git(self.seed, "fetch", str(old), "refs/heads/contrib/fix:refs/heads/recovered")
+        git(self.seed, "push", str(self.fork), "refs/heads/recovered:refs/heads/contrib/fix")
+        code, dry = self.invoke("compact-archive", "--dry-run")
+        self.assertEqual(code, 0, dry)
+        self.assertEqual(dry["removed"], [str(old)])
+        self.assertTrue(old.exists())
+        self.assertEqual(read_json(sibling.meta_path)["released"]["bundle"], str(old))
+        code, real = self.invoke("compact-archive")
+        self.assertEqual(code, 0, real)
+        self.assertEqual(real["removed"], [str(old)])
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+        self.assertEqual(read_json(sibling.meta_path)["released"]["bundle"], str(new))
+
+    def test_compact_archive_keeps_unique_commit(self):
+        self.commit()
+        r1 = clones.release(self.checkout)
+        old = pathlib.Path(r1["bundle"])
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        git(self.checkout, "reset", "--hard", self.base)
+        (self.checkout / "file.txt").write_text("divergent\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "divergent")
+        clones.release(self.checkout)
+        code, report = self.invoke("compact-archive")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["removed"], [])
+        self.assertEqual([entry["bundle"] for entry in report["kept"]], [str(old)])
+        self.assertTrue(old.exists())
+
+    def test_clone_releases_idle_checkouts_lru_until_room(self):
+        other = self.root / "repos" / "other__project"
+        self.command("git", "clone", self.upstream.as_uri(), str(other))
+        self.age(self.checkout, minutes=120)
+        self.age(other, minutes=60)
+        target = self.root / "repos" / "target__project"
+        calls = []
+        real = clones._release_locked
+
+        def observe(checkout, dry_run=False, active=None):
+            calls.append(pathlib.Path(checkout).resolve())
+            return real(checkout, dry_run=dry_run, active=active)
+
+        def usage(_path):
+            existing = sum(1 for candidate in (self.checkout, other) if candidate.exists())
+            free = (14 - existing * 5) * 2**30
+            return shutil._ntuple_diskusage(100 * 2**30, 100 * 2**30 - free, free)
+
+        original = clones.run
+
+        def local_clone(args, **kwargs):
+            if args[:2] == ["git", "clone"]:
+                self.assertEqual(args[2:4], ["--filter=blob:none", "https://github.com/target/project.git"])
+                args = [*args[:3], self.upstream.as_uri(), *args[4:]]
+            return original(args, **kwargs)
+
+        with patch.dict(CONFIG, {"limits": {**CONFIG["limits"], "min_clone_free_gib": 12}}), \
+                patch.object(clones, "_release_locked", side_effect=observe), \
+                patch.object(shutil, "disk_usage", side_effect=usage), \
+                patch.object(clones, "run", side_effect=local_clone):
+            result = clones.ensure_repo("target/project")
+        self.assertEqual(result, target)
+        self.assertTrue(target.exists())
+        self.assertEqual(calls, [self.checkout.resolve(), other.resolve()])
+        self.assertFalse(self.checkout.exists())
+        self.assertFalse(other.exists())
+
+    def test_clone_refuses_when_idle_release_cannot_free_enough(self):
+        other = self.root / "repos" / "other__project"
+        self.command("git", "clone", self.upstream.as_uri(), str(other))
+        self.age(self.checkout)
+        self.age(other)
+        self.assertTrue(leases.acquire("worker-1:implement", "implement", "example/project")["ok"])
+        self.addCleanup(leases.release, "worker-1:implement")
+        usage = shutil._ntuple_diskusage(100 * 2**30, 95 * 2**30, 5 * 2**30)
+        with patch.dict(CONFIG, {"limits": {**CONFIG["limits"], "min_clone_free_gib": 12}}), \
+                patch.object(shutil, "disk_usage", return_value=usage):
+            with self.assertRaises(CommandError) as error:
+                clones.ensure_repo("target/project")
+        message = str(error.exception)
+        self.assertIn("12 GiB", message)
+        self.assertIn(str(self.checkout), message)
+        self.assertIn("leased by worker-1", message)
+        self.assertFalse((self.root / "repos" / "target__project").exists())
+        self.assertFalse(other.exists())
+
+    def test_clone_space_limit_is_twelve_gib(self):
+        config = read_json(pathlib.Path(__file__).resolve().parent.parent / "factory.config.json")
+        self.assertEqual(config["limits"]["min_clone_free_gib"], 12)
+
+    def test_status_answers_from_saved_size_without_git_walks(self):
+        first = clones.status()
+        self.assertTrue((self.root / "clone-measurements.json").exists())
+        with patch.object(clones.clean, "size", side_effect=AssertionError("size walk is slow")), \
+                patch.object(clones, "_bundle_refs", side_effect=AssertionError("ref walk is slow")):
+            second = clones.status()
+        self.assertEqual(second[0]["size"], first[0]["size"])
+        self.assertTrue(second[0]["idle"])
+        self.assertEqual(second[0]["why"], [])
+
+
+    def test_bundle_restores_unpushed_branch_and_leftovers_together(self):
+        head = self.commit()
+        (self.checkout / "file.txt").write_text("dirty\n")
+        (self.checkout / "new.txt").write_text("new\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        heads = self.command("git", "bundle", "list-heads", report["bundle"])
+        self.assertIn("refs/heads/contrib/fix", heads)
+        self.assertIn("refs/factory/leftover/", heads)
+        clones.ensure(self.item)
+        self.assertEqual(self.item.head_sha(), head)
+        self.assertEqual((self.checkout / "file.txt").read_text(), "dirty\n")
+        self.assertEqual((self.checkout / "new.txt").read_text(), "new\n")
+
+    def test_release_idle_keeps_active_worktree_item(self):
+        worktree = self.root / "worktrees" / "active"
+        git(self.checkout, "worktree", "add", "-b", "contrib/active", str(worktree), "origin/main")
+        other = self.make_item("active", create_branch=False)
+        other.meta.update(clone=str(worktree), branch="contrib/active")
+        other.save()
+        self.age(worktree)
+        self.age(self.checkout)
+        result = clones.release_idle({other.dir})
+        self.assertFalse(any(report["released"] for report in result["reports"]), result)
+        self.assertTrue(worktree.exists() and self.checkout.exists())
+
+    def test_release_compaction_repoints_before_deleting_and_keeps_old_on_failure(self):
+        first = self.commit()
+        other = self.make_item("second")
+        second = self.commit(other)
+        r1 = clones.release(self.checkout)
+        old = pathlib.Path(r1["bundle"])
+        clones.ensure(self.item)
+        clones.ensure(other)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("advanced\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "advance")
+        observed = []
+        real = clones._repoint_records
+
+        def watch(old_paths, new_path):
+            observed.append(all(pathlib.Path(path).exists() for path in old_paths))
+            return real(old_paths, new_path)
+
+        with patch.object(clones, "_repoint_records", side_effect=watch):
+            r2 = clones.release(self.checkout)
+        self.assertTrue(r2["released"], r2)
+        self.assertEqual(observed, [True], "records are repointed while the old bundle still exists")
+        self.assertFalse(old.exists())
+        middle = pathlib.Path(r2["bundle"])
+        clones.ensure(self.item)
+        clones.ensure(other)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("again\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "advance again")
+        with patch.object(clones, "_repoint_records", side_effect=OSError("disk full")):
+            r3 = clones.release(self.checkout)
+        self.assertTrue(r3["released"], r3)
+        self.assertTrue(middle.exists(), "a bundle whose records could not be repointed stays")
+        self.assertEqual([entry["bundle"] for entry in r3["compacted"]["kept"]], [str(middle)])
+
+    def test_status_explains_leases_without_running_git_status(self):
+        self.assertTrue(leases.acquire("worker-1:implement", "implement", "example/project")["ok"])
+        self.addCleanup(leases.release, "worker-1:implement")
+        with patch.object(clones, "_dirty", side_effect=AssertionError("status must not walk the checkout")):
+            row = clones.status()[0]
+        self.assertFalse(row["idle"])
+        self.assertIn("leased by worker-1", " ".join(row["why"]))
+
+
+    def test_release_idle_includes_worktrees_under_data_directory(self):
+        worktree = self.root / "worktrees" / "baseline"
+        git(self.checkout, "worktree", "add", "-b", "contrib/baseline", str(worktree), "origin/main")
+        self.age(worktree)
+        self.age(self.checkout)
+        result = clones.release_idle(set())
+        self.assertEqual([report["checkout"] for report in result["reports"]], [str(worktree), str(self.checkout)])
+        self.assertTrue(all(report["released"] for report in result["reports"]), result)
+        self.assertFalse(worktree.exists())
+        self.assertFalse(self.checkout.exists())
+
+
+    def test_bundle_collision_between_same_named_checkouts_keeps_both(self):
+        second = self.root / "workspace" / "run1" / "example__project"
+        second.parent.mkdir(parents=True)
+        self.command("git", "clone", self.upstream.as_uri(), str(second))
+        self.identity(second)
+        other = self.make_item("second", checkout=second)
+        first_head = self.commit(self.item)
+        second_head = self.commit(other)
+        self.age(second)
+        self.age(self.checkout)
+        fixed = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)
+        with patch.object(clones, "now", return_value=fixed):
+            result = clones.release_idle(set())
+        self.assertEqual({report["checkout"]: report["status"] for report in result["reports"]},
+                         {str(self.checkout): "released", str(second): "released"}, result)
+        bundles = sorted((self.root / "archive").glob("*.bundle"))
+        self.assertEqual(len(bundles), 2)
+        heads = " ".join(self.command("git", "bundle", "list-heads", str(bundle)) for bundle in bundles)
+        self.assertIn(first_head, heads)
+        self.assertIn(second_head, heads)
+
+    def test_existing_bundle_at_target_is_not_removed(self):
+        self.commit()
+        fixed = dt.datetime(2026, 12, 22, 15, 0, tzinfo=dt.timezone.utc)
+        with patch.object(clones, "now", return_value=fixed):
+            target = clones._archive(self.checkout)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"keep me")
+            report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("bundle already exists", " ".join(report["why"]))
+        self.assertEqual(target.read_bytes(), b"keep me")
+        self.assertTrue(self.checkout.exists())
+        self.assertIsNone(self.record())
+
+    def test_nested_git_repository_is_refused_not_silently_lost(self):
+        nested = self.checkout / "nested"
+        self.command("git", "init", "-b", "main", str(nested))
+        self.identity(nested)
+        (nested / "secret.txt").write_text("precious\n")
+        git(nested, "add", ".")
+        git(nested, "commit", "-m", "nested work")
+        (nested / "more.txt").write_text("dirty\n")
+        self.assert_kept("untracked git repository nested")
+        self.assertEqual((nested / "secret.txt").read_text(), "precious\n")
+        self.assertEqual((nested / "more.txt").read_text(), "dirty\n")
+
+    def test_linked_worktree_dirty_submodule_is_refused(self):
+        child = self.add_submodule()
+        worktree = self.root / "worktrees" / "sub"
+        git(self.checkout, "worktree", "add", "-b", "contrib/sub", str(worktree), self.item.meta["branch"])
+        self.command("git", "-C", str(worktree), "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+        (worktree / "modules" / "child" / "precious.txt").write_text("keep\n")
+        self.age(worktree)
+        self.age(self.checkout)
+        report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("submodule modules/child", " ".join(report["why"]))
+        self.assertTrue((worktree / "modules" / "child" / "precious.txt").exists())
+        self.assertTrue(self.checkout.exists())
+
+    def test_retry_after_crash_during_clone_restores_the_branch(self):
+        head = self.commit()
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        record = self.record()
+        original = clones.run
+
+        def crash(args, **kwargs):
+            if args[:2] == ["git", "clone"]:
+                original(args, **kwargs)
+                raise SystemExit("killed after clone")
+            return original(args, **kwargs)
+
+        with patch.object(clones, "run", side_effect=crash):
+            with self.assertRaises(SystemExit):
+                clones.ensure(self.item)
+        self.assertTrue(clones._sidecar_marker(self.checkout).exists())
+        self.assertEqual(self.record(), record)
+        result = clones.ensure(self.item)
+        self.assertEqual(result["head"], head)
+        self.assertEqual(git(self.checkout, "branch", "--show-current"), "contrib/fix")
+        self.assertEqual(self.item.head_sha(), head)
+        self.assertEqual((self.checkout / "file.txt").read_text(), "contrib/fix\n")
+        self.assertIsNone(self.record())
+
+    def test_partial_clone_without_usable_git_keeps_record(self):
+        head = self.commit()
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        record = self.record()
+        (self.checkout / ".git").mkdir(parents=True)
+        (self.checkout / "partial.txt").write_text("half\n")
+        clones._sidecar_marker(self.checkout).write_text(json.dumps(
+            {"item": str(self.item.dir), "branch": "contrib/fix", "head": head, "released": True}))
+        with self.assertRaisesRegex(CommandError, "move it aside"):
+            clones.ensure(self.item)
+        self.assertEqual(self.record(), record)
+
+    def test_staged_only_content_is_restored(self):
+        (self.checkout / "file.txt").write_text("staged only\n")
+        git(self.checkout, "add", "file.txt")
+        (self.checkout / "file.txt").write_text("base\n")
+        self.assertEqual(git(self.checkout, "status", "--porcelain").strip(), "MM file.txt")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        heads = self.command("git", "bundle", "list-heads", report["bundle"])
+        self.assertIn("/index", heads)
+        clones.ensure(self.item)
+        self.assertEqual(git(self.checkout, "status", "--porcelain").strip(), "MM file.txt")
+        self.assertEqual(git(self.checkout, "show", ":file.txt"), "staged only")
+        self.assertEqual((self.checkout / "file.txt").read_text(), "base\n")
+
+    def test_staged_added_then_deleted_file_is_restored_staged(self):
+        (self.checkout / "new.txt").write_text("new\n")
+        git(self.checkout, "add", "new.txt")
+        (self.checkout / "new.txt").unlink()
+        self.assertEqual(git(self.checkout, "status", "--porcelain").strip(), "AD new.txt")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        self.assertEqual(git(self.checkout, "status", "--porcelain").strip(), "AD new.txt")
+        self.assertFalse((self.checkout / "new.txt").exists())
+
+    def test_pathspec_magic_filenames_are_saved_literally(self):
+        (self.checkout / "file.txt").write_text("changed\n")
+        (self.checkout / "other.txt").write_text("other\n")
+        (self.checkout / ":(exclude)other.txt").write_text("magic\n")
+        (self.checkout / ":notes.txt").write_text("notes\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        for name, text in (("file.txt", "changed\n"), ("other.txt", "other\n"),
+                           (":(exclude)other.txt", "magic\n"), (":notes.txt", "notes\n")):
+            self.assertEqual((self.checkout / name).read_text(), text, name)
+
+    def test_nested_folder_named_like_a_cache_is_saved(self):
+        (self.checkout / "docs" / "coverage").mkdir(parents=True)
+        (self.checkout / "docs" / "coverage" / "notes.md").write_text("real work\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertIsNotNone(report["bundle"])
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "docs" / "coverage" / "notes.md").read_text(), "real work\n")
+
+    def test_top_level_cache_with_a_tracked_file_is_saved(self):
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "coverage").mkdir()
+        (self.checkout / "coverage" / "report.txt").write_text("tracked\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "tracked coverage")
+        (self.checkout / "coverage" / "new.txt").write_text("real\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "coverage" / "new.txt").read_text(), "real\n")
+
+    def test_extra_unpushed_branch_is_recorded_and_restored(self):
+        git(self.checkout, "checkout", "-b", "side-work", self.base)
+        (self.checkout / "side.txt").write_text("side\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "side")
+        side_tip = git(self.checkout, "rev-parse", "HEAD")
+        git(self.checkout, "checkout", "main")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertEqual(self.record()["bundle"], report["bundle"])
+        result = clones.ensure(self.item)
+        self.assertIn("refs/heads/side-work", result["leftovers"]["restored"])
+        self.assertEqual(git(self.checkout, "rev-parse", "side-work"), side_tip)
+
+    def test_detached_commit_is_saved_again_after_leftover_ref_restore(self):
+        git(self.checkout, "checkout", "--detach")
+        git(self.checkout, "commit", "--allow-empty", "-m", "detached work")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        first = clones.release(self.checkout)
+        self.assertTrue(first["released"], first)
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", "--detach", head)
+        second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        record = self.record()
+        self.assertIn("bundle", record)
+        self.assertTrue(record["leftovers"].get("detached"))
+        clones.ensure(self.item)
+        self.assertEqual(git(self.checkout, "rev-parse", f"{head}^{{commit}}"), head)
+        self.assertIsNone(self.record())
+
+    def test_main_stash_and_branch_are_restored_for_worktree_item(self):
+        worktree = self.root / "worktrees" / "wt"
+        other = self.make_item("wt", create_branch=False)
+        git(self.checkout, "worktree", "add", "-b", other.meta["branch"], str(worktree), "origin/main")
+        other.meta["clone"] = str(worktree)
+        other.save()
+        (self.checkout / "file.txt").write_text("main stash\n")
+        git(self.checkout, "stash", "push")
+        git(self.checkout, "checkout", "-b", "mainonly", self.base)
+        (self.checkout / "mainonly.txt").write_text("main branch\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "main only")
+        main_tip = git(self.checkout, "rev-parse", "HEAD")
+        git(self.checkout, "checkout", "main")
+        self.age(worktree)
+        self.age(self.checkout)
+        result = clones.release_idle(set())
+        self.assertEqual({row["checkout"] for row in result["reports"] if row["released"]},
+                         {str(worktree), str(self.checkout)}, result)
+        clones.ensure(other)
+        self.assertEqual(len(git(worktree, "stash", "list").splitlines()), 1)
+        self.assertIn("main stash", git(worktree, "stash", "show", "-p"))
+        self.assertEqual(git(worktree, "rev-parse", "mainonly"), main_tip)
+
+    def test_merge_in_progress_is_refused(self):
+        git(self.checkout, "checkout", "-b", "side", self.base)
+        (self.checkout / "file.txt").write_text("side\n")
+        git(self.checkout, "commit", "-am", "side")
+        git(self.checkout, "checkout", "main")
+        (self.checkout / "file.txt").write_text("main\n")
+        git(self.checkout, "commit", "-am", "main")
+        with self.assertRaises(CommandError):
+            git(self.checkout, "merge", "side")
+        self.assert_kept("merge in progress")
+
+    def test_rebase_in_progress_is_refused(self):
+        git(self.checkout, "checkout", "-b", "side", self.base)
+        (self.checkout / "file.txt").write_text("side\n")
+        git(self.checkout, "commit", "-am", "side")
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("branch\n")
+        git(self.checkout, "commit", "-am", "branch")
+        with self.assertRaises(CommandError):
+            git(self.checkout, "rebase", "side")
+        report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("rebase in progress", " ".join(report["why"]))
+        self.assertTrue(self.checkout.exists())
+
+    def test_write_during_size_or_compaction_cancels_release(self):
+        self.commit()
+        original = clones.clean.size
+
+        def write_late(path):
+            (self.checkout / "late.txt").write_text("late\n")
+            return original(path)
+
+        with patch.object(clones.clean, "size", side_effect=write_late):
+            report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("changed during release", " ".join(report["why"]))
+        self.assertTrue(self.checkout.exists())
+        self.assertEqual((self.checkout / "late.txt").read_text(), "late\n")
+
+        def compact_late(checkout, bundle, remotes):
+            (self.checkout / "late2.txt").write_text("late2\n")
+            return {"removed": [], "kept": []}
+
+        with patch.object(clones, "_compact_with", side_effect=compact_late):
+            report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("changed during release", " ".join(report["why"]))
+        self.assertEqual((self.checkout / "late2.txt").read_text(), "late2\n")
+
+    def test_lease_acquired_during_release_cancels_it(self):
+        self.commit()
+        original = clones.clean.size
+
+        def lease_late(path):
+            leases.acquire("worker-1:implement", "implement", "example/project")
+            return original(path)
+
+        self.addCleanup(leases.release, "worker-1:implement")
+        with patch.object(clones.clean, "size", side_effect=lease_late):
+            report = clones.release(self.checkout)
+        self.assertFalse(report["released"], report)
+        self.assertIn("leased by worker-1", " ".join(report["why"]))
+        self.assertTrue(self.checkout.exists())
+
+    def test_compaction_refetches_remote_before_deleting_old_bundle(self):
+        self.commit(push=True)
+        first = clones.release(self.checkout)
+        old = pathlib.Path(first["bundle"])
+        self.assertTrue(old.exists())
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        git(self.checkout, "reset", "--hard", self.base)
+        (self.checkout / "file.txt").write_text("diverged\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "diverged")
+        original = clones._compact_with
+
+        def force_push_then_compact(checkout, new_bundle, remotes):
+            git(self.fork, "update-ref", "refs/heads/contrib/fix", self.base)
+            return original(checkout, new_bundle, remotes)
+
+        with patch.object(clones, "_compact_with", side_effect=force_push_then_compact):
+            second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        self.assertTrue(old.exists(), "the old bundle holds a commit the remote no longer has")
+        self.assertEqual([entry["bundle"] for entry in second["compacted"]["kept"]], [str(old)])
+
+    def test_failed_bundle_fetch_keeps_release_record(self):
+        (self.checkout / "file.txt").write_text("keep me\n")
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        bundle = pathlib.Path(report["bundle"])
+        data = bundle.read_bytes()
+        bundle.unlink()
+        record = self.record()
+        result = clones.ensure(self.item)
+        self.assertEqual(self.record(), record)
+        self.assertIn(str(bundle), " ".join(result["leftovers"]["how"]))
+        self.assertEqual((self.checkout / "file.txt").read_text(), "base\n")
+        bundle.write_bytes(data)
+        clones.ensure(self.item)
+        self.assertIsNone(self.record())
+        self.assertEqual((self.checkout / "file.txt").read_text(), "keep me\n")
+
+    def test_nested_file_edit_counts_as_recent_use(self):
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "src").mkdir()
+        (self.checkout / "src" / "code.py").write_text("old\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "add source")
+        self.age(self.checkout)
+        self.assertTrue(clones.status()[0]["idle"])
+        (self.checkout / "src" / "code.py").write_text("new content\n")
+        row = clones.status()[0]
+        self.assertFalse(row["idle"])
+        self.assertIn("used 0 minutes ago", " ".join(row["why"]))
+        self.assertEqual(clones.release_idle(set(), dry_run=True)["reports"], [])
+        self.assertTrue(clones.release(self.checkout)["released"])
+        clones.ensure(self.item)
+        self.assertEqual((self.checkout / "src" / "code.py").read_text(), "new content\n")
+
+    def test_multiple_stashes_restore_in_order(self):
+        for name in ("one", "two", "three"):
+            (self.checkout / "file.txt").write_text(name + "\n")
+            git(self.checkout, "stash", "push", "-m", name)
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        clones.ensure(self.item)
+        messages = [line.split(": ")[-1] for line in git(self.checkout, "stash", "list").splitlines()]
+        self.assertEqual(messages, ["three", "two", "one"])
+
+    def test_worktree_detached_commit_says_how_to_get_it(self):
+        worktree = self.root / "worktrees" / "detached"
+        git(self.checkout, "worktree", "add", "--detach", str(worktree), self.base)
+        git(worktree, "commit", "--allow-empty", "-m", "detached in worktree")
+        head = git(worktree, "rev-parse", "HEAD")
+        self.age(worktree)
+        self.age(self.checkout)
+        report = clones.release(self.checkout)
+        self.assertTrue(report["released"], report)
+        self.assertFalse(worktree.exists())
+        result = clones.ensure(self.item)
+        self.assertTrue(any("checkout --detach" in line for line in result["leftovers"]["how"]), result)
+        self.assertEqual(git(self.checkout, "rev-parse", f"{head}^{{commit}}"), head)
+
+    def test_status_does_not_claim_content_is_releasable(self):
+        self.big_file(self.checkout, "big.bin")
+        row = clones.status()[0]
+        self.assertNotIn("releasable", row)
+        git(self.checkout, "checkout", "-b", "side", self.base)
+        (self.checkout / "file.txt").write_text("side\n")
+        git(self.checkout, "commit", "-am", "side")
+        git(self.checkout, "checkout", "main")
+        (self.checkout / "file.txt").write_text("main\n")
+        git(self.checkout, "commit", "-am", "main")
+        with self.assertRaises(CommandError):
+            git(self.checkout, "merge", "side")
+        row = clones.status()[0]
+        self.assertFalse(row["idle"])
+        self.assertIn("merge in progress", " ".join(row["why"]))
+
+    def test_compact_archive_keeps_old_bundle_with_leftover_ref_name(self):
+        git(self.checkout, "checkout", "--detach")
+        git(self.checkout, "commit", "--allow-empty", "-m", "detached work")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        first = clones.release(self.checkout)
+        old = pathlib.Path(first["bundle"])
+        self.assertTrue(old.exists())
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", "--detach", head)
+        second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        self.assertTrue(old.exists())
+        self.assertEqual([entry["bundle"] for entry in second["compacted"]["kept"]], [str(old)])
+        report = clones.compact_archive()
+        self.assertTrue(old.exists())
+        self.assertEqual([entry["bundle"] for entry in report["kept"]], [str(old)])
+        clones.ensure(self.item)
+        self.assertEqual(git(self.checkout, "rev-parse", f"{head}^{{commit}}"), head)
+
+    def test_unreadable_old_bundle_is_kept(self):
+        self.commit()
+        first = clones.release(self.checkout)
+        old = pathlib.Path(first["bundle"])
+        clones.ensure(self.item)
+        old.write_bytes(b"not a bundle")
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("newer\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "newer")
+        second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        self.assertTrue(old.exists())
+        self.assertEqual([entry["bundle"] for entry in second["compacted"]["kept"]], [str(old)])
+        report = clones.compact_archive()
+        self.assertTrue(old.exists())
+        self.assertIn(str(old), [entry["bundle"] for entry in report["kept"]])
+
+    def test_compaction_keeps_old_bundle_when_new_needs_more_remote_history(self):
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "p.txt").write_text("p\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "P")
+        p = git(self.checkout, "rev-parse", "HEAD")
+        (self.checkout / "t.txt").write_text("t\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "T1")
+        first = clones.release(self.checkout)
+        old = pathlib.Path(first["bundle"])
+        self.assertTrue(first["released"], first)
+        clones.ensure(self.item)
+        git(self.checkout, "push", "origin", f"{p}:refs/heads/main")
+        second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        self.assertTrue(old.exists(), "the old bundle needs only base; the new one needs P from origin")
+        self.assertEqual([entry["bundle"] for entry in second["compacted"]["kept"]], [str(old)])
+
+    def test_compaction_keeps_old_bundle_when_new_bundle_drops_a_branch_ref(self):
+        first_head = self.commit()
+        other = self.make_item("second")
+        git(self.checkout, "branch", "-f", other.meta["branch"], first_head)
+        first = clones.release(self.checkout)
+        old = pathlib.Path(first["bundle"])
+        self.assertTrue(first["released"], first)
+        clones.ensure(other)
+        git(self.checkout, "branch", "-D", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("advance\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "advance")
+        second = clones.release(self.checkout)
+        self.assertTrue(second["released"], second)
+        self.assertTrue(old.exists())
+        self.assertEqual([entry["bundle"] for entry in second["compacted"]["kept"]], [str(old)])
+
+    def test_compact_archive_keeps_bundles_of_same_named_checkouts_apart(self):
+        second = self.root / "workspace" / "run1" / "example__project"
+        second.parent.mkdir(parents=True)
+        self.command("git", "clone", self.upstream.as_uri(), str(second))
+        self.identity(second)
+        second_dir = self.root / "runs" / "2026-01-01" / "second-fix"
+        second_dir.mkdir(parents=True)
+        git(second, "branch", "contrib/fix", "origin/main")
+        write_json(second_dir / "item.json", {"repo": "example/project", "branch": "contrib/fix", "base": "main",
+                                              "clone": str(second), "status": "submitted", "schema": 2})
+        other = Item(second_dir)
+        self.commit(self.item, push=True)
+        self.commit(other)
+        first = clones.release(self.checkout)
+        first_bundle = pathlib.Path(first["bundle"])
+        second_report = clones.release(second)
+        second_bundle = pathlib.Path(second_report["bundle"])
+        self.assertTrue(first["released"] and second_report["released"], (first, second_report))
+        report = clones.compact_archive()
+        self.assertEqual(report["removed"], [])
+        self.assertTrue(first_bundle.exists())
+        self.assertTrue(second_bundle.exists())
+        self.assertEqual(self.record()["bundle"], str(first_bundle))
+        self.assertEqual(read_json(other.meta_path)["released"]["bundle"], str(second_bundle))
+
+    def test_compact_archive_takes_release_lock(self):
+        self.commit()
+        first = clones.release(self.checkout)
+        clones.ensure(self.item)
+        git(self.checkout, "checkout", self.item.meta["branch"])
+        (self.checkout / "file.txt").write_text("diverged\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "diverged")
+        clones.release(self.checkout)
+        held, release_it, done = threading.Event(), threading.Event(), threading.Event()
+
+        def hold():
+            with clones._release_lock(blocking=True):
+                held.set()
+                release_it.wait(5)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.assertTrue(held.wait(5))
+
+        def run():
+            clones.compact_archive(dry_run=True)
+            done.set()
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        try:
+            self.assertFalse(done.wait(0.3), "compact-archive waits for the release lock")
+        finally:
+            release_it.set()
+            holder.join(5)
+        self.assertTrue(done.wait(10))
+        worker.join(10)
+
+    def test_release_idle_does_not_hold_the_release_lock_between_checkouts(self):
+        second = self.root / "repos" / "other__project"
+        self.command("git", "clone", self.upstream.as_uri(), str(second))
+        self.age(second)
+        self.age(self.checkout)
+        free = []
+        original = clones._idle_blockers
+
+        def observe(checkout, items, active, state, at, used=None):
+            with clones._release_lock(blocking=False) as locked:
+                free.append(locked)
+            return original(checkout, items, active, state, at, used=used)
+
+        with patch.object(clones, "_idle_blockers", side_effect=observe):
+            result = clones.release_idle(set())
+        self.assertEqual(len(result["reports"]), 2, result)
+        self.assertTrue(all(free), "the release lock is free between checkout releases")
+
+    def test_status_reads_items_once(self):
+        with patch.object(clones, "_items", wraps=clones._items) as items:
+            rows = clones.status()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(items.call_count, 1)
+
+    def test_reap_idle_uses_saved_sizes_without_walking(self):
+        self.age(self.checkout)
+        clones._measure_checkouts()
+        with patch.object(clones.clean, "size", side_effect=AssertionError("saved size should be used")):
+            result = clones.reap_idle()
+        self.assertTrue(result["reports"][0]["released"], result)
+        self.assertFalse(self.checkout.exists())
+
+    def test_make_room_refusal_uses_saved_sizes(self):
+        self.age(self.checkout)
+        clones._measure_checkouts()
+        self.assertTrue(leases.acquire("worker-1:implement", "implement", "example/project")["ok"])
+        self.addCleanup(leases.release, "worker-1:implement")
+        usage = shutil._ntuple_diskusage(100 * 2**30, 95 * 2**30, 5 * 2**30)
+        with patch.dict(CONFIG, {"limits": {**CONFIG["limits"], "min_clone_free_gib": 12}}), \
+                patch.object(shutil, "disk_usage", return_value=usage), \
+                patch.object(clones.clean, "size", side_effect=AssertionError("saved size should be used")):
+            with self.assertRaises(CommandError) as error:
+                clones.ensure_repo("target/project")
+        self.assertIn(str(self.checkout), str(error.exception))
+        self.assertIn("leased by worker-1", str(error.exception))
+
+    def test_compact_archive_fetches_a_shared_remote_once(self):
+        other = self.root / "repos" / "other__project"
+        self.command("git", "clone", self.upstream.as_uri(), str(other))
+        self.identity(other)
+        git(other, "remote", "add", "fork", self.fork.as_uri())
+        git(other, "remote", "set-url", "--push", "fork", str(self.fork))
+        second = self.make_item("second", checkout=other)
+        for item, checkout in ((self.item, self.checkout), (second, other)):
+            git(checkout, "checkout", item.meta["branch"])
+            (checkout / "file.txt").write_text("first\n")
+            git(checkout, "add", ".")
+            git(checkout, "commit", "-m", "first")
+            first = clones.release(checkout)
+            self.assertTrue(first["released"], first)
+            clones.ensure(item)
+            git(checkout, "checkout", item.meta["branch"])
+            git(checkout, "reset", "--hard", self.base)
+            (checkout / "file.txt").write_text("diverged\n")
+            git(checkout, "add", ".")
+            git(checkout, "commit", "-m", "diverged")
+            second_report = clones.release(checkout)
+            self.assertTrue(second_report["released"], second_report)
+        upstream = self.upstream.as_uri()
+        fetches = []
+        original = clones.run
+
+        def observe(args, **kwargs):
+            if "fetch" in args and upstream in args:
+                fetches.append(args)
+            return original(args, **kwargs)
+
+        with patch.object(clones, "run", side_effect=observe):
+            report = clones.compact_archive(dry_run=True)
+        self.assertTrue(report["kept"], report)
+        self.assertEqual(len(fetches), 1, "one recorded remote is fetched once for every group")
 
 
 if __name__ == "__main__":

@@ -258,6 +258,7 @@ class NextActions(unittest.TestCase):
         with patch.object(nextaction, "release_action", return_value=release):
             self.assertEqual([a["kind"] for a in self.actions()], ["release", "commit", "report"])
         with patch.object(nextaction.clean, "checkouts", return_value=[self.root]), \
+                patch.object(nextaction.clones, "space_short", return_value=True), \
                 patch.object(nextaction.clones, "release_idle", return_value={"reports": [{"checkout": str(self.root), "would_release": True}]}), \
                 patch.object(nextaction.clean, "size", return_value=1):
             self.assertIn("commit action", nextaction.release_action(set())["commands"][1])
@@ -742,6 +743,12 @@ class NextActions(unittest.TestCase):
         self.fill_window("o/slow")
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/quick"])
+
+    def test_a_repository_where_a_person_waits_for_us_is_not_scouted(self):
+        pr_item, _, _ = self.mixed_queue()
+        self.lanes = ["o/r", "o/depth"]
+        with self.scoped("contribution"):
+            self.assertEqual([task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"], ["o/depth"])
 
     def test_a_full_window_holds_new_ships_and_keeps_started_work(self):
         slow, quick = (self.item(name, "ship_ready", repo=f"o/{name}") for name in ("slow", "quick"))
@@ -2386,6 +2393,19 @@ class NextActions(unittest.TestCase):
         self.ledger.with_name("followup-events.jsonl").unlink()
         self.live_events = [{"invalid": "not a persisted event"}]
         self.assertEqual(nextaction.actions(), self.actions())
+
+    def test_shift_start_refreshes_a_pre_reserved_seat_lease(self):
+        owner = "auto-feedback-event-2026-11-10-1700-s2-o-r-1-abc"
+        with patch.dict(os.environ, {"FACTORY_SCOPE": "feedback", "FACTORY_SEAT": "2"}):
+            self.assertTrue(shiftlock.run("acquire", owner, ttl_hours=4, reserved=True)["ok"])
+            code, text = self.run_cli("shift", "start", "--owner", owner)
+            self.assertEqual(code, 0, text)
+            state = read_json(self.root / ".shift-lock-feedback-2.json")
+            self.assertIn("commit_baseline", state)
+            self.assertNotIn("reserved", state)
+            code, text = self.run_cli("shift", "start", "--owner", owner)
+            self.assertEqual(code, 1, "after the refresh it is an ordinary shift and cannot be started twice")
+            self.assertIn("held by " + owner, text)
 
     def test_cli_first_all_json_idle_and_shift_lifecycle(self):
         _, text = self.run_cli("next")

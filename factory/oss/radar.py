@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from factory.core import ledger
 from factory.core.repos import canonical
-from factory.oss import followup, lanes, plan, qualify
+from factory.oss import followup, lanes, plan, qualify, seen
 from factory.util import (CONFIG, GH_READ_TIMEOUT, GITHUB_URL, ROOT, CommandError, gh_json, github_paused_until, iso, now, parse_iso,
                           rate_limit_snapshot, read_json, write_json)
 
@@ -51,7 +51,7 @@ GONE = "no longer there"
 CLAIM_FIELDS = ("state assignees(first:5){nodes{login}} "
                 "closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number state author{login}}}")
 NOT_OURS = re.compile(r"question|discussion|duplicate|invalid|wont.?fix|stale|needs?.?(?:repro|info|more)|awaiting.?(?:repro|info)|spam|release", re.I)
-FEEDBACK_WAKES = {"ci-triage", "bot-triage", "stale-head", "proposal-reply"}
+FEEDBACK_WAKES = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment"}
 ITEM_WAKES = {"coordinator-review", "ship", "takeover", "propose", "mail-request"}
 # An express item that no worker holds and that lacks a file was cut off in the middle; elsewhere it waits for a timed run.
 EXPRESS_WAKES = ITEM_WAKES | {"held", "repair"}
@@ -314,7 +314,7 @@ def find_fresh(at, state, rows):
             known.add(key)
             reason = skip_reason(issue, me)
             entry = {"key": key, "repo": next((name for name in open_lanes if name.lower() == repo), repo), "number": number,
-                     "url": issue["html_url"], "title": issue.get("title") or "", "by": (issue.get("user") or {}).get("login"),
+                     "issue": f"{repo}#{number}", "url": issue["html_url"], "title": issue.get("title") or "", "by": (issue.get("user") or {}).get("login"),
                      "association": issue.get("author_association"), "labels": [label.get("name") for label in issue.get("labels") or []],
                      "opened_at": issue["created_at"], "seen_at": iso(at), "status": "skip" if reason else "new", "why": reason}
             if not reason:
@@ -404,18 +404,41 @@ def to_triage(at, state):
 
 
 def decide(decisions, at=None):
-    """Record the triage of new issues: {key: {"go": bool, "why": text}}. Unknown or settled keys are ignored."""
+    """Record the triage of new issues: {key: {"go": bool, "why": text}}. Unknown or settled keys are ignored.
+
+    A chosen issue somebody has taken while the model was reading it is marked taken, so that it starts no session;
+    when that second claim read fails the issue stays chosen (2026-12-22)."""
+    at = at or now()
     with locked():
         state = load_state()
-        changed = []
+        changed, chosen = [], []
         for entry in state.get("fresh") or []:
             verdict = decisions.get(entry["key"])
             if entry["status"] == "new" and isinstance(verdict, dict):
-                entry.update(status="go" if verdict.get("go") else "skip", why=str(verdict.get("why") or "")[:300], triaged_at=iso(at or now()))
+                go = verdict.get("go") is True
+                entry.update(status="go" if go else "skip", why=str(verdict.get("why") or "")[:300], triaged_at=iso(at))
                 entry.pop("body", None)
                 changed.append(entry["key"])
+                if go:
+                    chosen.append(entry)
+        if chosen:
+            try:
+                claims = read_claims(chosen)
+            except Exception:  # noqa: BLE001 - a failed claim read must never drop the chosen issue
+                claims = {}
+            for entry in chosen:
+                claim = claims.get(entry["key"])
+                if claim:
+                    entry["taken"] = claim
+                    entry.setdefault("taken_at", iso(at))
         save_state(state)
     return changed
+
+
+def taken_keys(keys):
+    """The keys among `keys` whose fresh entry is marked taken now."""
+    fresh = {entry["key"]: entry for entry in load_state().get("fresh") or []}
+    return [key for key in keys if (fresh.get(key) or {}).get("taken")]
 
 
 def express_issues(at=None, late=False):
@@ -435,12 +458,78 @@ def discovered_at(repo, number):
 
 def owed(at):
     """What a run of each scope would find to do now, from saved state: {scope: [{"key", "kind", "target", "people"}]}.
-    Work a live worker holds is left out, and housekeeping or scouting for older candidates never starts a run."""
+    Express entries also name their `issue` ("owner/repo#number"), whether work has `begun`, and the issue's `opened_at`
+    so the scheduler can give each chosen issue a session of its own. Feedback entries name their `thread` (the pull
+    request or the issue of a proposal we posted there), whether work has `begun`, the waiting person's `people_at`
+    and `first_seen`, so each thread gets its own session (2026-12-22). Work a live worker holds is left out, and
+    housekeeping or scouting for older candidates never starts a run."""
     from factory.core import leases, nextaction
 
     with nextaction.in_every_scope():
         pending = nextaction.actions(observe=False, include_release=False)
     holders, fresh = leases.status(at)["holders"], express_issues(at)
+    by_fresh = {entry["key"]: entry for entry in fresh.values() if entry.get("key")}
+    express_holders = {name: entry for name, entry in holders.items() if name.startswith("express-")}
+    live_threads = nextaction.live_thread_sessions() | nextaction.general_working_threads()
+    seen_feedback = ((load_state().get("owed") or {}).get("feedback") or {})
+    open_waits = None
+
+    def message_at(thread, fallback):
+        """When the maintainer wrote: the row's open wait (the exact GitHub time) when recorded, else the fallback."""
+        nonlocal open_waits
+        if not fallback or not thread:
+            return fallback
+        if open_waits is None:
+            open_waits = {}
+            for row in ledger.load():
+                if not isinstance(row, dict):
+                    continue
+                key = thread_key(row.get("url"))
+                times = []
+                for wait in row.get("maintainer_waits") or []:
+                    if wait.get("answered_at") or not wait.get("at"):
+                        continue
+                    try:
+                        times.append(parse_iso(wait["at"]))
+                    except (TypeError, ValueError):
+                        continue
+                if key and times:
+                    open_waits[key] = iso(min(times))
+        return open_waits.get(thread, fallback)
+
+    def express_task_held(task):
+        """Whether an express worker already works this exact task; another run's repo lease must not hide the issue."""
+        return any(name.rsplit(":", 1)[-1] == task["key"] for name in express_holders)
+
+    def feedback_task_held(task):
+        """Whether a worker already holds this exact feedback task or its item; another thread's repo lease must not hide
+        the thread from its own session (2026-12-22)."""
+        for name, entry in holders.items():
+            if name.rsplit(":", 1)[-1] == task["key"]:
+                return True
+            if entry.get("item") and task.get("item"):
+                try:
+                    if nextaction.local_path(entry["item"]) == nextaction.local_path(task["item"]):
+                        return True
+                except ValueError:
+                    continue
+        return False
+
+    def express_item_held(item):
+        try:
+            wanted = nextaction.local_path(item)
+        except ValueError:
+            wanted = None
+        for entry in express_holders.values():
+            if not entry.get("item"):
+                continue
+            if wanted is not None:
+                with contextlib.suppress(ValueError):
+                    if nextaction.local_path(entry["item"]) == wanted:
+                        return True
+            if str(entry["item"]).rstrip("/") == str(item).rstrip("/"):
+                return True
+        return False
 
     def scope_of(target):
         meta = nextaction.saved_meta(target)
@@ -449,23 +538,70 @@ def owed(at):
         return "express" if nextaction.issue_key(meta) in fresh else "contribution"
 
     def cut_off(entry):
-        """An express item left unfinished by a worker that is gone."""
+        """An express item left unfinished by a worker that is gone; another run's repo lease does not make it live."""
         if entry["kind"] not in EXPRESS_WAKES or scope_of(entry["target"]) != "express":
             return False
-        return not nextaction.lease_holder({"repo": nextaction.saved_meta(entry["target"])["repo"], "item": entry["target"]}, holders)
+        return not express_item_held(entry["target"])
+
+    def express_fields(target=None, fresh_key=None, issue=None):
+        """(issue, begun, opened_at) of an express task: a fresh scout has not begun; an item has."""
+        if fresh_key:
+            found = by_fresh.get(fresh_key) or {}
+            if found.get("repo") and found.get("number") is not None:
+                issue = issue or f"{canonical(found['repo']).lower()}#{found['number']}"
+            return issue, False, found.get("opened_at") or found.get("seen_at") or ""
+        meta = nextaction.saved_meta(target) if target else None
+        key = nextaction.issue_key(meta) if meta else None
+        issue = issue or (f"{key[0]}#{key[1]}" if key else None)
+        found = fresh.get(key) if key else None
+        return issue, True, (found or {}).get("opened_at") or (meta or {}).get("created_at") or (meta or {}).get("discovered_at") or ""
 
     found = {"feedback": [], "express": [], "contribution": []}
+
+    def feedback_fields(key, thread, people_at="", begun=False):
+        return {"thread": f"{thread[0]}#{thread[1]}" if thread else None, "begun": begun,
+                "people_at": message_at(thread, people_at or ""), "first_seen": seen_feedback.get(key) or iso(at)}
+
+    def add(scope, item, fields=()):
+        if scope == "express":
+            item.update(zip(("issue", "begun", "opened_at"), fields))
+        elif scope == "feedback":
+            thread = nextaction.parse_thread(item.get("thread"))
+            if thread in live_threads:
+                return
+        found[scope].append(item)
+
     for entry in pending:
         for task in nextaction.wave_tasks(entry):
             new = task["key"].startswith("fresh-")
-            if (task.get("item") or new) and not nextaction.lease_holder(task, holders):
-                found["express" if new else scope_of(task["item"])].append(
-                    {"key": task["key"], "kind": task["role"], "target": task.get("item") or task["repo"],
-                     "people": bool(task.get("people"))})
+            if not (task.get("item") or new):
+                continue
+            scope = "express" if new else scope_of(task["item"])
+            busy = express_task_held(task) if scope == "express" else feedback_task_held(task) if scope == "feedback" else nextaction.lease_holder(task, holders)
+            if busy:
+                continue
+            fields = ()
+            if scope == "express":
+                fields = express_fields(fresh_key=task["key"], issue=task.get("issue")) if new else express_fields(target=task["item"])
+            item = {"key": task["key"], "kind": task["role"], "target": task.get("item") or task["repo"],
+                    "people": bool(task.get("people"))}
+            if scope == "feedback":
+                begun = bool(task.get("item")) and (task.get("role") != "follow" or bool(task.get("people")))
+                thread = nextaction.thread_of_target(task.get("item")) if task.get("item") else None
+                item.update(feedback_fields(task["key"], thread, task.get("people_at"), begun))
+            add(scope, item, fields)
         if entry["kind"] in FEEDBACK_WAKES:
-            found["feedback"].append({"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": entry["kind"] == "proposal-reply"})
+            people = entry["kind"] in {"proposal-reply", "proposal-comment"}
+            begun = entry["kind"] not in {"ci-triage", "bot-triage", "stale-head"}
+            item = {"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": people}
+            item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry.get("people_at"), begun))
+            add("feedback", item)
         elif entry["kind"] in ITEM_WAKES or cut_off(entry):
-            found[scope_of(entry["target"])].append({"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": bool(entry.get("people"))})
+            scope = scope_of(entry["target"])
+            item = {"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": bool(entry.get("people"))}
+            if scope == "feedback":
+                item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry.get("people_at"), True))
+            add(scope, item, express_fields(target=entry["target"]) if scope == "express" else ())
         elif entry["kind"] == "issue-confirmed":
             found["contribution"].append({"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": True})
     return found
@@ -473,9 +609,17 @@ def owed(at):
 
 def ripe(at, state, scope, found):
     """The owed work that should start a run now. A person's message counts at once; bots and CI wait SETTLE from when
-    they were first seen, so that one run answers the whole burst."""
-    seen = state.setdefault("owed", {}).get(scope) or {}
-    seen = {entry["key"]: seen.get(entry["key"]) or iso(at) for entry in found}
+    they were first seen, so that one run answers the whole burst. A first-seen time survives a day, so an entry hidden
+    while a live thread session works it does not restart its settle wait when that session dies (2026-12-22)."""
+    old = state.setdefault("owed", {}).get(scope) or {}
+    kept = {}
+    for key, stamp in old.items():
+        try:
+            if parse_iso(stamp) >= at - dt.timedelta(hours=24):
+                kept[key] = stamp
+        except (TypeError, ValueError):
+            continue
+    seen = {**kept, **{entry["key"]: kept.get(entry["key"]) or iso(at) for entry in found}}
     state["owed"][scope] = seen
     first = {entry["key"]: parse_iso(seen[entry["key"]]) for entry in found}
     if scope != "feedback":
@@ -496,7 +640,8 @@ def tick(progress=None):
             # thread is then compared with its own last read, and what is older than a day is read as stale.
             if any(row.get("last_check") for row in ledger.load()):
                 state["threads_cursor"] = iso(at - CURSOR_MAX_AGE + dt.timedelta(hours=1))
-        for part, work in (("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
+        for part, work in (("seen", lambda: seen.run(state_path().with_name("seen.json"))),
+                           ("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
                            ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())]),
                            ("taken", lambda: mark_taken(at, state))):
             try:
@@ -532,7 +677,8 @@ def cmd_radar(args):
         data = json.load(sys.stdin)
         if not isinstance(data, dict):
             raise SystemExit("--decide reads a JSON object {key: {\"go\": bool, \"why\": text}} from standard input")
-        print(json.dumps({"ok": True, "decided": decide(data)}))
+        decided = decide(data)
+        print(json.dumps({"ok": True, "decided": decided, "taken": taken_keys(decided)}))
         return 0
     report = tick(progress=lambda message: print("radar: " + message, file=sys.stderr, flush=True))
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -540,6 +686,6 @@ def cmd_radar(args):
 
 
 def register(sub):
-    parser = sub.add_parser("radar", help="read what changed on GitHub since the last pass and list new issues; no model calls, no writes to GitHub")
+    parser = sub.add_parser("radar", help="read what changed on GitHub since the last pass and list new issues; no model calls; its only write to GitHub is the reaction of `seen`")
     parser.add_argument("--decide", action="store_true", help="record triage decisions for new issues from standard input")
     parser.set_defaults(fn=cmd_radar)

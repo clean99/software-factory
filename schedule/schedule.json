@@ -43,7 +43,8 @@
       "minutes": 90,
       "grace_minutes": 30,
       "drain_minutes": 10,
-      "event_runs_per_day": 24
+      "event_runs_per_day": 60,
+      "sessions": 3
     },
     "express": {
       "enabled": true,
@@ -53,7 +54,10 @@
       "minutes": 150,
       "grace_minutes": 30,
       "drain_minutes": 10,
-      "event_runs_per_day": 16
+      "event_runs_per_day": 30,
+      "sessions": 3,
+      "max_segments": 1,
+      "continuation_gap_minutes": 1
     }
   }
 }

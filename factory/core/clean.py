@@ -11,12 +11,18 @@ from factory.core import ledger
 from factory.util import ROOT, Item, git, path_from_config, run
 
 REGENERABLE = {"node_modules", "target", ".turbo", ".next", ".nx", ".pnpm-store", ".venv", ".venv-typecheck"}
+# Untracked cache folders not worth saving when a checkout is released (2026-12-22); other untracked work is saved.
+KNOWN_CACHES = REGENERABLE | {".cache", "coverage", ".nyc_output", ".parcel-cache", ".vite", ".svelte-kit", ".nuxt",
+                              ".output", ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__", ".eslintcache"}
 DONE = ledger.DONE
 BUSY = {"preparing", "ready", "approved"}
 
 
 def roots():
-    return [path_from_config("repos_dir"), ROOT / "workspace"]
+    """Managed checkout roots: the repos folder, our worktree folders beside it, and the workspace root."""
+    repos = path_from_config("repos_dir")
+    data = repos.parent
+    return [repos, data / "worktrees", data / "review-worktrees", ROOT / "workspace"]
 
 
 def is_checkout(path):
@@ -34,7 +40,7 @@ def checkouts():
                 found.append(d.resolve())
             else:
                 found += [s.resolve() for s in sorted(d.iterdir()) if s.is_dir() and is_checkout(s)]
-    return found
+    return list(dict.fromkeys(found))
 
 
 def item_statuses():

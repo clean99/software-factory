@@ -1,6 +1,7 @@
 """Run proof commands and store signed observations of their output and exit status."""
 import argparse
 import codecs
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -19,10 +20,17 @@ import tempfile
 import time
 from collections import deque
 
-from factory.core import clones, verdicts
+from factory.core import clones, memguard, verdicts
 from factory.util import ROOT, CommandError, Item, git, read_json, run, write_json
 
 ENV = {"CI": "1", "HUSKY": "0", "LEFTHOOK": "0"}
+# Several checks run side by side on a machine other projects use, and each tool by itself takes every core. On 2026-12-22 one
+# `turbo run test` started ten suites of seven workers, 8 GB, and the machine had 157 MB left. A caller's own value wins.
+LIMITS = {"TURBO_CONCURRENCY": "2", "NX_PARALLEL": "2",
+          "VITEST_MAX_WORKERS": "4", "VITEST_MIN_THREADS": "1", "VITEST_MAX_THREADS": "4", "VITEST_MIN_FORKS": "1", "VITEST_MAX_FORKS": "4",
+          "CARGO_BUILD_JOBS": "4", "RUST_TEST_THREADS": "4", "GOFLAGS": "-p=4",
+          "CMAKE_BUILD_PARALLEL_LEVEL": "4", "CTEST_PARALLEL_LEVEL": "4"}
+NICENESS = 5  # a check gives way to the sessions, the gate and ssh
 
 
 def scrub_home(text, *, positions=None):
@@ -273,11 +281,12 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False, *, 
             break
         except FileExistsError:
             continue
+    memguard.wait_for_room()
     started = dt.datetime.now(dt.timezone.utc).isoformat()
     clock = time.monotonic()
     with log:
         head_before, dirty_before, untracked_before = _state(cwd)
-        env = {**os.environ, **ENV}
+        env = {**LIMITS, **os.environ, **ENV}
         env["PATH"] = path if path is not None else env.get("PATH", os.defpath)
         try:
             # A proof never reads stdin. An inherited socket stdin made `bash -c` source ~/.bashrc and switch Node
@@ -286,6 +295,8 @@ def run_cmd(item, argv, cwd=None, label="", timeout=None, expect_fail=False, *, 
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             raise CommandError(f"cannot run {scrub_home(argv[0])}: {scrub_home(str(error))}; check the executable and cwd") from error
+        with contextlib.suppress(OSError):  # it may be over already
+            os.setpriority(os.PRIO_PGRP, proc.pid, NICENESS)
         try:
             exit_code = _capture(proc, log, timeout)
         except BaseException:

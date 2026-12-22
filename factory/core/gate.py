@@ -315,17 +315,23 @@ def precondition_checks(item, rep, flags):
 
 
 def owner_typed(item):
-    """Why the PR body is the owner's own text, when submit will publish the owner's emailed prose for this head.
+    """Why the PR body is the owner's own text: submit will publish the emailed prose for this head, or the open PR carries it.
 
-    submit publishes owner-prose.md only on email-hitl lanes, so prose on another lane proves nothing about the body."""
+    submit publishes owner-prose.md only on email-hitl lanes, so prose on another lane proves nothing about the body. Pushing
+    commits to an open PR leaves its body as it is, so the text the owner typed for an earlier head still stands: on 2026-12-22 a
+    reviewed answer to a maintainer of knip #2672 waited for the owner to type an unchanged description again."""
     from factory.oss import lanes
     from factory.oss.submit import owner_prose
 
-    if lanes.prose_mode(item.meta["repo"]) != "email-hitl" or not owner_prose(item):
+    if lanes.prose_mode(item.meta["repo"]) != "email-hitl":
         return ""
     info = read_json(item.file("owner-prose.json")) or {}
-    return (f"the PR body is the owner's emailed text #{info.get('short_id', '?')} "
-            f"(received {info.get('received_at', '?')}) bound to this head")
+    source = f"the owner's emailed text #{info.get('short_id', '?')} (received {info.get('received_at', '?')})"
+    if owner_prose(item):
+        return f"the PR body is {source} bound to this head"
+    if item.meta.get("pr_url") and info.get("head_sha") and item.file("owner-prose.md").is_file():
+        return f"the open PR was described with {source}; new commits leave its body as it is"
+    return ""
 
 
 def oss_checks(item, rep):

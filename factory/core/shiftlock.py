@@ -12,32 +12,50 @@ STATE = ".shift-lock.json"
 SIDECAR = ".shift-lock.lock"
 # Set by schedule/agent-shift.py for a contribution session: when its run began, so resumes keep one shift count.
 RUN_STARTED = "FACTORY_RUN_STARTED_AT"
+# The seat of a feedback or express session: seat 1 keeps the original lease file, each other seat has its own.
+SEAT = "FACTORY_SEAT"
 
 
 _local = thread_state()
 
 
 @contextlib.contextmanager
-def scoped(scope):
-    """Use `scope`'s lease in this thread: the scheduler runs feedback and contribution runs on separate threads."""
-    previous = getattr(_local, "scope", None)
-    _local.scope = scope
+def scoped(scope, seat=None):
+    """Use `scope`'s lease in this thread: the scheduler runs contribution, feedback and express on separate threads,
+    and each seat of feedback or express holds its own lease file."""
+    previous = getattr(_local, "scope", None), getattr(_local, "seat", None)
+    _local.scope, _local.seat = scope, seat
     try:
         yield
     finally:
-        _local.scope = previous
+        _local.scope, _local.seat = previous
 
 
 def current_scope():
     return getattr(_local, "scope", None) or os.environ.get("FACTORY_SCOPE") or "all"
 
 
+def current_seat():
+    """The seat of this thread or process: seat 1 unless the scheduler started a second or later session."""
+    seat = getattr(_local, "seat", None)
+    if seat is None:
+        text = (os.environ.get(SEAT) or "1").strip()
+        if not text.isdigit() or int(text) < 1:
+            raise ValueError(f"{SEAT} must be a positive seat number, not {text!r}")
+        seat = int(text)
+    if not isinstance(seat, int) or seat < 1:
+        raise ValueError(f"{SEAT} must be a positive seat number, not {seat!r}")
+    return seat
+
+
 def state_path():
-    """The lease file of the current scope: the feedback and express runs each hold their own lease, so they run beside
-    a contribution shift; every other scope shares the original lease."""
+    """The lease file of the current scope: feedback and express each hold their own lease per seat, so a general run and
+    thread sessions run beside a contribution shift and each other; seat 1 keeps .shift-lock-<scope>.json and seat n >= 2
+    uses .shift-lock-<scope>-n.json."""
     scope = current_scope()
-    if scope in {"feedback", "express"}:
-        return ROOT / STATE.replace(".json", f"-{scope}.json")
+    if scope in {"express", "feedback"}:
+        seat = current_seat()
+        return ROOT / STATE.replace(".json", f"-{scope}.json" if seat == 1 else f"-{scope}-{seat}.json")
     return ROOT / STATE
 
 
@@ -65,7 +83,8 @@ def load(path):
 def describe(state, t):
     remaining = (parse_iso(state["expires_at"]) - t).total_seconds() / 60
     return {"owner": state["owner"], "acquired_at": state.get("acquired_at"), "expires_at": state["expires_at"],
-            "remaining_minutes": max(0, round(remaining)), "generation": state.get("generation")}
+            "remaining_minutes": max(0, round(remaining)), "generation": state.get("generation"),
+            "reserved": bool(state.get("reserved")), "baselined": state.get("commit_baseline") is not None}
 
 
 def live(state, t):
@@ -103,7 +122,7 @@ def day_start(t):
     return dt.datetime.combine(t.astimezone(zone).date(), dt.time(), zone)
 
 
-def acquire(owner, ttl_hours, commit_baseline=None):
+def acquire(owner, ttl_hours, commit_baseline=None, people=None, reserved=None):
     t = now()
     with locked() as path:
         state = load(path)
@@ -112,9 +131,19 @@ def acquire(owner, ttl_hours, commit_baseline=None):
             return {"ok": False, "reason": f"held by {held['owner']}", "holder": describe(held, t)}
         record = {"owner": owner, "acquired_at": held.get("acquired_at", iso(t)) if held else iso(t),
                   "expires_at": iso(t + dt.timedelta(hours=ttl_hours)), "generation": secrets.token_hex(16)}
-        baseline = held.get("commit_baseline") if held else commit_baseline
+        baseline = held.get("commit_baseline") if held and held.get("commit_baseline") is not None else commit_baseline
         if baseline is not None:
             record["commit_baseline"] = baseline
+        if people is None and held:
+            people = held.get("people")
+        if people is not None:
+            record["people"] = bool(people)
+        if reserved is None:
+            reserved = bool(held.get("reserved")) if held else False
+        if held and held.get("reserved") and commit_baseline is not None:
+            reserved = False  # the session's own shift start turned the daemon's reservation into its shift
+        if reserved:
+            record["reserved"] = True
         write_json(path, record)
     result = {"ok": True, "refreshed": bool(held), "holder": describe(record, t)}
     if state and not held and state["owner"] != owner:
@@ -177,7 +206,7 @@ def status():
     return {"ok": True, "free": True, **({"expired_holder": state["owner"]} if state else {})}
 
 
-def run(action, owner=None, ttl_hours=4, force=False, generation=None, commit_baseline=None):
+def run(action, owner=None, ttl_hours=4, force=False, generation=None, commit_baseline=None, people=None, reserved=None):
     owner = (owner or "").strip()
     if action != "status" and not owner:
         return {"ok": False, "reason": f"lock {action} needs --owner"}
@@ -185,7 +214,7 @@ def run(action, owner=None, ttl_hours=4, force=False, generation=None, commit_ba
         return {"ok": False, "reason": "--ttl-hours must be positive"}
     try:
         if action == "acquire":
-            return acquire(owner, ttl_hours, commit_baseline=commit_baseline)
+            return acquire(owner, ttl_hours, commit_baseline=commit_baseline, people=people, reserved=reserved)
         if action == "renew":
             return renew(owner, generation, ttl_hours)
         if action == "release":
@@ -193,3 +222,35 @@ def run(action, owner=None, ttl_hours=4, force=False, generation=None, commit_ba
         return status()
     except (OSError, ValueError, OverflowError) as error:
         return {"ok": False, "reason": str(error)}
+
+
+def live_lease_states(scope, at=None):
+    """The state of each live seat lease of `scope` now (2026-12-22). Seat 1 is the scope's own file and seat n >= 2 is
+    `.shift-lock-<scope>-n.json`. A lease file that cannot be read counts as live with unknown fields: an extra reserved
+    worker slot is harmless, a missing one is not."""
+    t = at or now()
+    if scope in {"feedback", "express"}:
+        paths = list(ROOT.glob(STATE.replace(".json", f"-{scope}.json"))) + list(ROOT.glob(STATE.replace(".json", f"-{scope}-*.json")))
+    else:
+        paths = [ROOT / STATE]
+    found = []
+    for path in paths:
+        try:
+            if not path.exists() and not path.is_symlink():
+                continue
+            state = read_json(path)
+            if not (isinstance(state, dict) and isinstance(state.get("owner"), str) and state["owner"]
+                    and parse_iso(state["expires_at"]).tzinfo):
+                raise ValueError("unreadable shift lease")
+            if parse_iso(state["expires_at"]) > t:
+                found.append(state)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            found.append({"unreadable": True})
+    return found
+
+
+def live_leases(scope, at=None):
+    """How many seats of `scope` hold a live shift lease now (2026-12-22)."""
+    return len(live_lease_states(scope, at))

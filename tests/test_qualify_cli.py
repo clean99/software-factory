@@ -95,7 +95,12 @@ class QualifyCommand(unittest.TestCase):
     def test_reporter_contribution_intent_blocks_body_and_comments_with_quote(self):
         sentences = ("I'd like to submit a PR.", "I can open a PR.", "happy to work on this!",
                      "I'll send a fix.", "I am willing to submit a PR.", "I’d like to open a pull request.",
-                     "I have a fix with tests and will open a pull request.", "I’ve got a working patch.")
+                     "I have a fix with tests and will open a pull request.", "I’ve got a working patch.",
+                     # wordings from the Core Pool's reports of November and December 2026 that slipped through
+                     "I have a small fix with tests ready.", "I have a PR ready for this.", "I have a small PR ready if it sounds good.",
+                     "I have the patch ready and can open the PR once this is ok.", "If a maintainer confirms, I'll open the PR.",
+                     "If you want it, I can send a small PR.", "We're happy to open a PR with tests.", "Happy to send this as a PR if you want this shape.",
+                     "I would be willing to implement a fix for this issue.", "I am opening a PR with a fix and tests.")
         for sentence in sentences:
             for source in ("body", "comment"):
                 with self.subTest(sentence=sentence, source=source):
@@ -119,11 +124,21 @@ class QualifyCommand(unittest.TestCase):
                     if mark != " ":
                         self.assertIn(repr(sentence), result["skip"][0])
 
+    def test_yes_to_the_forms_question_blocks(self):
+        for answer in ("Yes, once a maintainer confirms the direction", "yes", "- [x] Yes"):  # assistant-ui #11564
+            with self.subTest(answer=answer):
+                code, result = self.qualify_issue(body=f"It breaks.\n\n### Would you send a pull request?\n\n{answer}\n\n<!-- badge -->")
+                self.assertEqual(code, 2, result)
+                self.assertIn("intends to contribute", result["skip"][0])
+
     def test_invitations_quotes_examples_and_negations_are_not_claims(self):
         bodies = ("I am not willing to submit a PR.", "Can someone open a PR?",
                   "> I can open a PR.\nThat was the old report.",
                   "```text\nI'll send a fix.\n```", 'The template says "I can open a PR".',
-                  "If you are happy to work on this, PRs are welcome.", "I have a fixture that shows it.")
+                  "If you are happy to work on this, PRs are welcome.", "I have a fixture that shows it.",
+                  "I will not open an implementation PR unless you ask for one.", "I haven’t written a patch.", "Happy to test a fix.",
+                  "I want to see its open issues and pull requests together.", "We run this as a local patch.", "I did not test the fix.",
+                  "### Would you send a pull request?\n\nNo", "### Would you send a pull request?\n\n_No response_")
         for body in bodies:
             with self.subTest(body=body):
                 code, result = self.qualify_issue(body=body, comments=[

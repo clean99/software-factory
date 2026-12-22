@@ -19,7 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from support import setup_module
-from factory.core import ledger, shiftlock
+from factory.core import clones, ledger, shiftlock
 
 SPEC = importlib.util.spec_from_file_location("agent_shift", ROOT / "schedule" / "agent-shift.py")
 agent_shift = importlib.util.module_from_spec(SPEC)
@@ -82,6 +82,35 @@ class ShiftLease(unittest.TestCase):
                 prompt = template.format(name=self.name)
                 self.assertIn(self.name, prompt)
                 self.assertIn("本人要求工厂记录直接在 main 上用 `bin/factory commit` 提交，不建临时分支。", prompt)
+
+    def test_the_session_child_inherits_the_runner_lock(self):
+        seen = {}
+
+        def popen(*args, **kwargs):
+            if "cwd" in kwargs:
+                fd = kwargs.get("pass_fds", ())[0]
+                marker = self.logs / self.name / "runner.lock"
+                seen["same"] = (os.fstat(fd).st_ino, os.fstat(fd).st_dev) == (os.stat(marker).st_ino, os.stat(marker).st_dev)
+            return self.session if "cwd" in kwargs else self.router
+
+        self.popen.side_effect = popen
+        agent_shift.run_shift(self.name, 240)
+        self.assertTrue(seen.get("same"), "an orphaned child keeps holding runner.lock after the daemon dies")
+
+    def test_a_process_the_session_leaves_behind_does_not_keep_the_runner_lock(self):
+        inherited = []
+
+        def popen(*args, **kwargs):
+            if "cwd" in kwargs:
+                inherited.append(os.dup(kwargs["pass_fds"][0]))  # the same open file, as in a build daemon the session started
+                self.addCleanup(os.close, inherited[0])
+            return self.session if "cwd" in kwargs else self.router
+
+        self.popen.side_effect = popen
+        agent_shift.run_shift(self.name, 240)
+        self.assertEqual(len(inherited), 1)
+        with agent_shift.file_lock(self.logs / self.name / "runner.lock"):
+            pass
 
     def test_fresh_and_error_resume_commands_append_the_main_record_rule(self):
         def finish(session, transcript, deadline):
@@ -625,6 +654,22 @@ class Runtime(unittest.TestCase):
             mocker.start()
             self.addCleanup(mocker.stop)
 
+    def test_reap_clones_starts_a_nice_child_only_when_repos_exist(self):
+        repos = self.root / "repos"
+        repos.mkdir()
+        child = Mock()
+        with patch.object(agent_shift, "path_from_config", return_value=repos), \
+                patch.object(agent_shift.subprocess, "Popen", return_value=child) as popen:
+            self.assertIs(agent_shift.reap_clones(), child)
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0][:3], ["nice", "-n", "19"])
+        self.assertIn("clones.reap_idle()", args[0][-1])
+        self.assertEqual(kwargs["cwd"], str(agent_shift.ROOT))
+        with patch.object(agent_shift, "path_from_config", return_value=self.root / "missing"), \
+                patch.object(agent_shift.subprocess, "Popen") as popen:
+            self.assertIsNone(agent_shift.reap_clones())
+            popen.assert_not_called()
+
     def test_runtime_environment_overrides_each_configured_preset(self):
         overrides = {variable: ("9002" if field == "router_port" else "/portable/" + field)
                      for field, variable in agent_shift.RUNTIME_ENV.items()}
@@ -694,7 +739,7 @@ class Runtime(unittest.TestCase):
 
     def test_inspection_commands_leave_a_fresh_checkout_unchanged(self):
         sources = ("factory/__init__.py", "factory/core/__init__.py", "factory/util.py",
-                   "factory/core/privacy.py", "factory/core/shiftlock.py", "schedule/agent-shift.py")
+                   "factory/core/memguard.py", "factory/core/privacy.py", "factory/core/shiftlock.py", "schedule/agent-shift.py")
         for action, expected_exit in (("plan", 0), ("doctor", 1)):
             with self.subTest(action=action):
                 checkout = self.root / action
@@ -1325,6 +1370,95 @@ class Schedule(unittest.TestCase):
         heartbeat = json.loads((self.logs / "scheduler.json").read_text())
         self.assertEqual(heartbeat["kinds"]["weekly"]["last_key"], record["run_key"])
         self.assertEqual(heartbeat["kinds"]["weekly"]["last_status"], "finished")
+
+    def test_daemon_reaps_idle_checkouts_after_a_run_ends(self):
+        record = self.claim(minutes=1)
+        agent_shift.defer_record(self.logs, record, self.config["kinds"]["weekly"], "daily", record["dry_run"])
+        agent_shift.atomic_json(self.logs / "scheduler-state.json", {kind: self.now.isoformat() for kind in self.config["kinds"]})
+        held = shiftlock.run("acquire", "interactive-daily")["holder"]
+        ticks = []
+
+        class EndLoop(Exception):
+            pass
+
+        class ImmediatePool:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def submit(self, function, *args):
+                result = agent_shift.concurrent.futures.Future()
+                result.set_result(function(*args))
+                return result
+
+        def tick(seconds):
+            ticks.append(seconds)
+            if len(ticks) == 1:
+                self.assertEqual(shiftlock.run("status")["holder"], held)
+                self.assertTrue(shiftlock.run("release", "interactive-daily")["ok"])
+            if len(ticks) == 3:
+                raise EndLoop()
+
+        reaper = Mock()
+        reaper.poll.return_value = None
+        with patch.object(agent_shift, "logs_dir", return_value=self.logs), \
+                patch.object(agent_shift, "load_schedule", side_effect=lambda: copy.deepcopy(self.config)), \
+                patch.object(agent_shift.concurrent.futures, "ThreadPoolExecutor", ImmediatePool), \
+                patch.object(agent_shift.time, "sleep", side_effect=tick), \
+                patch.object(agent_shift, "radar_wanted", return_value=False), \
+                patch.object(clones, "space_short", return_value=False), \
+                patch.object(agent_shift, "reap_clones", return_value=reaper) as reap, \
+                patch.object(agent_shift, "run_shift", return_value={"status": "exited 0", "reason": "", "ended_at": self.now.isoformat()}):
+            with self.assertRaises(EndLoop):
+                agent_shift.daemon()
+        reap.assert_called_once()
+
+    def test_daemon_reaps_when_space_is_short(self):
+        agent_shift.atomic_json(self.logs / "scheduler-state.json", {kind: self.now.isoformat() for kind in self.config["kinds"]})
+        clock, ticks = [0.0], []
+
+        class EndLoop(Exception):
+            pass
+
+        class ImmediatePool:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def submit(self, function, *args):
+                result = agent_shift.concurrent.futures.Future()
+                result.set_result(None)
+                return result
+
+        def tick(seconds):
+            clock[0] += seconds
+            ticks.append(seconds)
+            if len(ticks) == 3:
+                raise EndLoop()
+
+        reaper = Mock()
+        reaper.poll.return_value = None
+        with patch.object(agent_shift, "logs_dir", return_value=self.logs), \
+                patch.object(agent_shift, "load_schedule", side_effect=lambda: copy.deepcopy(self.config)), \
+                patch.object(agent_shift.concurrent.futures, "ThreadPoolExecutor", ImmediatePool), \
+                patch.object(agent_shift.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(agent_shift.time, "sleep", side_effect=tick), \
+                patch.object(agent_shift, "radar_wanted", return_value=False), \
+                patch.object(clones, "space_short", return_value=True), \
+                patch.object(agent_shift, "reap_clones", return_value=reaper) as reap:
+            with self.assertRaises(EndLoop):
+                agent_shift.daemon()
+        reap.assert_called_once()
 
     def test_completed_dry_run_does_not_consume_the_production_key(self):
         with patch.dict(os.environ, {"FACTORY_SHIFT_LOGS": str(self.logs)}), \

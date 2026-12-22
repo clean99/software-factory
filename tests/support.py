@@ -36,7 +36,7 @@ def active_repository(repo, at=None, refresh=False):
 
 @contextlib.contextmanager
 def isolated_config():
-    from factory.core import privacy, slop
+    from factory.core import memguard, privacy, slop
     from factory.oss import health, records
 
     if health.merge_recency is not active_repository:
@@ -44,11 +44,12 @@ def isolated_config():
 
     # A test run inside a shift inherits the scheduler's run start, scope, drain time and API priority; tests that need
     # one set it themselves.
-    inherited = {"FACTORY_RUN_STARTED_AT", "FACTORY_SCOPE", "FACTORY_DRAIN_AT", "FACTORY_FINISH_ONLY", "FACTORY_GH_PRIORITY",
+    inherited = {"FACTORY_RUN_STARTED_AT", "FACTORY_SCOPE", "FACTORY_ISSUE", "FACTORY_SEAT", "FACTORY_RUN_NAME", "FACTORY_RUN_KEY",
+                 "FACTORY_DRAIN_AT", "FACTORY_FINISH_ONLY", "FACTORY_GH_PRIORITY",
                  "FACTORY_MAIN_MODEL", "FACTORY_FALLBACK_MAIN_MODEL", "FACTORY_FALLBACK_SMALL_MODEL",
                  "FACTORY_FALLBACK_EFFORT", "FACTORY_FALLBACK_UNTIL", "FACTORY_ATTRIBUTION_HEADER",
                  "FACTORY_ROUTER_URL", "FACTORY_PRE_SUBMIT_REVIEW", "FACTORY_PRE_SUBMIT_REVIEW_UNTIL",
-                 "FACTORY_AUTOMATED_SHIFT"}
+                 "FACTORY_AUTOMATED_SHIFT", "FACTORY_SHIFT_LOGS"}
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(("GIT_", "GH_")) and k not in inherited}
     with tempfile.TemporaryDirectory() as home:
@@ -65,6 +66,7 @@ def isolated_config():
                 patch.object(slop, "identity_markers", return_value=[]), \
                 patch.object(records, "ROOT", pathlib.Path(home)), \
                 patch.object(health, "merge_recency", active_repository), \
+                patch.object(memguard, "start"), \
                 patch.dict(os.environ, environment, clear=True):
             yield
 

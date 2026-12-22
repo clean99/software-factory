@@ -7,7 +7,7 @@ Since 2026-11-20 the factory itself is the owner's portfolio and its contributio
 ## How work is driven
 
 The coordinator runs `bin/factory shift start --owner <session>`, then `bin/factory next --refresh` and loops `bin/factory next`. Do the printed action, let its evidence close it, then ask again. Ordinary next reads saved observations; refresh explicitly observes GitHub. The loop and lease rules are in `schedule/session-shift.md`.
-A worker receives one brief from `bin/factory brief <role>` with its item or repository arguments and follows only that brief, including the upstream reading it names. Workers do not run the shift or publish. Freeze item files after handoff.
+A worker receives one brief from `bin/factory brief <role>` with its item or repository arguments and follows only that brief, including the upstream reading it names. Workers do not run the shift or publish. Freeze item files after handoff. A checkout may be gone at any time after a task: run `bin/factory clone ensure --item <item>` before using it (briefs and code-work commands restore it too).
 Use `bin/factory ack <id> --note '<result and evidence>'` only for actions whose result cannot be observed. It cannot replace review, shipping or destination receipts. End with `bin/factory shift end --owner <session>` after all writers finish.
 
 ## Roles

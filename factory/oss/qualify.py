@@ -8,6 +8,7 @@ treated as unknown by the gate.
 import json
 import re
 
+from factory.core.slop import DOC_PATH, LOCKFILES, SNAPSHOT_PATH, is_generated
 from factory.util import CONFIG, gh_json, gh_paginate, git, hours_since, iso, issue_number, parse_iso
 
 CORE = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -23,6 +24,20 @@ CONTRIBUTE = re.compile(
     r"^i(?:['’]ve|\s+have)\s+(?:already\s+)?(?:got\s+)?a\s+(?:working\s+)?(?:fix|patch)\b",
     re.I,
 )
+# The same offer said in passing: "I have a small fix with tests ready", "if you agree, I can open a PR", "we'd be glad to
+# send one". Two months of the Core Pool's reports (2026-12-22) held 124 of these that the pattern above does not read.
+_ITEM = r"(?:prs?|pull\s+requests?|fix(?:es)?|patch(?:es)?)"
+_SEND = r"(?:open|submit|send|raise|make|create|put\s+up|follow\s+up\s+with|contribute|prepare|write|draft|implement)"
+OFFER = re.compile(
+    r"\b(?<!if )(?:i|we)(?:['’]ve|\s+have)\s+(?:already\s+|also\s+|now\s+)?(?:got\s+|prepared\s+|written\s+|implemented\s+|opened\s+)?"
+    r"(?:a|an|the|this|my)\s+(?:[\w-]+,?\s+){0,3}?" + _ITEM + r"\b(?!\s+(?:file|release|version)\b)|"
+    r"\b(?<!if )(?:i|we)(?:(?:['’]ll|['’]d|\s+will|\s+can|\s+could|\s+would)(?!\s+(?:not|never)\b)|"
+    r"(?:['’]m|['’]re|\s+am|\s+are)(?=\s+(?:also\s+|very\s+|more\s+than\s+)?(?:happy|glad|willing|ready|opening|preparing|working)\b))"
+    r"(?:\s+[\w-]+){0,3}?\s+(?:" + _SEND + r"|opening|preparing|working\s+on)\s+(?:[^\s.;]+\s+){0,6}?" + _ITEM + r"\b|"
+    r"\bi\s+(?:want|intend|plan)\s+to\s+" + _SEND + r"\s+(?:[^\s.;]+\s+){0,6}?" + _ITEM + r"\b|"
+    r"(?<!not )(?<!are )(?<!you're )(?<!you’re )\b(?:happy|glad|willing)\s+to\s+(?:[\w-]+\s+){0,2}?" + _SEND + r"\s+(?:[^\s.;]+\s+){0,6}?" + _ITEM + r"\b",
+    re.I)
+OFFER_ASKED = re.compile(r"(?im)^(?:#+|\*\*)[^\n]*(?:\bpr\b|pull request|contribut|willing|fix (?:this|it))[^\n]*\?[^\n]*\n+(?!#)([^\n]+)")
 MAINTAINER_TAKES = re.compile(r"^(?:(?:we['’]ll|i['’]ll|i will|we will|i['’]m) (?:fix|handle|look into|take care|address)\b|fixed (?:in|by)\b|duplicate of\b)", re.I)
 LEGACY_CLAIM = re.compile(r"^(?:" + CLAIM.pattern + ")", re.I)
 WELCOME_LABEL = re.compile(r"good first issue|help wanted|contributions? welcome|pr welcome|accepting prs|up for grabs|easy", re.I)
@@ -79,8 +94,16 @@ def assertion(body, pattern):
 
 
 def contribution_intent(body):
-    """Quote a first-person offer, not an unchecked template option, example or invitation."""
-    return assertion(body, CONTRIBUTE)
+    """Quote a first-person offer, not an unchecked template option, example or invitation. A form asks for it too:
+    "Would you send a pull request?" answered with yes (assistant-ui #11564, 2026-12-22)."""
+    found = assertion(body, CONTRIBUTE)
+    if found:
+        return found
+    for sentence in sentences(body):
+        if not sentence.endswith("?") and OFFER.search(re.sub(r"[\"“][^\"”]*[\"”]", " ", sentence)):
+            return sentence
+    answered = OFFER_ASKED.search(re.sub(r"<!--.*?-->", "", body or "", flags=re.S))
+    return answered[1].strip() if answered and re.match(r"(?:[-*]\s*\[x\]\s*)?(?:yes|yep|yeah|sure|absolutely|of course)\b", answered[1].strip(), re.I) else None
 
 
 def closing_quote(body, source_repo, repo, num):
@@ -397,8 +420,40 @@ def standing(repo, result):
                                plan.first_contact(rows) or plan.window_full(rows)) if reason]
 
 
+OLD_LINES = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
+
+
+def touched_lines(patch):
+    """The line ranges a unified diff changes in the version it starts from; an insertion counts as the line before it."""
+    return [(int(start), int(start) + max(int(count or 1), 1)) for start, count in OLD_LINES.findall(patch)]
+
+
+def same_work(item, changed, files):
+    """The files in which another open PR changes the lines we change, give or take the three lines of context GitHub adds.
+
+    Sharing a file is not yet competing. Two finished changes were stopped for it, and neither met a competitor: ts-proto #1079
+    (2026-12-02) by another fix elsewhere in src/main.ts, and solid #5547 (2026-12-22) by other rows of a generated table; while
+    that one waited, somebody else sent a fix. Documents, lock files, snapshots and generated files count only for a change that
+    has nothing else. A file GitHub shows no patch for (binary, too large) counts as the same work."""
+    def side_file(path):
+        return bool(DOC_PATH.search(path) or LOCKFILES.search(path) or SNAPSHOT_PATH.search(path) or is_generated(path, item.meta))
+
+    weighed = {path for path in changed if not side_file(path)} or changed
+    own_range = f"{item.merge_base()}..{item.meta['branch']}"
+    same = set()
+    for entry in files:
+        theirs = touched_lines(entry.get("patch") or "")
+        names = {entry[key] for key in ("filename", "previous_filename") if entry.get(key)}
+        for path in weighed & names:
+            ours = touched_lines(git(item.clone, "diff", "-U0", "--no-ext-diff", own_range, "--", path))
+            unknown = not ours or not theirs
+            if unknown or any(start < their_end and their_start < end for start, end in ours for their_start, their_end in theirs):
+                same.add(path)
+    return sorted(same)
+
+
 def fresh_collisions(item, since):
-    """Uncached qualification plus file overlap, run after push so hooks cannot age the result."""
+    """Uncached qualification plus a look at who changes the same lines, run after push so hooks cannot age the result."""
     cutoff = parse_iso(since)
     meta, me = item.meta, CONFIG["github_user"].lower()
     repo = meta["repo"]
@@ -411,14 +466,12 @@ def fresh_collisions(item, since):
             continue
         if pr["html_url"] in candidates:
             continue
-        files = gh_paginate(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100")
-        paths = {f[key] for f in files for key in ("filename", "previous_filename") if f.get(key)}
-        overlap = sorted(changed & paths)
-        if overlap:
+        same = same_work(item, changed, gh_paginate(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100"))
+        if same:
             candidates[pr["html_url"]] = {
                 "number": pr["number"], "url": pr["html_url"], "title": pr["title"], "author": author,
                 "state": "open", "same_repo": True, "repo": repo, "created_at": pr["created_at"],
-                "via": "files", "files": overlap,
+                "via": "files", "files": same,
             }
     collisions = []
     for pr in candidates.values():

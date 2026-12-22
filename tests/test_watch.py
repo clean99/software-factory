@@ -80,9 +80,12 @@ class Watch(unittest.TestCase):
                 comments = [c for c in self.comments if c["number"] == issue["number"]]
                 issues.append({"references": {"nodes": [], "pageInfo": {"hasPreviousPage": False}}, **issue,
                                "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}}})
-            own = [{"comments": {"nodes": [], "pageInfo": {"hasPreviousPage": False}},
-                    "reviews": {"nodes": [], "pageInfo": {"hasPreviousPage": False}}, **pr} for pr in self.own]
+            own = [{key: value for key, value in pr.items() if key not in {"comments", "reviews"}} for pr in self.own]
             return {"data": self.search or {"merged": connection(self.merged), "issues": connection(issues), "own": connection(own)}}
+        if "reviews(" in query:
+            empty = {"nodes": [], "pageInfo": {"hasPreviousPage": False}}
+            return {"data": {"repository": {f'p{pr["number"]}': {"comments": pr.get("comments", empty), "reviews": pr.get("reviews", empty)}
+                                            for pr in self.own}}}
         if "pullRequest(" in query:
             return {"data": {"repository": {f'p{n["number"]}': {"files": {"nodes": [{"path": f} for f in self.files.get(n["number"], ["src/adapters/a.ts"])],
                                                                         "pageInfo": {"hasNextPage": False}}} for n in self.merged}}}
@@ -99,6 +102,8 @@ class Watch(unittest.TestCase):
         query = " ".join(self.gh.call_args_list[0].args)
         for qualifier in ("is:pr is:merged merged:>=2026-10-26T12:00:00Z", "-author:fixture-owner", "no:assignee", "-linked:pr"):
             self.assertIn(qualifier, query)
+        self.assertEqual(self.gh.call_count, 1)
+        self.assertNotIn("reviews(", query, "a hundred PRs times a hundred reviews cost 100 points even when there are none")
 
     def test_success_uses_and_advances_existing_cursor(self):
         write_json(self.state, {"o/r": RECENT, "o/s": OLD})
@@ -341,9 +346,9 @@ class Watch(unittest.TestCase):
         self.assertTrue(all(item["kind"] == "own-followup" for item in report["candidates"]))
         self.assertEqual({item["quote"] for item in report["candidates"]},
                          {follow["body"], review["body"], review["comments"]["nodes"][0]["body"]})
-        self.assertEqual(self.gh.call_count, 1)
-        query = " ".join(self.gh.call_args.args)
-        self.assertIn("author:fixture-owner updated:>=2026-10-26T12:00:00Z", query)
+        self.assertEqual(self.gh.call_count, 2, "their threads are read only because there is such a PR")
+        self.assertIn("author:fixture-owner updated:>=2026-10-26T12:00:00Z", " ".join(self.gh.call_args_list[0].args))
+        self.assertIn("p1:pullRequest(number:1)", " ".join(self.gh.call_args.args))
 
     def test_own_followups_require_maintainer_window_and_our_merged_pr(self):
         comments = [comment(1, body="A follow-up", association="CONTRIBUTOR"),
@@ -419,7 +424,7 @@ class Watch(unittest.TestCase):
             self.assertTrue(item["quote"])
             self.assertTrue(item["url"].startswith("https://github.com/"))
             self.assertEqual(item["observed_at"], iso(AT))
-        self.assertEqual(self.gh.call_count, 3)
+        self.assertEqual(self.gh.call_count, 4)
 
     def test_own_search_and_thread_overflow_keep_cursor(self):
         for field in ("search", "comments", "reviews", "inline"):
