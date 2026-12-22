@@ -17,10 +17,32 @@ GENERIC_USE = re.compile(
     r"(?:generated|prepared|assisted) (?:with|by) (?:AI|an? LLM)"
     r"|this (?:contribution|pull request|PR|change) (?:includes|contains) AI[- ](?:generated|assisted) (?:code|content|changes)"
     r"|(?:LLM/AI|AI/LLM|AI|LLM)(?: coding)? (?:assistants?|tools?) (?:were|was) involved in creating"
-    r" (?:the )?(?:[\w+#]+ )?code(?: or other (?:included )?content)?"
+    r" (?:the )?(?:(?:C|C\+\+|C#|Go|Rust|Python|Java|JavaScript|TypeScript|Ruby|PHP|Lua|Perl|shell|source) )?code"
+    r"(?: or other (?:included )?content)?"
     r"|AI (?:used|assisted)|AI[- ](?:generated|assisted)", re.I)
 CHOICE = re.compile(r"[-*] \[[ xX]\] (Yes|No), (.+)")
 NOT_FORM = re.compile(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/")
+TICKED = re.compile(r"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s+(.*)")
+
+
+def plain(text):
+    """Lowercase text without emphasis marks, HTML comments or repeated spaces."""
+    text = re.sub(r"[*_~`]", "", re.sub(r"<!--.*?-->", " ", text))
+    return " ".join(text.split()).lower()
+
+
+def ticks_negative_answer(body, statement):
+    """Whether any ticked task item, in any Markdown shape, answers No or repeats the No statement."""
+    statement = plain(statement)
+    for line in body.splitlines():
+        match = TICKED.fullmatch(line)
+        if not match:
+            continue
+        item = plain(match[1])
+        if (statement in item or re.match(r"no\s*[,:;.)\-–—]", item)
+                or (re.match(r"no\b", item) and re.search(r"\b(?:ai|llm)\b", item))):
+            return True
+    return False
 
 
 def generic_attestation(text):
@@ -34,7 +56,8 @@ def pr_formats(formats):
     Issue and discussion forms do not govern PR bodies. Adjacent template lines
     "Yes, <generic AI use>" and "No, ... not ..." are one choice: the Yes line is
     ticked, its statement without "Yes, " is what gets attested, and the No line
-    must stay unticked. A negative checkbox outside such a pair stays, so it still refuses."""
+    must stay unticked; both still face the human-attestation check. A negative
+    checkbox outside such a pair stays, so it still refuses."""
     formats = [spec for spec in formats if not NOT_FORM.search(spec.get("source", ""))]
 
     def choice(spec):
@@ -42,18 +65,25 @@ def pr_formats(formats):
         match = CHOICE.fullmatch(spec["text"]) if spec["kind"] == "checkbox" and line.isdigit() else None
         return (match[1].lower(), match[2].strip("_*. "), path, int(line)) if match else None
 
-    kept, unticked = list(formats), []
+    kept, unticked, paired = list(formats), [], set()
     for no in formats:
         answer = choice(no)
-        if not answer or answer[0] != "no" or not re.search(r"\bnot\b", answer[1], re.I):
+        if not answer:
+            continue
+        word, no_statement, path, line = answer
+        if word != "no" or not re.search(r"\bnot\b", no_statement, re.I):
             continue
         for index, yes in enumerate(kept):
             other = choice(yes)
-            if (other and other[0] == "yes" and other[2] == answer[2] and abs(other[3] - answer[3]) == 1
-                    and GENERIC_USE.fullmatch(other[1])):
-                kept[index] = dict(yes, statement=other[1])
+            if not other:
+                continue
+            other_word, yes_statement, other_path, other_line = other
+            if (other_word == "yes" and other_path == path and abs(other_line - line) == 1
+                    and (other_path, other_line) not in paired and GENERIC_USE.fullmatch(yes_statement)):
+                paired.add((other_path, other_line))
+                kept[index] = dict(yes, statement=yes_statement)
                 kept.remove(no)
-                unticked.append(no["text"])
+                unticked.append(dict(no, statement=no_statement))
                 break
     return kept, unticked
 
@@ -147,19 +177,19 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
     if unresolved:
         raise ValueError("unsupported disclosure format; read the quoted rule: " + "; ".join(unresolved))
     formats, unticked = pr_formats(rules.get("disclosure_formats", []))
-    for text in unticked:
-        pattern = re.escape(text).replace(r"\[\ \]", r"\[[xX]\]")
-        if re.search("(?m)^" + pattern + "$", body):
-            raise ValueError("the PR text ticks the negative answer of a disclosure choice: " + text)
+    for spec in unticked:
+        # A ticked No is a claim we cannot make; refuse rather than judge its wording.
+        if ticks_negative_answer(body, spec["statement"]):
+            raise ValueError("the PR text ticks the negative answer of a disclosure choice: " + spec["text"])
     if not formats:
         if not policy.disclosure_required(rules):
             return without_default_line(body)
         line = default_line()
         return body if line in body.splitlines() else body.rstrip() + "\n\n" + line + "\n"
 
-    if any(re.search(r"\bhuman\b|\bpersonally\b|\bmanually\b", spec["text"], re.I) for spec in formats):
+    if any(re.search(r"\bhuman\b|\bpersonally\b|\bmanually\b", spec["text"], re.I) for spec in formats + unticked):
         raise ValueError("disclosure format requires a human attestation: " +
-                         "; ".join(spec["text"] for spec in formats))
+                         "; ".join(spec["text"] for spec in formats + unticked))
     for spec in formats:
         if spec["kind"] in {"checkbox", "literal"} and not generic_attestation(spec.get("statement", spec["text"])):
             raise ValueError("unsupported disclosure attestation; provenance cannot establish this statement: " + spec["text"])

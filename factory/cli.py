@@ -7,7 +7,7 @@ import shutil
 import sys
 
 from factory.core import clones
-from factory.util import CONFIG, ROOT, CommandError, GH_READ_TIMEOUT, Item, clone_dir, gh_json, git, iso, path_from_config, read_json, normalize_ref, run, split_ref, write_json
+from factory.util import CONFIG, ROOT, CommandError, Item, clone_dir, gh_json, git, iso, path_from_config, read_json, normalize_ref, run, split_ref, write_json
 
 
 def emit(data):
@@ -418,6 +418,8 @@ def cmd_approve_reply(a):
 def cmd_reply(a):
     """Post an approved reply on the item's PR. Idempotent: an identical comment is recorded, not reposted."""
     from factory.core import prereview
+    from factory.oss import thread_reply
+
     item = Item(a.item)
     meta, reply = item.meta, item.file(a.file)
     held = prereview.block_reason(item, "reply", text_file=reply)
@@ -426,8 +428,6 @@ def cmd_reply(a):
     approval = read_json(item.file(f"approval-{reply.stem}.json"))
     if not approval or approval["sha256"] != _sha(reply):
         raise SystemExit(f"{reply.name} not approved in its current form; show it to the user and run approve-reply")
-    if not meta.get("pr_url"):
-        raise SystemExit("item has no pr_url; replies go on an open PR")
     withdrawn = [r for r in meta.get("replies", []) if r.get("withdrawn_at")
                  and (r.get("file") == reply.name or r.get("sha256") == _sha(reply))]
     if withdrawn:
@@ -437,27 +437,7 @@ def cmd_reply(a):
     fails, soft = publication_findings(item, reply.name, reply.read_text())
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
         raise SystemExit(f"{reply.name} fails hygiene: " + "; ".join(fails + soft))
-    body = reply.read_text().strip()
-    me = CONFIG["github_user"].lower()
-    pr = gh_json("pr", "view", meta["pr_url"], "--json", "comments,state,headRefOid", timeout=GH_READ_TIMEOUT)
-    changes = []
-    if pr["state"] != "OPEN":
-        changes.append(f"PR is {pr['state']} (expected OPEN)")
-    expected = meta.get("pushed_head") or meta.get("head_sha")
-    if not expected:
-        changes.append("item has no recorded pushed_head or head_sha")
-    elif pr["headRefOid"] != expected:
-        changes.append(f"head changed from {expected} to {pr['headRefOid']}; someone else may have pushed")
-    if changes:
-        message = "; ".join(changes)
-        if not a.force:
-            raise SystemExit(f"reply refused: {message}. Re-read the PR before using --force")
-        print(f"warning: --force overrides reply check: {message}", file=sys.stderr)
-    mine = [c for c in pr["comments"] if (c.get("author") or {}).get("login", "").lower() == me and c["body"] == body]
-    url = mine[0]["url"] if mine else run(["gh", "pr", "comment", meta["pr_url"], "--body", body]).stdout.strip()
-    meta.setdefault("replies", []).append({"file": reply.name, "url": url, "at": iso()})
-    item.save()
-    print(url)
+    print(thread_reply.comment(item, reply.name, reply.read_text().strip(), force=a.force))
 
 
 def cmd_submit(a):

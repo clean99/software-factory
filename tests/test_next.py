@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1258,6 +1258,170 @@ class NextActions(unittest.TestCase):
         self.assertIsNotNone(self.wave())
         write_json(self.ledger, [{**row, "status": "merged", "merged_at": self.clock.isoformat()}])
         self.assertIsNone(self.wave())
+
+    def answered(self, name="answer", **meta):
+        """An open schema-2 PR whose published head carries both ship reviews, with one question and its drafted reply."""
+        item = self.item(name, status="submitted", pr_url="https://github.com/o/r/pull/1", pushed_head=HEAD, schema=2, **meta)
+        event = self.event("maintainer-comment", self.row(item=str(item.dir.relative_to(self.root))))
+        item.file("pr.md").write_text("# Title\n\nBody\n")
+        for part in ("review.json", "coordinator-review.json"):
+            write_json(item.file(part), {"verdict": "ship", "head": HEAD, "reviewer": "independent", "complete": True,
+                                         "pr_sha256": verdicts.pr_text_sha256(item)})
+        item.file("reply.md").write_text("It keeps the old default.")
+        write_json(item.file("follow.json"), {"event_keys": [event["key"]], "reply_file": "reply.md", "reply_only": True,
+                                              "requests": [{"request": "default?", "disposition": "answered", "evidence": "src/a.js:3"}]})
+        return item, event
+
+    def test_a_reply_without_a_change_goes_to_the_coordinator_who_posts_it(self):
+        item, event = self.answered()
+        for scope in (nullcontext(), self.scoped("feedback")):
+            with scope:
+                self.assertIsNone(self.wave(), "no second code review")
+                self.assertEqual(self.actions("coordinator-review"), [])
+                (post,) = self.actions("ship")
+        commands = " ".join(post["commands"])
+        self.assertIn("bin/factory approve-reply", commands)
+        self.assertIn(f"bin/factory reply {nextaction.item_target(item)} --file reply.md", commands)
+        self.assertNotIn("bin/factory submit", commands)
+        item.meta["replies"] = [{"file": "reply.md", "url": "https://github.com/o/r/pull/1#comment", "at": self.clock.isoformat()}]
+        item.save()
+        self.assertIsNone(self.wave())
+        self.assertEqual(self.actions("ship"), [])
+        self.event("maintainer-comment", read_json(self.ledger)[0], key="second-question")
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow", "a new question is not covered by the old answer")
+
+    def test_each_reply_goes_to_its_own_destination(self):
+        item, event = self.answered()
+        item.file("inline.md").write_text("Right, see the test.")
+        follow = read_json(item.file("follow.json"))
+        del follow["reply_file"]
+        write_json(item.file("follow.json"), {**follow, "replies": [{"file": "inline.md", "reply_to": 11, "destination": "inline"},
+                                                                    {"file": "reply.md", "reply_to": None, "destination": "conversation"}]})
+        commands = self.actions("ship")[0]["commands"]
+        target = nextaction.item_target(item)
+        self.assertIn(f"bin/factory thread-reply {target} --comment-id 11 --file inline.md", commands)
+        self.assertIn(f"bin/factory reply {target} --file reply.md", commands)
+
+    def test_anything_but_an_unchanged_reviewed_pr_keeps_the_full_review(self):
+        item, event = self.answered()
+        self.assertTrue(nextaction.replies_only(item, HEAD))
+        follow, meta = read_json(item.file("follow.json")), dict(item.meta)
+        ship = read_json(item.file("review.json"))
+
+        def refused(label):
+            fresh = Item(item.dir)
+            self.assertFalse(nextaction.replies_only(fresh, fresh.head_sha()), label)
+            self.assertFalse([a for a in self.actions("ship") if "thread" in str(a["commands"]) or "approve-reply" in str(a["commands"])], label)
+
+        for change in ({"reply_only": False}, {"reply_only": None}, {"reply_only": "true"}):
+            write_json(item.file("follow.json"), {**follow, **change})
+            refused(str(change))
+        write_json(item.file("follow.json"), follow)
+        for change in ({"head": "b" * 40}, {"pushed_head": "b" * 40}, {"pushed_head": None}, {"schema": 1}):
+            write_json(item.file("item.json"), {**meta, **change})
+            refused(str(change))
+        write_json(item.file("item.json"), meta)
+        for part in ("review.json", "coordinator-review.json"):
+            for change in ({"verdict": "fix-needed"}, {"head": "b" * 40}, {"pr_sha256": None}):
+                write_json(item.file(part), {**ship, **change})
+                refused(f"{part} {change}")
+            item.file(part).unlink()
+            refused(f"no {part}")
+            write_json(item.file(part), ship)
+        item.file("pr.md").write_text("# Title\n\nAnother body\n")
+        refused("pr.md changed")
+        item.file("pr.md").write_text("# Title\n\nBody\n")
+        with patch.object(nextaction.lanes, "prose_mode", return_value="email-hitl"):
+            refused("the owner types the replies")
+        self.assertTrue(nextaction.replies_only(Item(item.dir), HEAD))
+
+    def receipt(self, name="reply.md", text=None, **where):
+        saved = {"file": name, "url": "https://github.com/o/r/pull/1#comment", "at": self.clock.isoformat(), **where}
+        return saved if text is None else {**saved, "text_sha256": nextaction.thread_reply.text_sha256(text)}
+
+    def test_a_question_that_came_in_while_we_answered_another_is_not_lost(self):
+        item, event = self.answered()
+        self.clock += dt.timedelta(minutes=2)
+        second = self.event("maintainer-comment", read_json(self.ledger)[0], key="second-question")
+        self.clock += dt.timedelta(minutes=1)
+        item.meta["replies"] = [self.receipt(text="It keeps the old default.")]  # the first answer went out after the second question
+        item.save()
+        task = self.wave()["tasks"][0]
+        self.assertEqual(task["role"], "follow")
+        self.assertEqual(nextaction.human_waiting(item, [event, second]), [second])
+        item.file("reply.md").write_text("Yes, since 3.2.")  # the same file name again
+        write_json(item.file("follow.json"), {**read_json(item.file("follow.json")), "event_keys": [event["key"], second["key"]]})
+        self.assertIsNone(self.wave())
+        self.assertEqual(len(self.actions("ship")), 1)
+        item.meta["replies"].append(self.receipt(text="Yes, since 3.2.\n"))
+        item.save()
+        self.assertEqual(self.actions("ship"), [])
+        self.assertIsNone(self.wave())
+
+    def test_the_old_draft_is_not_offered_again_for_a_new_question(self):
+        item, event = self.answered()
+        item.meta["replies"] = [self.receipt(text="It keeps the old default.")]
+        item.save()
+        self.clock += dt.timedelta(minutes=5)
+        second = self.event("maintainer-comment", read_json(self.ledger)[0], key="second-question")
+        write_json(item.file("follow.json"), {**read_json(item.file("follow.json")), "event_keys": [event["key"], second["key"]]})
+        self.assertEqual(self.actions("ship"), [])
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+
+    def test_one_file_for_two_destinations_has_to_reach_both(self):
+        item, event = self.answered()
+        follow = read_json(item.file("follow.json"))
+        del follow["reply_file"]
+        write_json(item.file("follow.json"), {**follow, "replies": [{"file": "reply.md", "reply_to": 11, "destination": "inline"},
+                                                                    {"file": "./reply.md", "destination": "conversation"}]})
+        inline, conversation = self.receipt(text="It keeps the old default.", comment_id=11), self.receipt(text="It keeps the old default.")
+        for receipts, settled in (({"thread_replies": [inline]}, False), ({"replies": [conversation]}, False),
+                                  ({"thread_replies": [{**inline, "comment_id": 12}], "replies": [conversation]}, False),
+                                  ({"thread_replies": [inline], "replies": [conversation]}, True)):
+            write_json(item.file("item.json"), {**item.meta, **receipts})
+            self.assertEqual(nextaction.follow_replied(Item(item.dir), [event]), settled, receipts)
+            self.assertEqual(self.actions("ship") == [], settled, receipts)
+
+    def test_an_answered_thread_does_not_hold_back_the_answer_to_another(self):
+        item, event = self.answered()
+        item.meta["replies"] = [self.receipt(text="It keeps the old default.")]
+        self.clock += dt.timedelta(minutes=5)
+        second = self.event("maintainer-inline", read_json(self.ledger)[0], key="inline-question")
+        item.file("inline.md").write_text("Right, see the test.")
+        follow = read_json(item.file("follow.json"))
+        write_json(item.file("follow.json"), {**follow, "event_keys": [event["key"], second["key"]], "replies": [
+            {"file": "reply.md", "destination": "conversation"}, {"file": "inline.md", "reply_to": 11, "destination": "inline"}]})
+        item.save()
+        self.assertEqual(len(self.actions("ship")), 1)
+        item.meta["thread_replies"] = [self.receipt("inline.md", "Right, see the test.", comment_id=11)]
+        item.save()
+        self.assertTrue(nextaction.follow_replied(item, [event, second]))
+        # Receipts from before text_sha256 count only when they are newer than the newest event.
+        del item.meta["replies"][0]["text_sha256"]
+        item.save()
+        self.assertFalse(nextaction.follow_replied(item, [event, second]))
+
+    def test_the_owner_answers_in_the_conversation_of_an_email_hitl_lane(self):
+        item, event = self.answered()
+        with patch.object(nextaction.lanes, "prose_mode", return_value="email-hitl"):
+            self.assertFalse(nextaction.follow_replied(item, [event]))
+            item.meta["replies"] = [self.receipt("owner-reply-r4.md", "My own words.")]
+            self.assertTrue(nextaction.follow_replied(item, [event]))
+            self.clock += dt.timedelta(minutes=5)
+            self.assertFalse(nextaction.follow_replied(item, [event, self.event("maintainer-comment", key="later")]))
+
+    def test_a_missing_checkout_does_not_stop_next(self):
+        item, event = self.answered()
+        with patch.object(Item, "head_sha", side_effect=CommandError("no such branch")):
+            self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+
+    def test_an_unfinished_draft_is_not_offered_for_posting(self):
+        item, event = self.answered()
+        follow = read_json(item.file("follow.json"))
+        for change in ({"event_keys": []}, {"requests": []}, {"requests": [{"request": "default?"}]}, {"reply_file": "missing.md"}):
+            write_json(item.file("follow.json"), {**follow, **change})
+            self.assertEqual(self.actions("ship"), [], change)
+            self.assertEqual(self.wave()["tasks"][0]["role"], "follow", change)
 
     def test_no_reply_disposition_on_the_unchanged_published_head_settles_feedback(self):
         OTHER = "b" * 40

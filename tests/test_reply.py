@@ -13,7 +13,10 @@ sys.path.insert(0, str(ROOT))
 from support import setup_module
 
 from factory import cli  # noqa: E402
+from factory.oss import thread_reply  # noqa: E402
 from factory.util import CommandError, read_json, write_json  # noqa: E402
+
+LIVE_PR = thread_reply.live_pr
 
 
 def setUpModule():
@@ -30,16 +33,15 @@ class ReplyGuard(unittest.TestCase):
         reply = self.directory / "reply.md"
         reply.write_text("Thanks for the review.\n")
         write_json(self.directory / "approval-reply.json", {"sha256": hashlib.sha256(reply.read_bytes()).hexdigest()})
-        self.pr = {"state": "OPEN", "headRefOid": "a" * 40, "comments": []}
+        self.pr = {"state": "OPEN", "headRefOid": "a" * 40}
+        self.comments = []
         self.out, self.err = io.StringIO(), io.StringIO()
-        for mocker in (patch.object(cli, "gh_json", return_value=self.pr),
-                       patch.object(cli, "run", return_value=Mock(stdout="https://github.com/o/r/pull/1#issuecomment-2\n"))):
+        for mocker in (patch.object(thread_reply, "live_pr", return_value=self.pr),
+                       patch.object(thread_reply, "gh_paginate", side_effect=lambda endpoint: list(self.comments)),
+                       patch.object(thread_reply, "execute", return_value=Mock(stdout="https://github.com/o/r/pull/1#issuecomment-2\n"))):
             mock = mocker.start()
             self.addCleanup(mocker.stop)
-            if mocker.attribute == "gh_json":
-                self.fetch = mock
-            else:
-                self.post = mock
+            setattr(self, {"live_pr": "fetch", "gh_paginate": "page", "execute": "post"}[mocker.attribute], mock)
 
     def reply(self, force=False):
         with redirect_stdout(self.out), redirect_stderr(self.err):
@@ -51,8 +53,19 @@ class ReplyGuard(unittest.TestCase):
         self.post.side_effect = lambda *a, **kw: calls.append("post") or Mock(stdout="comment-url")
         self.assertEqual(self.reply(), 0)
         self.assertEqual(calls, ["read", "post"])
-        self.fetch.assert_called_once_with("pr", "view", self.meta["pr_url"], "--json", "comments,state,headRefOid", timeout=120)
-        self.assertEqual(read_json(self.directory / "item.json")["replies"][0]["url"], "comment-url")
+        self.fetch.assert_called_once_with("o/r", 1)
+        self.page.assert_called_once_with("repos/o/r/issues/1/comments?per_page=100")
+        self.post.assert_called_once_with(["gh", "api", "-X", "POST", "repos/o/r/issues/1/comments", "-f", "body=Thanks for the review.",
+                                           "--jq", ".html_url"])
+        receipt, = read_json(self.directory / "item.json")["replies"]
+        self.assertEqual((receipt["url"], receipt["text_sha256"]), ("comment-url", thread_reply.text_sha256("Thanks for the review.")))
+
+    def test_state_and_head_are_read_through_rest(self):
+        pull = {"state": "open", "merged_at": None, "head": {"sha": "a" * 40}}
+        for change, state in (({}, "OPEN"), ({"state": "closed"}, "CLOSED"), ({"state": "closed", "merged_at": "2026-12-22T00:00:00Z"}, "MERGED")):
+            with patch.object(thread_reply, "gh_json", return_value={**pull, **change}) as read:
+                self.assertEqual(LIVE_PR("o/r", 1), {"state": state, "headRefOid": "a" * 40})
+            read.assert_called_once_with("api", "repos/o/r/pulls/1", timeout=120)
 
     def test_withdrawn_reply_is_never_reposted_even_with_force(self):
         sha = hashlib.sha256((self.directory / "reply.md").read_bytes()).hexdigest()
@@ -109,6 +122,14 @@ class ReplyGuard(unittest.TestCase):
             self.reply()
         self.assertEqual(self.post.call_count, 1)
 
+    def test_the_publication_scan_reads_the_text_once_more(self):
+        with patch.object(thread_reply.publication, "check_gh", return_value=["private term"]) as scan, \
+                self.assertRaisesRegex(SystemExit, "not posted: private term"):
+            self.reply()
+        self.assertIn("body=Thanks for the review.", scan.call_args.args[0])
+        self.post.assert_not_called()
+        self.assertNotIn("replies", read_json(self.directory / "item.json"))
+
     def test_force_does_not_bypass_approval(self):
         (self.directory / "reply.md").write_text("Different reply.\n")
         with self.assertRaisesRegex(SystemExit, "not approved"):
@@ -123,8 +144,9 @@ class ReplyGuard(unittest.TestCase):
         self.assertIn("timed out", self.err.getvalue())
 
     def test_force_still_dedupes_and_handles_deleted_authors(self):
-        self.pr.update(state="MERGED", comments=[{"author": None, "body": "Thanks for the review.", "url": "old"},
-                                                {"author": {"login": cli.CONFIG["github_user"]}, "body": "Thanks for the review.", "url": "existing"}])
+        self.pr.update(state="MERGED")
+        self.comments = [{"user": None, "body": "Thanks for the review.", "html_url": "old"},
+                         {"user": {"login": cli.CONFIG["github_user"]}, "body": "Thanks for the review.", "html_url": "existing"}]
         self.assertEqual(self.reply(force=True), 0)
         self.post.assert_not_called()
         self.assertIn("existing", self.out.getvalue())

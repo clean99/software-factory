@@ -22,7 +22,7 @@ Structured review commands validate schema-2 items; legacy items keep their Mark
 | implement | Smallest complete repair in repository style | Code, tests, receipts, `validation.md`, `verify.md`, `pr.md`, `interview.md` | `bin/factory gate <item> --mode prepare` |
 | review | Ship, fix-needed or drop; did not write the change | `review.json` or legacy `review.md`, risk-class probes | `bin/factory review check --item <item> review`; legacy `bin/factory gate <item> --mode review` |
 | fix | Which review findings require a bounded correction | Archived review, new commit and fresh evidence | `bin/factory gate <item> --mode prepare` |
-| follow | Disposition of live feedback and CI failures, correct reply destination | `follow.json`, reply draft, any repair and fresh evidence | `bin/factory gate <item> --mode prepare`; reply-only work needs text review |
+| follow | Disposition of live feedback and CI failures, correct reply destination | `follow.json`, reply draft, any repair and fresh evidence | `bin/factory gate <item> --mode prepare`; reply-only work goes to the coordinator, who checks and posts it |
 | takeover | Repair, narrow or park repeated or over-budget work | `takeover.json`, preserved rounds, repair or reopening condition | `bin/factory gate <item> --mode prepare` for a repair |
 | record | Accepted impact, new insight and records still owed | `record.json`, teaching draft and proposed lesson | `bin/factory sync status` |
 

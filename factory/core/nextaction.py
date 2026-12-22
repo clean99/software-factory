@@ -15,7 +15,7 @@ import sys
 from factory.core import clean, clones, leases, ledger, lessons, metrics, metrics_history, outcomes, review, shiftlock, verdicts
 from factory.core.commit import LIMIT, LOG_POLICY
 from factory.core.repos import canonical
-from factory.oss import followup, lanes, plan, profile_readme, radar, slo, sync, watch
+from factory.oss import followup, lanes, plan, profile_readme, radar, slo, sync, thread_reply, watch
 from factory.util import CONFIG, ROOT, CommandError, Item, iso, now, parse_iso, path_from_config, read_json, run, write_json
 
 ZONE = dt.timezone(dt.timedelta(hours=8))
@@ -859,7 +859,8 @@ def reply_destinations(data):
     return [(r["file"], r.get("reply_to") if r.get("destination", "inline") == "inline" else None) for r in listed]
 
 
-def follow_prepared(item, events):
+def follow_drafted(item, events):
+    """Every owed event has a disposition and every destination a written reply."""
     data = object_data(item.file("follow.json"))
     keys = set(data.get("event_keys", []))
     requests = data.get("requests") or []
@@ -868,12 +869,36 @@ def follow_prepared(item, events):
     if not all(r.get("request") and r.get("disposition") and r.get("evidence") for r in requests):
         return False
     replies = [item.dir / name for name in reply_files(data)]
-    if not all(reply.resolve().is_relative_to(item.dir) and reply.is_file() for reply in replies):
+    return all(reply.resolve().is_relative_to(item.dir) and reply.is_file() for reply in replies)
+
+
+def replies_only(item, head):
+    """The drafted round changes nothing we published: its author marked it reply_only, the branch still is the pushed
+    head, and both ship reviews of that head cover the current PR text. Only the replies are new, so only they are checked."""
+    if (item.schema < 2 or object_data(item.file("follow.json")).get("reply_only") is not True
+            or lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl"
+            or not head or head != item.meta.get("pushed_head")):
         return False
+    text = verdicts.pr_text_sha256(item)
+    return all(record and record["verdict"] == "ship" and verdicts.bound(item, head, record["head"]) and record["pr_sha256"] == text
+               for record in (verdicts.read_review(item), verdicts.read_coordinator(item)))
+
+
+def reply_unposted(item, events):
+    """Some destination has a text that was never posted there. When none has, the drafts are those of an earlier round."""
+    newest = max(parse_iso(e["at"]) for e in events)
+    return any(not posted_at(item, name, thread, newest) for name, thread in reply_destinations(object_data(item.file("follow.json"))))
+
+
+def follow_prepared(item, events, head):
+    if not head or not follow_drafted(item, events):
+        return False
+    data = object_data(item.file("follow.json"))
+    replies = [item.dir / name for name in reply_files(data)]
     result = verdicts.read_review(item)
     inputs_at = max(path.stat().st_mtime_ns for path in (item.file("follow.json"), *replies, item.file("pr.md")) if path.is_file())
     return bool(result and result["verdict"] in verdicts.VERDICTS
-                and verdicts.bound(item, item.head_sha(), result["head"])
+                and verdicts.bound(item, head, result["head"])
                 and (item.schema < 2 or result.get("pr_sha256") == verdicts.pr_text_sha256(item))
                 and item.file(result["source"]).stat().st_mtime_ns >= inputs_at)
 
@@ -893,31 +918,49 @@ def settled_without_reply(item, data):
     return bool(head) and data.get("head") == head == item.meta.get("pushed_head")
 
 
+def posted_at(item, name, thread, newest):
+    """When the reply now in this file was last posted at this destination, or None. A receipt names the text it posted,
+    so a file reused for a later question is not answered by the earlier post, even one that went out after the question
+    came in. A receipt without text_sha256 is older than 2026-12-23 or holds the owner's own words: it has to be newer
+    than the newest event."""
+    path = item.dir / name
+    text = thread_reply.text_sha256(path.read_text()) if path.is_file() else None
+    owner_typed = lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl"
+    times = []
+    for receipt in item.meta.get("replies", []) + item.meta.get("thread_replies", []):
+        if not receipt.get("url") or not receipt.get("at") or str(receipt.get("comment_id")) != str(thread):
+            continue
+        at, file = parse_iso(receipt["at"]), str(receipt.get("file") or "")
+        # On an email-hitl lane the drafted reply is never posted: the owner's own text (mailbus #R) answers in its place.
+        if owner_typed and file.startswith("owner-reply-"):
+            current = at >= newest
+        elif file != path.name:
+            current = False
+        elif "text_sha256" in receipt:
+            current = receipt["text_sha256"] == text
+        else:
+            current = at >= newest
+        if current:
+            times.append(at)
+    return max(times, default=None)
+
+
 def follow_replied(item, events):
     data = object_data(item.file("follow.json"))
     if not {e["key"] for e in events}.issubset(set(data.get("event_keys", []))):
         return False
     if settled_without_reply(item, data):
         return True
-    replies = item.meta.get("replies", []) + item.meta.get("thread_replies", [])
-    owner_typed = lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl"
-
-    def answers(record, name, thread):
-        if record.get("file") == name:
-            return True
-        # On an email-hitl lane the drafted reply is never posted: the owner's own text (mailbus #R) answers its thread.
-        return (owner_typed and thread is not None and str(record.get("file") or "").startswith("owner-reply-")
-                and str(record.get("comment_id")) == str(thread))
-
     # Every destination must be posted; a failed or missing post keeps the feedback owed.
-    return all(any(answers(r, name, thread) and r.get("url") and r.get("at")
-                   and all(parse_iso(r["at"]) >= parse_iso(e["at"]) for e in events) for r in replies)
-               for name, thread in reply_destinations(data))
+    newest = max(parse_iso(e["at"]) for e in events)
+    posted = [posted_at(item, name, thread, newest) for name, thread in reply_destinations(data)]
+    return all(posted) and max(posted) >= newest
 
 
 def human_waiting(item, events):
     """The person's feedback events on an item that are still unanswered: an old answered comment must not mark a later
-    bot or CI finding as a person waiting, nor carry its old time as the deadline (2026-12-22)."""
+    bot or CI finding as a person waiting, nor carry its old time as the deadline (2026-12-22). A reply answers only
+    events that follow.json took up: a comment that came in while an earlier answer was going out still waits."""
     posted = []
     for reply in [*(item.meta.get("replies") or []), *(item.meta.get("thread_replies") or [])]:
         if isinstance(reply, dict) and reply.get("url") and reply.get("at"):
@@ -936,9 +979,8 @@ def human_waiting(item, events):
             at = parse_iso(event["at"])
         except (TypeError, ValueError):
             at = message_time(event)
-        if at is not None and any(reply_at >= at for reply_at in posted):
-            continue
-        if settled and event["key"] in keys:
+        answered = settled or (at is not None and any(reply_at >= at for reply_at in posted))
+        if answered and event["key"] in keys:
             continue
         found.append(event)
     return found
@@ -975,6 +1017,27 @@ def follow_ship(item):
                   [command("approve", target, "--note", CONFIG["standing_approval_note"]), *rehearsed("submit", target),
                    f"Follow docs/repairs.md#open-pr-updates for body edits, approved replies and live head/body read-back."],
                   "The matching reply receipt is saved, or the PR has merged/closed.")
+
+
+def post_replies(item):
+    """The coordinator did not write these replies, so its reading is the independent check; the code was reviewed before
+    it was published. A full second review of unchanged code held such answers back for most of an hour (2026-12-23)."""
+    target = item_target(item)
+    posts = []
+    for name, thread in reply_destinations(object_data(item.file("follow.json"))):
+        posts.append(command("approve-reply", target, "--file", name, "--note", CONFIG["standing_approval_note"]))
+        if thread:
+            posts.append(command("thread-reply", target, "--comment-id", str(thread), "--file", name))
+        else:
+            posts.append(command("reply", target, "--file", name))
+    return action("ship", target, fingerprint(item), f"Check and post the replies for {item.dir.name}",
+                  "The answer needs no code or PR text change, and what is published was reviewed; only the replies are new.",
+                  [f"Read each request at its source, then the replies named in {target}/follow.json. Each must answer what was asked, "
+                   "in one to three sentences. Verify every fact it states: open the file, version, run or link it names. It may not claim "
+                   "a change that is not in the published head, nor promise work. Correct the text yourself. If the request does need a "
+                   "change, set reply_only to false in follow.json, note why, and run bin/factory next instead of posting.",
+                   *posts],
+                  "Every reply has its receipt in item.json, or the PR has merged/closed.")
 
 
 def changed_paths(pathspecs=()):
@@ -1379,16 +1442,20 @@ def item_actions(item, bucket, entry, feedback):
     decision_current = bool(head and verdicts.bound(item, head, decision.get("head")))
     replied = False
     prepared = False
+    answers = False
     if feedback:
         with evidence_file(item.file("follow.json")):
             replied = follow_replied(item, feedback)
-            prepared = not replied and follow_prepared(item, feedback)
+            answers = not replied and follow_drafted(item, feedback) and replies_only(item, head) and reply_unposted(item, feedback)
+            prepared = answers or (not replied and follow_prepared(item, feedback, head))
     result = []
     if bucket == "needs_coordinator_review" and not (decision_current and decision.get("verdict") in {"fix-needed", "drop"}):
         result.append(review_action(item, "; ".join(entry.get("reasons", []))))
     elif bucket == "ship_ready":
         result.append(action("ship", target, facts, f"Ship {item.dir.name}", "Plan lists this item as ship_ready.",
                              rehearsed("ship", target), "The item has a pr_url and leaves the plan."))
+    elif answers:
+        result.append(post_replies(item))
     elif prepared:
         reviewed = facts["review"]
         decision_current = bool(decision_current and item.file(decision["source"]).stat().st_mtime_ns

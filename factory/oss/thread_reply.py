@@ -1,11 +1,11 @@
-"""Answer inside an inline review thread of the item's PR. The thread is named by its first comment's id,
-never by line, because a push moves lines (L-059). The reply file is read once: the approval, the hygiene scan,
+"""Answer on the item's PR: inside an inline review thread, or in the conversation. A thread is named by its first
+comment's id, never by line, because a push moves lines (L-059). The reply file is read once: the approval, the hygiene scan,
 the publication guard and the post all see that one snapshot, so a later edit to the file is never published."""
 import hashlib
 import sys
 
-from factory.core import publication
-from factory.util import CONFIG, GH_READ_TIMEOUT, gh_json, gh_paginate, iso, read_json, split_ref
+from factory.core import privacy, publication
+from factory.util import CONFIG, GH_READ_TIMEOUT, gh_json, gh_paginate, iso, read_json, run as execute, split_ref
 
 
 def approved_text(item, name):
@@ -21,6 +21,12 @@ def approved_text(item, name):
     return reply.name, text
 
 
+def live_pr(repo, number):
+    """State and head of the PR through REST: GraphQL has its own quota, and a finished reply waited half an hour for it."""
+    pull = gh_json("api", f"repos/{repo}/pulls/{number}", timeout=GH_READ_TIMEOUT)
+    return {"state": "MERGED" if pull.get("merged_at") else pull["state"].upper(), "headRefOid": pull["head"]["sha"]}
+
+
 def pr_changes(meta, pr):
     changes = []
     if pr["state"] != "OPEN":
@@ -31,6 +37,47 @@ def pr_changes(meta, pr):
     elif pr["headRefOid"] != expected:
         changes.append(f"head changed from {expected} to {pr['headRefOid']}; someone else may have pushed")
     return changes
+
+
+def open_pr(item, force):
+    """(repo, number) of the item's PR once it is open at the recorded head, or with force."""
+    if not item.meta.get("pr_url"):
+        raise SystemExit("item has no pr_url; replies go on an open PR")
+    repo, number = split_ref(item.meta["pr_url"])
+    changes = pr_changes(item.meta, live_pr(repo, number))
+    if changes:
+        message = "; ".join(changes)
+        if not force:
+            raise SystemExit(f"reply refused: {message}. Re-read the PR before using --force")
+        print(f"warning: --force overrides reply check: {message}", file=sys.stderr)
+    return repo, number
+
+
+def text_sha256(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()
+
+
+def record(item, field, name, body, url, **where):
+    """The receipt names the text too: a reply file reused for a later question is not answered by the earlier post."""
+    item.meta.setdefault(field, []).append({"file": name, **where, "url": url, "at": iso(), "text_sha256": text_sha256(body)})
+    item.save()
+    return url
+
+
+def comment(item, name, body, force=False):
+    """Post body in the PR conversation, unless the identical comment is there already."""
+    repo, number = open_pr(item, force)
+    endpoint = f"repos/{repo}/issues/{number}/comments"
+    me = CONFIG["github_user"].lower()
+    url = next((c["html_url"] for c in gh_paginate(f"{endpoint}?per_page=100")
+                if ((c.get("user") or {}).get("login") or "").lower() == me and c["body"] == body), None)
+    if not url:
+        args = ["api", "-X", "POST", endpoint, "-f", f"body={body}", "--jq", ".html_url"]
+        found = publication.check_gh(args, item.dir, item.dir)
+        if found:
+            raise SystemExit("reply not posted: " + "; ".join(privacy.redact(f) for f in found))
+        url = execute(["gh", *args]).stdout.strip()
+    return record(item, "replies", name, body, url)
 
 
 def thread_replies(repo, number, comment_id):
@@ -50,17 +97,8 @@ def own_reply(replies, body):
 
 
 def run(item, name, body, comment_id, force=False):
-    meta = item.meta
-    if not meta.get("pr_url"):
-        raise SystemExit("item has no pr_url; thread replies go on an open PR")
-    repo, number = split_ref(meta["pr_url"])
-    pr = gh_json("pr", "view", meta["pr_url"], "--json", "state,headRefOid", timeout=GH_READ_TIMEOUT)
-    changes = pr_changes(meta, pr)
-    if changes:
-        message = "; ".join(changes)
-        if not force:
-            raise SystemExit(f"thread reply refused: {message}. Re-read the PR before using --force")
-        print(f"warning: --force overrides thread reply check: {message}", file=sys.stderr)
+    """Post body in the inline thread, unless the identical reply is there already."""
+    repo, number = open_pr(item, force)
     url = own_reply(thread_replies(repo, number, comment_id), body)
     if not url:
         endpoint = f"repos/{repo}/pulls/{number}/comments/{comment_id}/replies"
@@ -70,6 +108,4 @@ def run(item, name, body, comment_id, force=False):
         url = own_reply(thread_replies(repo, number, comment_id), body)
         if not url:
             raise SystemExit(f"reply sent to thread {comment_id} but not found in it; re-read the PR before running this again")
-    meta.setdefault("thread_replies", []).append({"file": name, "comment_id": comment_id, "url": url, "at": iso()})
-    item.save()
-    return url
+    return record(item, "thread_replies", name, body, url, comment_id=comment_id)

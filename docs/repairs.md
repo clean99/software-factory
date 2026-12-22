@@ -83,7 +83,11 @@ Follow tasks prepare code and reply text; they do not publish. Preserve the even
 3. Run `bin/factory approve <item> --note '<applicable standing approval from config>'`, then `bin/factory submit <item> --dry-run` and `bin/factory submit <item>`. Approval is head-bound. Do not use generic push after merging/rebasing onto upstream: submit refreshes the target and excludes its public commits, while generic push can scan unrelated upstream history or fail on blobless objects.
 4. If pr.md changed, write a body file in the item directory without its title line. Run `bin/factory gh --item <item> -- pr edit <N> -R <owner/repo> --body-file <body-file>`. Body edits still require the release gate at the current body hash.
 5. Re-read the live PR immediately before replying. Run `bin/factory approve-reply <item> --file <reply-file> --note '<applicable standing approval>'`. Use `bin/factory thread-reply <item> --comment-id <inline-root-id> --file <reply-file>` for an inline thread, or `bin/factory reply <item> --file <reply-file>` for the conversation. The reply filename is relative to the item directory. Never add force to evade a changed head.
-6. Confirm the live body, headRefOid and reply destination. submit records pushed_head; the reply wrappers record the reply URL and time. Reply-only work still receives text review and approval, but does not need a gratuitous code push.
+6. Confirm the live body, headRefOid and reply destination. submit records pushed_head; the reply wrappers record the reply URL and time. Reply-only work needs no gratuitous code push.
+
+An answer that changes neither code nor pr.md skips steps 2 to 4: the head is the pushed one and both ship reviews of it still cover the PR text, so `next` offers its replies directly to the coordinator. The coordinator did not write them and is their independent check: it reads the request at its source, verifies every fact against the published head, corrects the text and posts it. The worker's `reply_only: true` alone is not enough: the branch, the reviews and pr.md are checked as well. Any code or PR text change, an older item without JSON reviews, and an email-hitl lane take all the steps.
+
+A receipt in item.json records the destination and a hash of the posted text. Feedback counts as answered when every destination named in follow.json has the text that is in its file now and the last of them was posted after the newest event, so a comment that arrives while an answer is going out stays owed.
 
 ## Profile repository
 

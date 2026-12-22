@@ -458,6 +458,22 @@ class MailbusTests(unittest.TestCase):
         self.assertEqual((refused["ok"], refused["status"]), (False, "reply_failed"))
         self.assertIn("PR is CLOSED", refused["reply"])
 
+    def test_owner_reply_in_the_conversation_uses_the_reply_path_not_the_refused_generic_command(self):
+        from factory.oss import thread_reply
+        item_dir = self.root / "item-conversation"
+        item_dir.mkdir()
+        (item_dir / "item.json").write_text(json.dumps({"repo": "webpro-nl/knip"}))
+        fake_item = Mock(dir=item_dir, meta={"repo": "webpro-nl/knip"})
+        fake_item.file.side_effect = lambda name: item_dir / name
+        fake_item.head_sha.return_value = "abc123abc123"
+        entry = {"short_id": "R4", "kind": "hitl_reply", "item_dir": str(item_dir), "expected_head_sha": "abc123abc123",
+                 "pr_url": "https://github.com/o/r/pull/5"}
+        url = "https://github.com/o/r/pull/5#issuecomment-7"
+        with patch.object(mailbus, "Item", return_value=fake_item), patch.object(thread_reply, "comment", return_value=url) as posted:
+            out = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>")
+        posted.assert_called_once_with(fake_item, "owner-reply-r4.md", "Owner text.")
+        self.assertEqual((out["ok"], out["status"], out["url"]), (True, "replied", url))
+
     def test_reply_to_a_submitted_or_removed_item_does_not_ship(self):
         item_dir = self.root / "item-done"
         item_dir.mkdir()

@@ -54,6 +54,7 @@ const resultSchema = role => ({
     verdict: { type: 'string', enum: (role === 'scout' || role === 'value-review' ? ['build', 'propose', 'drop'] : ['ship', 'fix-needed', 'drop']).concat(['deferred']) },
     summary: { type: 'string' },
     ...(role.includes('review') ? { complete: { type: 'boolean' } } : {}),
+    ...(role === 'follow' ? { reply_only: { type: 'boolean' } } : {}),
   },
   required: role.includes('review') ? ['item', 'head', 'summary', 'complete'] : ['item', 'head', 'verdict', 'summary'],
   additionalProperties: false,
@@ -83,7 +84,9 @@ const promptFor = (task, role, item) => {
   if (task.repo) command.push('--repo', quote(task.repo))
   if (task.note) command.push('--task', quote(task.note))
   if (RUN) command.push('--lease', quote(`${RUN}:${task.key}`))
-  const fields = role.includes('review') ? 'item, head, verdict, summary, complete' : 'item, head, verdict, summary'
+  let fields = 'item, head, verdict, summary'
+  if (role.includes('review')) fields += ', complete'
+  if (role === 'follow') fields += ', reply_only'
   const files = "The item's validation.md, verify.md, interview.md, pr.md and proposal.md are deliverables: " +
     'the coordinator asks you to edit the existing files in place. Create no other Markdown reports in the item; ' +
     'Markdown the upstream project requires in the change itself, such as a .changeset entry, is part of the code.'
@@ -454,6 +457,8 @@ async function execute(task) {
   }
   if (['implement', 'fix', 'follow', 'takeover'].includes(role)) {
     if (result.verdict !== 'ship' || !result.item) return result
+    // Drafted replies without a code or PR text change go straight to the coordinator, who checks and posts them.
+    if (result.reply_only === true) return result
     result = await run(task, 'review', result.item, stage++)
     if (result.unfinished) return result
   }

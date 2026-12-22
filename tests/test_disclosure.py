@@ -302,16 +302,33 @@ class Body(unittest.TestCase):
         self.assertEqual(body, f"Fixes #7\n\n{no}\n{yes.replace('[ ]', '[x]')}\n")
         self.assertNotIn("Prepared by", body)
         self.assertEqual(disclosure.new_pr_body(body, scanned, at=DATE), body)
+        ticked_no = no.replace("[ ]", "[x]")
+        for variant in (ticked_no, ticked_no + "  ", "  " + ticked_no, ticked_no.replace("- ", "* ", 1),
+                        no.replace("[ ]", "[X]"), ticked_no + ".", ticked_no + " (docs only)", ticked_no + " <!-- -->",
+                        ticked_no.replace("No,", "**No**,"), ticked_no.replace("No,", "~~No~~,"),
+                        ticked_no.replace("- ", "1. ", 1), "> " + ticked_no, ticked_no.replace("assistants ", "assistants  "),
+                        ticked_no.replace("No,", "No:"), "- [x] No LLM/AI coding assistants were involved"):
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, "negative answer"):
+                disclosure.new_pr_body(body.replace(no, variant), scanned, at=DATE)
         with self.assertRaisesRegex(ValueError, "negative answer"):
-            disclosure.new_pr_body(body.replace("- [ ] No,", "- [x] No,"), scanned, at=DATE)
+            disclosure.new_pr_body(body.replace(no, ticked_no).replace("\n", "\r\n"), scanned, at=DATE)
 
     def test_choice_needs_an_adjacent_generic_yes(self):
         no = "- [ ] No, LLM/AI coding assistants were not involved"
         for template in (f"{no}\n\nOther text\n\n- [ ] Yes, LLM/AI coding assistants were involved in creating the code",
                          f"{no}\n- [ ] Yes, I used AI only to write tests.",
-                         f"{no}\n- [ ] Yes, AI wrote it and I reviewed it personally."):
+                         f"{no}\n- [ ] Yes, AI wrote it and I reviewed it personally.",
+                         f"{no}\n- [ ] Yes, AI tools were involved in creating no code",
+                         "- [ ] No, I did not manually check the AI-generated code\n"
+                         "- [ ] Yes, AI tools were involved in creating the code",
+                         "- [ ] No, AI tools were not involved\n- [ ] Yes, AI tools were involved in creating the code\n"
+                         "- [ ] No, I have not verified the AI output",
+                         "- [ ] No, AI tools were not involved\n- [ ] Yes, AI tools were involved in creating the test code"):
             with self.subTest(template=template), self.assertRaises(ValueError):
                 self.render(source=template, path=".github/PULL_REQUEST_TEMPLATE.md")
+        for statement in ("AI tools were involved in creating no code", "AI tools were involved in creating zero code"):
+            self.assertFalse(disclosure.generic_attestation(f"- [ ] {statement}"))
+        self.assertTrue(disclosure.generic_attestation("- [ ] AI tools were involved in creating the Rust code"))
         issue_only = rules("- [ ] LLM/AI Assistants were involved in discovery, analysis or submission of the issue",
                            ".github/ISSUE_TEMPLATE/bug_report.md")
         self.assertEqual(disclosure.new_pr_body("Fixes #7\n", issue_only, at=DATE), "Fixes #7\n")

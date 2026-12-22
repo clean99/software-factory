@@ -344,9 +344,12 @@ def oss_checks(item, rep):
             q = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
         except RateLimited as error:
             # Quota paces the work; it says nothing about the issue, so nothing is saved and nothing suggests dropping it.
-            rep.add("issue still free", False, f"not checked: {error}",
-                    "wait for the GitHub reset shown and rerun; this is not a reason to drop or park the item")
-            q = None
+            # An open PR does not wait for it: whether its issue was free was settled when the PR was opened.
+            settled = q and q["verdict"] == "ok" and meta.get("pr_url") and meta.get("pushed_head")
+            if not settled:
+                rep.add("issue still free", False, f"not checked: {error}",
+                        "wait for the GitHub reset shown and rerun; this is not a reason to drop or park the item")
+                q = None
         except (CommandError, ValueError) as error:
             q = {"verdict": "skip", "at": iso(), "skip": [f"qualification lookup failed: {error}; check the issue reference and retry"]}
         else:
