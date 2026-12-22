@@ -21,7 +21,6 @@ GENERIC_USE = re.compile(
     r"(?: or other (?:included )?content)?"
     r"|AI (?:used|assisted)|AI[- ](?:generated|assisted)", re.I)
 CHOICE = re.compile(r"[-*] \[[ xX]\] (Yes|No), (.+)")
-NOT_FORM = re.compile(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/")
 TASK = re.compile(r"\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s*)?\[([ xX])\]\s*(.*)")
 
 
@@ -39,8 +38,8 @@ def keeps_negative_answer_unticked(body, statement, yes):
     """Whether the body keeps the template's "No, <statement>" line unticked and ticks no No answer.
 
     The choice block is the run of task items around that unticked line: there, any ticked item
-    other than "Yes, <yes>" refuses. Anywhere else a ticked item refuses when it starts
-    with a negation, repeats the No statement, or negates AI use."""
+    other than "Yes, <yes>" refuses. Anywhere else a ticked item refuses when it repeats the
+    No statement or negates AI use."""
     answer, statement, yes = plain("No, " + statement), plain(statement), plain("Yes, " + yes)
     blocks, block = [], []
     for line in body.splitlines() + [""]:
@@ -57,10 +56,8 @@ def keeps_negative_answer_unticked(body, statement, yes):
         for ticked, item in block:
             if not ticked:
                 continue
-            if choice and item != yes:
-                return False
-            if (NEGATION.match(item) or statement in item
-                    or (re.search(r"\b(?:ai|llm)\b", item) and NEGATION.search(item))):
+            if (choice and item != yes) or statement in item or (
+                    re.search(r"\b(?:ai|llm)\b", item) and NEGATION.search(item)):
                 return False
     return kept
 
@@ -78,7 +75,7 @@ def pr_formats(formats):
     ticked, its statement without "Yes, " is what gets attested, and the No line
     must stay unticked; both still face the human-attestation check. A negative
     checkbox outside such a pair stays, so it still refuses."""
-    formats = [spec for spec in formats if not NOT_FORM.search(spec.get("source", ""))]
+    formats = [spec for spec in formats if not policy.FORM_SOURCE.search(spec.get("source", ""))]
 
     def choice(spec):
         path, _, line = spec.get("source", "").rpartition(":")
@@ -202,7 +199,8 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
     for spec in unticked:
         # A ticked No is a claim we cannot make; refuse rather than judge its wording.
         if not keeps_negative_answer_unticked(body, spec["statement"], spec["yes"]):
-            raise ValueError("the PR text must keep the negative answer of a disclosure choice unticked: " + spec["text"])
+            raise ValueError("the PR text must keep the template's negative answer unticked, tick only the matching "
+                             "Yes in its choice and claim no other absence of AI: " + spec["text"])
     if not formats:
         if not policy.disclosure_required(rules):
             return without_default_line(body)

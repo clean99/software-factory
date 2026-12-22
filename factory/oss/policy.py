@@ -114,6 +114,9 @@ DISCLOSURE_REQUIRED = re.compile(rf"\b(?:disclos|declar|indicat|mention|label(?!
 NOT_REQUIRED = re.compile(r"\b(?:do not|don't|doesn't|does not|no need|not (?:required|necessary|needed)|never|optional)\b", re.I)
 
 
+FORM_SOURCE = re.compile(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/")
+
+
 def disclosure_required(rules):
     """Quoted upstream lines that ask contributors to disclose AI use without prescribing a format.
 
@@ -122,7 +125,7 @@ def disclosure_required(rules):
     found = []
     for quote in rules.get("flags", {}).get("ai_disclosure", []):
         source, _, text = quote.partition(": ")
-        if re.search(r"/(?:ISSUE|DISCUSSION)_TEMPLATE/", source):
+        if FORM_SOURCE.search(source):
             continue  # issue and discussion forms do not govern PR bodies
         if any(DISCLOSURE_REQUIRED.search(clause) and not NOT_REQUIRED.search(clause)
                for clause in re.split(r";|(?<=[.!?])\s+", text)):
@@ -224,8 +227,14 @@ def automation_rules(texts):
                     if re.search(AI, value, re.I):
                         formats.append({"kind": "section" if value.startswith("#") else "literal",
                                         "text": value, "source": source, "rule": rule})
-    # Keep distinct source-rule bindings, including repeated identical wording.
-    unique = {(row["kind"], row["text"], row.get("rule")): row for row in formats}
+    # Keep distinct source-rule bindings, including repeated identical wording; for wording an issue
+    # or discussion form shares with a PR template, keep the PR template's row, which governs PR bodies.
+    unique = {}
+    for row in formats:
+        key = (row["kind"], row["text"], row.get("rule"))
+        if key in unique and FORM_SOURCE.search(row["source"]) and not FORM_SOURCE.search(unique[key]["source"]):
+            continue
+        unique[key] = row
     return flags, list(unique.values())
 
 

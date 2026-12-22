@@ -1,29 +1,23 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-22T19:51:38+00:00",
+  "generated_at": "2026-12-22T20:09:24+00:00",
   "activity": {
     "zone": "Asia/Singapore",
-    "as_of": "2026-12-22T07:33:20+00:00",
-    "as_of_local_date": "2026-12-22",
+    "as_of": "2026-12-22T20:05:16+00:00",
+    "as_of_local_date": "2026-12-23",
     "observation": {
       "ok": true,
-      "checked_at": "2026-12-22T07:33:20+00:00",
+      "checked_at": "2026-12-22T20:05:16+00:00",
       "error": null
     },
     "today": {
-      "date": "2026-12-22",
-      "opened": 4,
+      "date": "2026-12-23",
+      "opened": 5,
       "merged": 1,
       "closed_unmerged": 0,
       "partial": true
     },
     "days": [
-      {
-        "date": "2026-11-25",
-        "opened": 15,
-        "merged": 1,
-        "closed_unmerged": 0
-      },
       {
         "date": "2026-11-26",
         "opened": 10,
@@ -182,19 +176,25 @@
       },
       {
         "date": "2026-12-22",
-        "opened": 4,
+        "opened": 5,
+        "merged": 2,
+        "closed_unmerged": 1
+      },
+      {
+        "date": "2026-12-23",
+        "opened": 5,
         "merged": 1,
         "closed_unmerged": 0
       }
     ],
     "window_days": 28,
     "totals": {
-      "opened": 272,
-      "merged": 144,
-      "closed_unmerged": 17,
-      "open": 111,
+      "opened": 278,
+      "merged": 146,
+      "closed_unmerged": 18,
+      "open": 114,
       "first_opened_local_date": "2026-10-25",
-      "projects_with_merges": 37
+      "projects_with_merges": 39
     },
     "missing": {
       "opened_at": 0,
@@ -207,8 +207,8 @@
     "reopened": 5,
     "reconciliation": {
       "ok": true,
-      "opened": 272,
-      "outcomes": 272,
+      "opened": 278,
+      "outcomes": 278,
       "difference": 0,
       "unclassified": 0,
       "invalid_replacements": 0,
@@ -469,7 +469,7 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.491,
+      "value": 1.495,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 191
+        "total": 193
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 6595.6,
+      "value": 6727.9,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 159,
-        "total": 191
+        "covered": 161,
+        "total": 193
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 18822,
+      "value": 18989,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 159,
-        "total": 191
+        "covered": 161,
+        "total": 193
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.518,
+      "value": 0.523,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 191,
-        "total": 191
+        "covered": 193,
+        "total": 193
       },
       "reason": null,
       "note": null,
-      "numerator": 99,
-      "denominator": 191,
+      "numerator": 101,
+      "denominator": 193,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 273,
-        "total": 273
+        "covered": 274,
+        "total": 274
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -965,7 +965,7 @@
         "large_or_proposal_count": 0,
         "weekly_merge_share": 0.0909,
         "weekly_no_rework_share": 1.0,
-        "weekly_shift_completion_share": 0.8571,
+        "weekly_shift_completion_share": 0.8636,
         "median_lead_hours": 24.112,
         "lead_time_samples": 11,
         "review_fix_hours": 4.375,
@@ -4808,9 +4808,9 @@
     ]
   },
   "reconciliation": {
-    "checked_at": "2026-12-22T07:33:20+00:00",
-    "github": 272,
-    "ledger": 272,
+    "checked_at": "2026-12-22T20:05:16+00:00",
+    "github": 278,
+    "ledger": 278,
     "github_only": 0,
     "ledger_only": 0
   },
@@ -4950,10 +4950,10 @@
   "population": {
     "prs": 278,
     "items": 594,
-    "shift_summaries": 191,
+    "shift_summaries": 193,
     "projects": 98,
     "merged_projects": 39,
-    "command_receipts": 18938
+    "command_receipts": 19001
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

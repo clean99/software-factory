@@ -320,6 +320,29 @@ class Body(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "negative answer"):
             disclosure.new_pr_body(body.replace(no, ticked_no).replace("\n", "\r\n"), scanned, at=DATE)
 
+    def test_pr_template_row_survives_identical_issue_form_wording(self):
+        no = "- [ ] No, AI tools were not involved"
+        yes = "- [ ] Yes, AI tools were involved in creating the code"
+        human = "- [ ] I have personally reviewed all AI-generated code"
+        for template in (human, f"{no}\n{yes}"):
+            with self.subTest(template=template):
+                flags, formats = policy.automation_rules({".github/PULL_REQUEST_TEMPLATE.md": template,
+                                                          ".github/ISSUE_TEMPLATE/bug.md": template})
+                self.assertTrue(all(row["source"].startswith(".github/PULL_REQUEST_TEMPLATE.md") for row in formats))
+                scanned = {"flags": flags, "disclosure_formats": formats}
+                body = "Fixes #7\n\n" + template.replace("[ ] No", "[x] No") + "\n"
+                with self.assertRaises(ValueError):
+                    disclosure.new_pr_body(body, scanned, at=DATE)
+
+    def test_unrelated_ticked_negation_outside_the_choice_is_kept(self):
+        no = "- [ ] No, AI tools were not involved"
+        yes = "- [ ] Yes, AI tools were involved in creating the code"
+        source = f"- [ ] No breaking changes\n\n{no}\n{yes}\n"
+        body = self.render("Fixes #7\n\n- [x] No breaking changes\n\n" + no + "\n" + yes + "\n", source,
+                           ".github/PULL_REQUEST_TEMPLATE.md")
+        self.assertIn("- [x] No breaking changes", body)
+        self.assertIn(yes.replace("[ ]", "[x]"), body)
+
     def test_choice_needs_an_adjacent_generic_yes(self):
         no = "- [ ] No, LLM/AI coding assistants were not involved"
         for template in (f"{no}\n\nOther text\n\n- [ ] Yes, LLM/AI coding assistants were involved in creating the code",
