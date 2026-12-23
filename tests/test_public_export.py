@@ -789,7 +789,7 @@ class PublicExportTests(unittest.TestCase):
         self.assertEqual(self.git(fixture, "show", "-s", "--format=%an <%ae>"), f"{name} <{email}>")
         itemdir = self.root / "item"
         itemdir.mkdir()
-        (itemdir / "pr.md").write_text("# Correct the value\n\nFix the value for callers.\n")
+        (itemdir / "pr.md").write_text("# Correct the value\n\nCallers read 1.\n\nReproduce: print `VALUE`.\n\nFix: set it to 2.\n")
         item = SimpleNamespace(clone=fixture, dir=itemdir, merge_base=lambda: base, file=lambda name: itemdir / name,
                                meta={"branch": "fix", "base": "main", "line": "oss", "repo": "example/project",
                                      "no_test_reason": "Synthetic identity-only probe"})

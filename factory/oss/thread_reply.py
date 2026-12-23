@@ -5,7 +5,7 @@ import hashlib
 import sys
 
 from factory.core import privacy, publication
-from factory.util import CONFIG, GH_READ_TIMEOUT, gh_json, gh_paginate, iso, read_json, run as execute, split_ref
+from factory.util import CONFIG, GH_READ_TIMEOUT, GITHUB_URL, gh_json, gh_paginate, iso, read_json, run as execute, split_ref
 
 
 def approved_text(item, name):
@@ -66,7 +66,31 @@ def record(item, field, name, body, url, **where):
 
 def comment(item, name, body, force=False):
     """Post body in the PR conversation, unless the identical comment is there already."""
-    repo, number = open_pr(item, force)
+    return post(item, "replies", name, body, *open_pr(item, force))
+
+
+def spoken_in(item, url):
+    """(repo, number) of an issue or discussion that this item opened or commented on, else None."""
+    from factory.oss import followup
+
+    match = GITHUB_URL.match(url)
+    where = (match[1], int(match[2])) if match else ("", 0)
+    ours = set(followup.posted_comments(item.meta))
+    if own := GITHUB_URL.match(item.meta.get("tracking_issue") or ""):
+        ours.add((own[1], int(own[2])))
+    return where if (where[0].lower(), where[1]) in {(repo.lower(), number) for repo, number in ours} else None
+
+
+def on_issue(item, name, body, url):
+    """Post the owner's own words in an issue thread where the item already spoke."""
+    where = spoken_in(item, url)
+    if not where or "/discussions/" in url:
+        raise SystemExit(f"{url} is not an issue with a comment of this item; the owner answers there on the web page")
+    return post(item, "issue_comments", name, body, *where)
+
+
+def post(item, field, name, body, repo, number):
+    """Post body in an issue or PR conversation unless the identical comment is there, and record it under field."""
     endpoint = f"repos/{repo}/issues/{number}/comments"
     me = CONFIG["github_user"].lower()
     url = next((c["html_url"] for c in gh_paginate(f"{endpoint}?per_page=100")
@@ -77,7 +101,7 @@ def comment(item, name, body, force=False):
         if found:
             raise SystemExit("reply not posted: " + "; ".join(privacy.redact(f) for f in found))
         url = execute(["gh", *args]).stdout.strip()
-    return record(item, "replies", name, body, url)
+    return record(item, field, name, body, url)
 
 
 def thread_replies(repo, number, comment_id):

@@ -44,11 +44,16 @@
     "max_diff_lines": 400,
     "max_diff_lines_large": 900,
     "max_pr_body_lines": 45,
+    "max_reply_words": 80,
+    "max_proposal_words": 120,
+    "max_pr_words": 150,
     "max_soft_slop_hits": 3,
     "warn_test_lines": 1200,
     "silent_days": 7,
     "review_budget_minutes": 120,
-    "max_waiting_proposals_per_repo": 2,
+    "proposal_window_start": 1,
+    "proposal_window_max": 2,
+    "proposal_window_timeout_days": 3,
     "first_contact_probation_days": 21,
     "min_stars": 1000
   }

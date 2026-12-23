@@ -53,13 +53,17 @@ class QualificationEvidence(unittest.TestCase):
         self.assertEqual(result["verdict"], "skip", result)
         self.assertIn(repr(quote), "\n".join(result["skip"]))
 
-    def test_other_assignees_block_even_when_owner_is_also_assigned(self):
-        for names in (("helper",), ("factory-user", "helper")):
-            issue = self.issue()
-            issue["assignees"] = [{"login": name} for name in names]
-            self.blocked(self.check(issue), "helper")
+    def test_an_issue_assigned_to_others_is_taken_unless_it_is_assigned_to_us_too(self):
+        issue = self.issue()
+        issue["assignees"] = [{"login": "helper"}]
+        self.blocked(self.check(issue), "helper")
         issue["assignees"] = [{"login": "FACTORY-USER"}]
         self.assertEqual(self.check(issue)["verdict"], "ok")
+        # A maintainer of cerberus kept one part of #2828 and left the other to us (2026-12-15).
+        issue["assignees"].append({"login": "helper"})
+        shared = self.check(issue)
+        self.assertEqual(shared["verdict"], "ok")
+        self.assertIn("assigned to us together with helper", " ".join(shared["plus"]))
 
     def test_work_claims_block_with_full_quote_even_when_old(self):
         for text in ("I'm working on this.", "I’m working on a fix.", "I am working on this.",

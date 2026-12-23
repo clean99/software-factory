@@ -20,7 +20,7 @@ from support import setup_module
 
 from factory import cli
 from factory.core import commit, ledger, lessons, nextaction, publication, shiftlock, timeline, verdicts
-from factory.oss import profile_readme
+from factory.oss import profile_readme, slo
 from factory.util import CONFIG, CommandError, Item, load_config, read_json, run, write_json
 
 AT = dt.datetime(2026, 11, 10, 17, tzinfo=dt.timezone.utc)
@@ -338,13 +338,13 @@ class NextActions(unittest.TestCase):
     def test_event_decisions_are_acked_individually(self):
         for kind in ("stale-pr-head", "issue-taken", "issue-confirmed"):
             self.event(kind)
-        entries = [a for a in self.actions() if a["kind"] in {"stale-head", "issue-taken", "issue-confirmed"}]
+        entries = [a for a in self.actions() if a["kind"] in {"stale-head", "issue-taken", "proposal-reply"}]
         self.assertEqual(len(entries), 3)
         for entry in entries:
             nextaction.acknowledge(entry["id"], "Read live state; preserved the branch and recorded the disposition")
         self.assertFalse(any(a["kind"] in nextaction.ACKABLE - {"report"} for a in self.actions()))
         self.event("issue-confirmed", key="new-maintainer-comment")
-        self.assertEqual(len(self.actions("issue-confirmed")), 1)
+        self.assertEqual(len(self.actions("proposal-reply")), 1)
 
     def test_dropping_a_taken_issue_settles_it_without_an_ack(self):
         item = self.item("taken", status="waiting")
@@ -373,15 +373,12 @@ class NextActions(unittest.TestCase):
                 self.assertNotIn("\nbin/factory ack ", output.getvalue())
 
     def test_other_event_decisions_close_when_the_item_becomes_inactive(self):
-        for kind, name in (("stale-pr-head", "stale-head"), ("issue-confirmed", "issue-confirmed")):
-            with self.subTest(kind=kind):
-                item = self.item(kind)
-                self.event(kind, item=str(item.dir))
-                entry = self.actions(name)[0]
-                self.assertIn("only if this ID is still pending", entry["done_when"])
-                item.meta.update(status="parked", parked_reason="Waiting for an upstream decision")
-                item.save()
-                self.assertEqual(self.actions(name), [])
+        item = self.item("stale-pr-head")
+        self.event("stale-pr-head", item=str(item.dir))
+        self.assertIn("only if this ID is still pending", self.actions("stale-head")[0]["done_when"])
+        item.meta.update(status="parked", parked_reason="Waiting for an upstream decision")
+        item.save()
+        self.assertEqual(self.actions("stale-head"), [])
 
     def test_coordinator_ship_and_held_use_observed_state(self):
         item = self.item("ready", "needs_coordinator_review")
@@ -737,12 +734,12 @@ class NextActions(unittest.TestCase):
         for number in (first + 1, first + 2):
             self.row(number, repo=repo)
 
-    def test_a_full_window_stops_scouts_only_in_its_repository(self):
+    def test_a_full_window_keeps_its_repository_open_for_issues_of_others(self):
         self.lanes = ["o/slow", "o/quick"]
         self.assertEqual({task["repo"] for task in self.wave()["tasks"]}, {"o/slow", "o/quick"})
         self.fill_window("o/slow")
         with patch.object(nextaction.plan, "now", return_value=self.clock):
-            self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/quick"])
+            self.assertEqual({task["repo"] for task in self.wave()["tasks"]}, {"o/slow", "o/quick"})
 
     def test_a_repository_where_a_person_waits_for_us_is_not_scouted(self):
         pr_item, _, _ = self.mixed_queue()
@@ -764,8 +761,12 @@ class NextActions(unittest.TestCase):
             self.assertEqual(self.actions("stalled-item"), [], "built work may wait for the window")
             self.assertIn(("implement", target(building)), [(t["role"], t.get("item")) for t in self.wave()["tasks"]])
             why = next(a for a in self.actions() if a["kind"] == "report")["why"]
-        self.assertIn("Backed off: unanswered PRs of ours in o/slow (#2, #3) fill its window of 2; ", why)
-        self.assertIn(f"Built and waiting to ship then: {target(slow)}, {target(waiting)}.", why)
+            write_json(slow.file("qualify.json"), {"author": "reporter"})
+            slow.meta["issue"] = 9
+            slow.save()
+            self.assertEqual({a["target"] for a in self.actions("ship")}, {target(quick), target(slow)}, "the PR that answers an issue is never held")
+        for held in (slow, waiting):
+            self.assertIn(f"Built and waiting to ship: {target(held)}, because unanswered PRs of ours in o/slow (#2, #3) fill its window of 2; ", why)
 
     def test_a_full_window_asks_the_owner_for_no_prose(self):
         from factory.core import mailbus
@@ -786,7 +787,7 @@ class NextActions(unittest.TestCase):
             "repo": repo, "at": iso(), "settings": health.recency_settings(), "idle": idle, "archived": False,
             "last_outside_merge": iso(last), "last_outside_pr": 7, "outside_merges_in_window": outside})
 
-    def test_idle_and_first_contact_capped_lanes_are_not_scouted_from_saved_files(self):
+    def test_idle_lanes_are_not_scouted_from_saved_files_and_capped_ones_are(self):
         self.exploration = ["idle/saved", "o/capped", "o/one-open", "o/unread", "idle/ours-merged"]
         self.recency("idle/saved", idle=True)
         self.recency("idle/ours-merged", idle=True)
@@ -799,7 +800,8 @@ class NextActions(unittest.TestCase):
                 patch.object(nextaction.plan, "gh_json", side_effect=AssertionError("next reads no GitHub")):
             scouts = [task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"]
         # Our own merge inside the window clears the idle record and puts that lane first.
-        self.assertEqual(scouts, ["idle/ours-merged", "o/one-open", "o/unread"])
+        # Unanswered PRs of ours close no lane: a scout looks there for issues of others (owner, 2026-12-23).
+        self.assertEqual(scouts, ["idle/ours-merged", "o/capped", "o/one-open", "o/unread"])
 
     def test_lanes_that_merged_our_work_are_scouted_first_then_by_recent_outside_merges(self):
         self.exploration = ["rank/none", "rank/busy", "rank/merged-once", "rank/merged-twice", "rank/quiet"]
@@ -857,19 +859,109 @@ class NextActions(unittest.TestCase):
         self.clock += dt.timedelta(days=1)
         self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth"])
 
-    def test_depth_proposal_waiting_on_maintainers_does_not_hold_back_exploration(self):
+    def test_a_full_proposal_window_never_holds_back_scouting_or_prs_there(self):
         self.lanes = ["o/depth"]
         self.exploration = ["o/new"]
         self.item("proposal-1", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat(),
                   status="awaiting-maintainer", proposal_url="https://github.com/o/depth/issues/1#issuecomment-1")
-        # One waiting proposal (< max_waiting_proposals_per_repo=2) still allows scouting other issues in the same repo.
-        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth"])
-        # Reaching max_waiting_proposals_per_repo clears the depth lane so exploration follows.
         self.item("proposal-2", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat(),
-                  status="awaiting-maintainer", proposal_url="https://github.com/o/depth/issues/2#issuecomment-2")
-        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/new"])
+                  status="blocked", proposal_url="https://github.com/o/depth/issues/2#issuecomment-2")
+        self.assertIsNotNone(nextaction.plan.proposals_full("o/depth", nextaction.plan.proposals()["o/depth"], self.clock))
+        # Two unanswered questions: a scout still goes there, for issues that need no question (owner, 2026-12-23).
+        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth"])
+        # A third question that is written but may not be asked yet neither shows up nor keeps the repository.
+        held = self.item("proposal-3", "proposal_ready", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat())
+        write_json(held.file("value-review.json"), {"verdict": "propose"})
+        held.file("proposal.md").write_text("May we?\n")
+        self.assertEqual(self.actions("propose"), [])
+        self.assertEqual(self.actions("stalled-item"), [])
+        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth"])
+        # An unreadable decision is no reason to hold an item back, nor to fail the whole list.
+        broken = self.item("proposal-4", "needs_value_review", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat())
+        broken.file("demand.json").write_text("{")
+        self.assertFalse(nextaction.asks_question(broken, "needs_value_review"))
+        broken.file("demand.json").write_text('{"decision": "propose"}')
+        self.assertTrue(nextaction.asks_question(broken, "needs_value_review"))
+        self.assertFalse(nextaction.asks_question(broken, "ship_ready"))
         self.item("building", repo="o/depth", created_at=(self.clock - dt.timedelta(days=2)).isoformat())
         self.assertIsNone(self.wave())
+
+    def test_a_maintainer_who_wants_a_person_is_answered_by_the_owner(self):
+        url = "https://github.com/o/r/issues/7"
+        item = self.item("asked", status="awaiting-maintainer", proposal_url=url + "#issuecomment-1")
+        said = {"author_login": "keeper", "body": "Please open fewer AI PRs.", "created_at": (self.clock - dt.timedelta(minutes=5)).isoformat()}
+        row = {"url": url, "repo": "o/r", "number": 7, "item": str(item.dir)}
+        self.event("proposal-maintainer-reply", row, said, key=url + "#proposal-maintainer-reply#9")
+        reply, = self.actions("proposal-reply")
+        self.assertEqual(reply["title"], "Ask the owner to answer this maintainer in person")
+        self.assertIn(f"mail request-reply --item {nextaction.item_target(item)} --thread {url}", reply["commands"][0])
+        self.assertNotIn("approve-proposal", " ".join(reply["commands"]))
+        self.assertTrue(reply["people_at"])
+        # Asked once: the question is in the owner's mail, whatever they decide; a later message asks again.
+        with patch.object(nextaction.mailbus, "asked_owner", return_value="R4") as asked:
+            self.assertEqual(self.actions("proposal-reply"), [])
+        self.assertEqual(asked.call_args.args, (url, nextaction.parse_iso(said["created_at"])))
+
+    def answered_question(self, name, body="Sounds good, please start.", **meta):
+        """An item whose question a maintainer answered an hour ago, with a radar state of its own."""
+        state = patch.dict(os.environ, {nextaction.radar.STATE_ENV: str(self.root / "radar.json")})
+        state.start()
+        self.addCleanup(state.stop)
+        url = "https://github.com/o/r/issues/7"
+        item = self.item(name, created_at=(self.clock - dt.timedelta(days=2)).isoformat(), status="awaiting-maintainer", issue=7,
+                         proposal_url=url + "#issuecomment-1", slug=name, **meta)
+        write_json(item.file("value-review.json"), {"verdict": "propose"})
+        said = {"author_login": "keeper", "body": body, "created_at": (self.clock - dt.timedelta(hours=1)).isoformat()}
+        self.event("proposal-maintainer-reply", {"url": url, "repo": "o/r", "number": 7, "item": str(item.dir)}, said, key=url + "#proposal-maintainer-reply#9")
+        return item, url
+
+    def decide(self, item, *arguments):
+        with patch.object(nextaction.radar, "now", return_value=self.clock), patch.object(cli, "iso", return_value=self.clock.isoformat()), \
+                redirect_stdout(io.StringIO()):
+            cli.main(["answered", str(item.dir), *arguments])
+        item.meta.clear()
+        item.meta.update(read_json(item.file("item.json")))
+
+    def test_a_maintainers_go_ahead_stays_pending_until_it_becomes_work(self):
+        item, url = self.answered_question("agreed")
+        reply, = self.actions("proposal-reply")
+        self.assertIn("answered", " ".join(reply["commands"]))
+        # An acknowledgement no longer makes it disappear (recharts #2932, 2026-12-20) …
+        self.assertFalse(nextaction.ackable(reply))
+        write_json(self.root / nextaction.ACKS, {reply["id"]: {"at": self.clock.isoformat(), "note": "awaits a contribution shift"}})
+        self.assertEqual([a["id"] for a in self.actions("proposal-reply")], [reply["id"]])
+        # … nor does a reply that promises a PR (raptor #61, 2026-12-18): the thread read then finds nothing unanswered.
+        self.event("issue-read", {"url": url, "repo": "o/r", "number": 7, "item": str(item.dir)}, {"pending": []}, key=url + "#read")
+        owed, = self.actions("proposal-reply")
+        self.assertEqual(owed["title"], "Decide what follows from the maintainer's answer")
+        _, late = slo.pull_requests(self.clock - dt.timedelta(days=1), self.clock + dt.timedelta(hours=3))
+        self.assertEqual([entry["item"] for entry in late], ["agreed"], "three hours after the answer the PR is late")
+        with patch.object(nextaction.mailbus, "asked_owner", return_value="R4"):
+            self.assertEqual(self.actions("proposal-reply"), [], "the owner has it in their mail")
+        with self.assertRaisesRegex(SystemExit, "post the question first"):
+            self.decide(item, "--clarify", "--note", "we would like to know which one")
+        self.decide(item, "--build", "--note", "Sounds good, please start.")
+        self.assertEqual(self.actions("proposal-reply"), [])
+        self.assertEqual((item.meta["status"], item.meta["answer"]["decision"]), ("preparing", "build"))
+        self.assertFalse(item.file("value-review.json").exists(), "the value review judges the agreed scope anew")
+        self.assertFalse(nextaction.asks_question(item, "needs_value_review"), "a full window never holds work we were invited to")
+        chosen, = nextaction.radar.express_issues(self.clock).values()
+        self.assertEqual((chosen["issue"], chosen["seen_at"]), ("o/r#7", self.clock.isoformat()), "an express session has two hours from now")
+
+    def test_a_later_answer_reopens_the_decision_and_a_drop_ends_it(self):
+        item, url = self.answered_question("asked-back", "Which serializer do you mean?", blocked_reason="no answer yet")
+        item.meta["issue_comments"] = [{"file": "reply.md", "url": url + "#issuecomment-10", "at": self.clock.isoformat()}]
+        item.save()
+        self.decide(item, "--clarify", "--note", "asked whether all serializers are meant")
+        self.assertEqual(self.actions("proposal-reply"), [])
+        self.assertEqual((item.meta["status"], item.meta.get("blocked_reason")), ("awaiting-maintainer", None))
+        said = {"author_login": "keeper", "body": "All of them.", "created_at": (self.clock + dt.timedelta(minutes=5)).isoformat()}
+        self.event("proposal-maintainer-reply", {"url": url, "repo": "o/r", "number": 7, "item": str(item.dir)}, said, key=url + "#proposal-maintainer-reply#11")
+        self.clock += dt.timedelta(minutes=10)
+        reply, = self.actions("proposal-reply")
+        self.assertIn("All of them.", reply["why"])
+        self.decide(item, "--drop", "--note", "another contributor opened the fix today")
+        self.assertEqual((self.actions("proposal-reply"), item.meta["status"]), ([], "dropped"))
 
     def test_awaiting_status_without_a_posted_proposal_still_holds_back_exploration(self):
         self.lanes = ["o/depth"]
@@ -2533,7 +2625,7 @@ class NextActions(unittest.TestCase):
     def test_read_only_projection_and_explicit_refresh(self):
         self.event("issue-confirmed")
         before = {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
-        self.assertIn("saved", self.actions("issue-confirmed")[0]["why"])
+        self.assertIn("saved", self.actions("proposal-reply")[0]["why"])
         nextaction.actions()
         after = {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(before, after)

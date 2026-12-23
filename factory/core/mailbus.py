@@ -25,8 +25,8 @@ import ssl
 import subprocess
 import sys
 
-from factory.core import privacy
-from factory.util import CONFIG, ROOT, CommandError, Item, git, iso, now, parse_iso, read_json, write_json
+from factory.core import ledger, privacy
+from factory.util import CONFIG, GITHUB_URL, ROOT, CommandError, Item, git, iso, now, parse_iso, read_json, write_json
 
 DEFAULT_CONFIG_PATH = pathlib.Path(os.path.expanduser("~")) / ".config" / "software-factory" / "mail.json"
 DEFAULT_COOLDOWN_HOURS = 6
@@ -39,6 +39,7 @@ SENT_FALLBACK_MAILBOX = f'"{SENT_LABEL}"'
 LIST_LINE_RE = re.compile(r'^\((?P<flags>[^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s+(?P<name>.+)$', re.I)
 
 SHORT_ID_RE = re.compile(r"(?:^|\s)#([PRW]\d+)\b", re.I)
+REPLY_TRIES = 8  # ticks of 15 minutes, about two hours of a GitHub outage
 LEADING_CMD_RE = re.compile(r"^\s*(APPROVE|SKIP|DROP|PAUSE|RESUME)\b(?:\s+#?([PRW]\d+))?\b", re.I)
 QUOTED_HEADER_PATTERNS = (
     re.compile(r"^\s*On\s+.+\s+wrote:\s*$", re.I),
@@ -428,17 +429,73 @@ def request_pr(item_dir, *, push_branch=True, at=None, smtp_send=None, cfg=None,
     return {"ok": True, "configured": True, "sent": True, "short_id": short_id, "message_id": sent["message_id"], "diff_url": diff_url}
 
 
-def request_reply(item_dir, maintainer_quote, *, notes="", comment_id=None, at=None, smtp_send=None, cfg=None):
-    """Send a #R{n} request when a maintainer commented on an email-hitl PR."""
+def thread_messages(url):
+    """What people said to us in this issue thread after our last comment there, oldest first, from the saved events:
+    [(login, when, body)]. An acknowledged event is included, since acknowledging is not answering."""
+    said = {}
+    for line in ledger.event_lines(ledger.events_path()):
+        if ('"proposal-' not in line and '"issue-confirmed"' not in line) or url.lower() not in line.lower():
+            continue
+        event = json.loads(line)
+        found = event.get("detail") or {}
+        if str(event.get("url")).lower() == url.lower() and event.get("kind") in {"proposal-maintainer-reply", "proposal-community-reply", "issue-confirmed"}:
+            said[event["key"]] = (found.get("author_login") or "[deleted]", parse_iso(found.get("created_at") or event["at"]), found.get("body") or "")
+    return sorted(said.values(), key=lambda entry: entry[1])
+
+
+def text_sha256(text):
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def received(short_id, item_dir, text):
+    """Whether the owner answered this item's #R request with exactly these words. Requests settled before 2026-12-23 carry
+    no digest of the words; for them the settled request has to do."""
+    entry = _read_pending(state_dir())["items"].get(short_id) or {}
+    if entry.get("kind") != "hitl_reply" or pathlib.Path(entry.get("item_dir") or "/").resolve() != pathlib.Path(item_dir).resolve():
+        return False
+    if entry.get("reply_sha256"):
+        return entry["reply_sha256"] == text_sha256(text)
+    return bool(entry.get("resolved_by_message_id"))
+
+
+def _save_owner_reply(item, short_id, body):
+    """Write the owner's words into the item and note their digest with the request."""
+    path = item.file(f"owner-reply-{short_id.lower()}.md")
+    path.write_text(body.strip() + "\n", encoding="utf-8")
+    with _state_lock() as folder:
+        pending = _read_pending(folder)
+        if short_id in pending["items"]:
+            pending["items"][short_id]["reply_sha256"] = text_sha256(body)
+            write_json(_pending_path(folder), pending)
+    return path
+
+
+def asked_owner(url, since):
+    """The #R of a request for the owner's words in this thread or PR that was sent after `since`, whatever came of it: a
+    request the owner skipped is an answer too, and a pending one must not be sent twice."""
+    for short_id, entry in _read_pending(state_dir())["items"].items():
+        if entry.get("kind") == "hitl_reply" and str(entry.get("thread") or entry.get("pr_url")).lower() == url.lower() \
+                and parse_iso(entry["created_at"]) >= since:
+            return short_id
+    return None
+
+
+def request_reply(item_dir, maintainer_quote=None, *, notes="", comment_id=None, thread=None, at=None, smtp_send=None, cfg=None):
+    """Send a #R{n} request for the owner's own words: on an email-hitl PR, or, with thread, in an issue thread where
+    people want to hear from a person. A thread request quotes in full what they said after our last comment there."""
     cfg = cfg if cfg is not None else load_mail_config()
     if not cfg:
         return {"ok": True, "configured": False, "sent": False}
     item = Item(item_dir)
     repo = item.meta["repo"]
     pr_url = item.meta.get("pr_url") or ""
-    head = item.head_sha()
     target = _item_target_str(item.dir)
     when = at or now()
+    if thread:
+        return _request_thread_reply(item, thread, maintainer_quote, notes, when, smtp_send, cfg)
+    if not maintainer_quote:
+        return {"ok": False, "sent": False, "reason": "a PR reply request needs --quote"}
+    head = item.head_sha()
 
     with _state_lock() as folder:
         pending = _read_pending(folder)
@@ -482,6 +539,71 @@ def request_reply(item_dir, maintainer_quote, *, notes="", comment_id=None, at=N
         }
         write_json(_pending_path(folder), pending)
     return {"ok": True, "configured": True, "sent": True, "short_id": short_id, "message_id": sent["message_id"]}
+
+
+def _request_thread_reply(item, thread, quote, notes, when, smtp_send, cfg):
+    from factory.oss import thread_reply
+
+    if match := GITHUB_URL.match(thread):  # the browser's address may end in #issuecomment-5 or a slash
+        thread = f"https://github.com/{match[1]}/{'discussions' if '/discussions/' in thread else 'issues'}/{match[2]}"
+    where = thread_reply.spoken_in(item, thread)
+    if not where:
+        return {"ok": False, "sent": False, "reason": f"{thread} carries no comment of this item"}
+    repo, number = where
+    ours = [parse_iso(c["at"]) for c in item.meta.get("issue_comments") or [] if c.get("at") and str(c.get("url")).startswith(thread + "#")]
+    said = [entry for entry in thread_messages(thread) if not ours or entry[1] > max(ours)]
+    if not said and not quote:
+        return {"ok": False, "sent": False, "reason": f"nobody has written in {thread} since our last comment; pass --quote for what the owner should answer"}
+    # Without a saved message only a request that still waits tells that this one was asked already.
+    earlier = asked_owner(thread, said[-1][1]) if said else next(
+        (sid for sid, entry in _read_pending(state_dir())["items"].items()
+         if entry.get("status") == "pending" and str(entry.get("thread")).lower() == thread.lower()), None)
+    if earlier:
+        return {"ok": True, "configured": True, "sent": False, "already_asked": earlier}
+    with _state_lock() as folder:
+        short_id = _next_short_id(_read_pending(folder), "R")
+    lines = [f"[请你亲自回复 | #{short_id}] {repo}#{number}", f"- 讨论：{thread}",
+             "- 对方希望由真人回复，工厂不会在这里发任何自动写的内容。", "", "对方原话："]
+    lines += [f"{login}（{moment.astimezone(dt.timezone.utc):%Y-%m-%d %H:%M} UTC）：\n{body.strip()}\n" for login, moment, body in said] or [str(quote).strip(), ""]
+    if notes:
+        lines += [f"事实参考：{' '.join(str(notes).split())[:600]}", ""]
+    if "/discussions/" in thread:
+        lines.append(f"这是 GitHub 讨论区，工厂不能代发，请你直接在网页上回复。回复完了，或者不想回，都请给本邮件回一句 SKIP #{short_id}，这条待办才会消掉。")
+    else:
+        lines.append(f"直接回复本邮件，你写的文字会原样发到这个讨论里（多条挂起时开头写 #{short_id}）；不想回就回复 SKIP #{short_id}。")
+    sent = send_in_thread("\n".join(lines), tag=f"{short_id}-thread", at=when, smtp_send=smtp_send, cfg=cfg)
+    if not sent.get("sent"):
+        return sent
+    with _state_lock() as folder:
+        pending = _read_pending(folder)
+        pending["seq"]["R"] = max(pending["seq"]["R"], int(short_id[1:]))
+        pending["items"][short_id] = {
+            "short_id": short_id, "kind": "hitl_reply", "status": "pending", "message_id": sent["message_id"], "thread": thread,
+            "item_target": _item_target_str(item.dir), "item_dir": str(item.dir), "repo": repo, "created_at": iso(when)}
+        write_json(_pending_path(folder), pending)
+    return {"ok": True, "configured": True, "sent": True, "short_id": short_id, "message_id": sent["message_id"]}
+
+
+def _post_thread_reply(entry, body):
+    """The owner's words go into the issue thread. A finished item is watched again, so the next answer reaches the owner."""
+    from factory.oss import plan, thread_reply
+
+    item, short_id = Item(entry["item_dir"]), entry["short_id"]
+    name = _save_owner_reply(item, short_id, body).name
+    try:
+        url = thread_reply.on_issue(item, name, body.strip(), entry["thread"])
+    except (SystemExit, Exception) as error:
+        # A refusal of the text needs the owner; anything else, such as a GitHub outage, is tried again by the next ticks.
+        reason = str(error) or type(error).__name__
+        return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit),
+                "reply": f"[发送回复失败 | #{short_id}] {reason[:240]}"}
+    if item.meta.get("status") in plan.INACTIVE - plan.PARKED - {"merged"}:
+        # The conversation is watched again, but the question itself stays ended and takes no place in the proposal window.
+        ended = item.meta.get("dropped_at") or item.meta.get("closed_at") or item.meta.get("updated_at") or iso()
+        item.meta.update(status="parked", parked_reason=f"the owner is talking with the maintainer on {entry['thread']} (#{short_id})",
+                         question_ended_at=ended, updated_at=iso())
+        item.save()
+    return {"ok": True, "status": "replied", "url": url, "reply": f"[已回复维护者 | #{short_id}] {url}"}
 
 
 def request_merge(branch, summary, *, expected_head_sha=None, suite_summary="", at=None, smtp_send=None, cfg=None, repo_root=None):
@@ -639,6 +761,34 @@ def verify_sender(msg, cfg, folder_name="INBOX"):
     return False, "missing-spf-dkim-pass"
 
 
+def _alone(text, match):
+    """Whether nothing else stands on the line of this command."""
+    return not text[match.end():].split("\n", 1)[0].strip(" .!。！")
+
+
+def _read_reply(text, entry):
+    """(verb, body) of a reply to this request. Where we asked for the owner's own words, a command stands alone on its line
+    or before a comma ("SKIP, not needed"). A longer text that begins with such a word is the answer ("Skip the workaround
+    and fix the cause"); a short one, one in capitals or one in Chinese could be either ("Drop the flag."), so nothing is
+    posted or parked and the owner is asked (UNCLEAR). Naming the request first settles it."""
+    tag = re.match(rf"\s*#{re.escape(entry['short_id'])}\b[\s:：,，]*", text, re.I)
+    text = text[tag.end():] if tag else text
+    match = LEADING_CMD_RE.match(text)
+    words_wanted = entry.get("kind") in {"hitl_pr", "hitl_reply"}
+    if not match:
+        # The words go out to an English thread: a Chinese line ("跳过这个") is rather meant for the factory.
+        chinese = re.search(r"[\u4e00-\u9fff]", re.sub(r"`[^`]*`", "", text))
+        return "UNCLEAR" if words_wanted and chinese and not tag else "PROSE", text.strip()
+    verb, rest = match.group(1).upper(), text[match.end():].strip()
+    loud = match.group(1).isupper()
+    ends_there = bool(re.match(r"[,，.。;；:：!！(（—–-]", rest)) and verb not in {"PAUSE", "RESUME"}
+    if not words_wanted or _alone(text, match) or ends_there or tag and loud:
+        return verb, rest
+    if tag:
+        return "PROSE", text.strip()
+    return "UNCLEAR" if loud or len(rest.split()) <= 3 else "PROSE", text.strip()
+
+
 def resolve_target(in_reply_to, clean_text, pending_items, sent_at=None):
     """Resolve which pending request a reply addresses.
 
@@ -652,37 +802,36 @@ def resolve_target(in_reply_to, clean_text, pending_items, sent_at=None):
       - ("none", reason)
     """
     active = {sid: entry for sid, entry in pending_items.items() if entry.get("status") == "pending"}
+    reply_id = (in_reply_to or "").strip()
+    replied = next((entry for entry in active.values() if reply_id and entry.get("message_id") == reply_id), None)
     cmd_match = LEADING_CMD_RE.match(clean_text or "")
     if cmd_match:
-        verb = cmd_match.group(1).upper()
+        verb, alone = cmd_match.group(1).upper(), _alone(clean_text, cmd_match)
         explicit_id = (cmd_match.group(2) or "").upper()
-        if verb in {"PAUSE", "RESUME"}:
+        words_wanted = replied and replied.get("kind") in {"hitl_pr", "hitl_reply"}
+        if verb in {"PAUSE", "RESUME"} and (alone or not words_wanted):
             return "global", (verb, clean_text[cmd_match.end():].strip())
-        if explicit_id:
+        # "Drop R2 support" names no request, unless it answers the mail of #R2 or no mail at all.
+        named = explicit_id in active and (not replied or replied["short_id"].upper() == explicit_id)
+        if explicit_id and (alone or named or "#" in cmd_match[0]):
             if explicit_id in active:
                 return "matched", (active[explicit_id], clean_text[cmd_match.end():].strip(), verb)
             return "none", f"unknown-or-closed-id:{explicit_id}"
 
     # 1. Exact In-Reply-To header match
-    reply_id = (in_reply_to or "").strip()
-    if reply_id:
-        for entry in active.values():
-            if entry.get("message_id") == reply_id:
-                verb = cmd_match.group(1).upper() if cmd_match else "PROSE"
-                body = clean_text[cmd_match.end():].strip() if cmd_match else clean_text
-                return "matched", (entry, body, verb)
+    if replied:
+        verb, body = _read_reply(clean_text, replied)
+        return "matched", (replied, body, verb)
 
     # 2. Explicit #ID tag anywhere in the reply
     tag_match = SHORT_ID_RE.search(clean_text or "")
     if tag_match:
         short_id = tag_match.group(1).upper()
         if short_id in active:
-            stripped = re.sub(rf"(?:^|\s)#{re.escape(short_id)}\b\s*", " ", clean_text, count=1, flags=re.I).strip()
-            inner_cmd = LEADING_CMD_RE.match(stripped)
-            verb = inner_cmd.group(1).upper() if inner_cmd else (cmd_match.group(1).upper() if cmd_match else "PROSE")
-            if inner_cmd:
-                stripped = stripped[inner_cmd.end():].strip()
-            return "matched", (active[short_id], stripped, verb)
+            leads = not clean_text[:tag_match.start()].strip()
+            named = clean_text if leads else re.sub(rf"\s#{re.escape(short_id)}\b\s*", " ", clean_text, count=1, flags=re.I).strip()
+            verb, body = _read_reply(named, active[short_id])
+            return "matched", (active[short_id], body, verb)
         return "none", f"unknown-or-closed-id:{short_id}"
 
     # 3. Single unambiguous active pending item, only for a reply written after that request was sent
@@ -698,8 +847,10 @@ def resolve_target(in_reply_to, clean_text, pending_items, sent_at=None):
             created = None
         if sent_at is not None and created is not None and _aware(sent_at) < created:
             return "none", f"reply-predates-request:{short_id}"
-        verb = cmd_match.group(1).upper() if cmd_match else "PROSE"
-        body = clean_text[cmd_match.end():].strip() if cmd_match else clean_text
+        if entry.get("thread"):
+            # These words would go public in somebody's issue: the owner names the request, or answers its mail directly.
+            return "ambiguous", [short_id]
+        verb, body = _read_reply(clean_text, entry)
         return "matched", (entry, body, verb)
 
     if len(active) > 1:
@@ -800,7 +951,7 @@ def ship_owner_prose(item, short_id, runner=None):
     bare submit lacks the approval and so always failed (#P1, #P2, 2026-12-20/21). A refused item keeps its prose bound
     to the head and its request pending, so a later contribution shift ships it, or a new reply replaces the prose."""
     from factory.oss import plan
-    held = plan.window_full(plan.repo_rows(item.meta["repo"]))
+    held = plan.no_room(item.meta, plan.repo_rows(item.meta["repo"]))
     if held:
         return {"ok": False, "status": "submit_failed", "step": "window", "reason": held,
                 "reply": (f"[已保存，等待提交 | #{short_id}] 这个仓库还有我们的 PR 没人回复，先不提新的。"
@@ -903,7 +1054,13 @@ def _default_apply_action(entry, verb, body, message_id):
         # Item() raises SystemExit for a missing item, which no caller catches: the tick would die on this mail forever.
         return {"ok": False, "status": "item_missing", "reply": f"[未处理 | #{short_id}] 这条请求对应的条目已经不在了，回复已忽略。"}
 
+    if verb == "UNCLEAR":
+        return {"ok": False, "status": "unclear",
+                "reply": (f"[没有执行 | #{short_id}] 分不清「{body[:80]}」是命令还是要发出去的正文，所以什么都没做。"
+                          f"要跳过请只回 SKIP #{short_id}；要原样发出去，请在开头加上 #{short_id} 再发一次。")}
     if verb in {"SKIP", "DROP"}:
+        if entry.get("thread"):
+            return {"ok": True, "status": "skipped", "reply": f"[已跳过 | #{short_id}] 这个讨论不回复。"}
         if kind in {"hitl_pr", "hitl_reply"} and entry.get("item_dir"):
             item = Item(entry["item_dir"])
             item.meta.update(status="parked", parked_reason=f"owner skipped via email (#{short_id})", updated_at=iso())
@@ -936,6 +1093,8 @@ def _default_apply_action(entry, verb, body, message_id):
     if kind == "hitl_reply":
         if not body.strip():
             return {"ok": False, "status": "empty", "reply": f"[未发送 | #{short_id}] 回复正文为空。"}
+        if entry.get("thread"):
+            return _post_thread_reply(entry, body)
         item = Item(entry["item_dir"])
         live_head = item.head_sha()
         if live_head != entry["expected_head_sha"]:
@@ -944,8 +1103,7 @@ def _default_apply_action(entry, verb, body, message_id):
                 "status": "stale_sha",
                 "reply": f"[SHA 已变更，拒绝发送回复 | #{short_id}] 预期 {entry['expected_head_sha'][:12]}，当前 {live_head[:12]}。",
             }
-        reply_file = item.file(f"owner-reply-{short_id.lower()}.md")
-        reply_file.write_text(body.strip() + "\n", encoding="utf-8")
+        reply_file = _save_owner_reply(item, short_id, body)
         comment_id = entry.get("comment_id")
         from factory.oss import thread_reply
         # Both return the reply URL and refuse with SystemExit. Escaping here left the email unprocessed, so every
@@ -957,7 +1115,7 @@ def _default_apply_action(entry, verb, body, message_id):
                 url = thread_reply.run(item, reply_file.name, body.strip(), int(comment_id))
         except (SystemExit, Exception) as error:
             reason = str(error) or type(error).__name__
-            return {"ok": False, "status": "reply_failed", "reason": reason,
+            return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit),
                     "reply": f"[发送回复失败 | #{short_id}] {reason[:240]}"}
         return {"ok": True, "status": "replied", "url": url, "reply": f"[已回复维护者 | #{short_id}] {url}"}
 
@@ -1072,6 +1230,14 @@ def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, smtp_send=None, a
             continue
 
         outcome = applier(entry, verb, body, mid)
+        failures = entry.get("failures", 0) + 1
+        if outcome.get("retry") and failures < REPLY_TRIES:
+            with _state_lock() as folder:
+                pending = _read_pending(folder)
+                pending["items"][short_id]["failures"] = failures
+                write_json(_pending_path(folder), pending)
+            processed.append({"message_id": mid, "short_id": short_id, "verb": verb, **outcome})
+            continue
         with _state_lock() as folder:
             pending = _read_pending(folder)
             if short_id in pending["items"]:
@@ -1157,7 +1323,7 @@ def cmd_mail(args):
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     if action == "request-reply":
-        res = request_reply(args.item, args.quote, notes=args.notes or "", comment_id=args.comment_id)
+        res = request_reply(args.item, args.quote, notes=args.notes or "", comment_id=args.comment_id, thread=args.thread)
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     if action == "request-merge":
@@ -1182,9 +1348,10 @@ def register(sub):
     s = ms.add_parser("request-pr", help="push fork branch and request owner-typed PR prose in the weekly thread")
     s.add_argument("--item", required=True, help="path to item directory under runs/")
     s.add_argument("--no-push", action="store_true", help="skip pushing fork branch (use when already pushed)")
-    s = ms.add_parser("request-reply", help="request owner-typed maintainer reply for an email-hitl PR")
+    s = ms.add_parser("request-reply", help="ask the owner to type a reply, on an email-hitl PR or in an issue thread")
     s.add_argument("--item", required=True)
-    s.add_argument("--quote", required=True, help="maintainer comment excerpt")
+    s.add_argument("--quote", help="maintainer comment excerpt; optional with --thread, which quotes the saved messages in full")
+    s.add_argument("--thread", help="issue URL where the item already commented; the owner's text is posted there")
     s.add_argument("--notes", default="", help="factual code notes for the owner")
     s.add_argument("--comment-id", type=int, default=None, help="inline review thread root comment id")
     s = ms.add_parser("request-merge", help="request owner approval to merge a verified branch into main")

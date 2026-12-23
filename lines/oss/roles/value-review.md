@@ -23,7 +23,7 @@ Read demand.json's source/quote, contract, workaround, error_path and real_occur
 <!-- legacy -->
 Legacy items have no value-review record. Preserve their Markdown protocol; check Who hits it/Impact in verify.md against notes.md and the original source.
 <!-- /legacy -->
-For propose, write proposal.md: plan, API/UX sketch, scope, test plan and one concrete question, about ten lines.
+For propose, write proposal.md in at most 120 words: the problem, how to reproduce it, the idea of the fix and one question. When the item facts hold `no_new_question`, choose drop instead of propose. With `go_ahead`, scope the change to what the maintainer agreed to and choose build or drop.
 
 ## Check
 <!-- schema2 -->

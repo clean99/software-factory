@@ -1,5 +1,4 @@
 """Project the work still owed from item evidence, observations and destination receipts."""
-from collections import Counter
 import contextlib
 import datetime as dt
 import fcntl
@@ -12,7 +11,7 @@ import shlex
 import shutil
 import sys
 
-from factory.core import clean, clones, leases, ledger, lessons, metrics, metrics_history, outcomes, review, shiftlock, verdicts
+from factory.core import clean, clones, leases, ledger, lessons, mailbus, metrics, metrics_history, outcomes, review, shiftlock, verdicts
 from factory.core.commit import LIMIT, LOG_POLICY
 from factory.core.repos import canonical
 from factory.oss import followup, lanes, plan, profile_readme, radar, slo, sync, thread_reply, watch
@@ -21,7 +20,7 @@ from factory.util import CONFIG, ROOT, CommandError, Item, iso, now, parse_iso, 
 ZONE = dt.timezone(dt.timedelta(hours=8))
 ACKS = ".shift-acks.json"
 GUARD = ".shift-next.lock"
-ACKABLE = {"disk", "ci-triage", "bot-triage", "stale-head", "issue-taken", "issue-confirmed", "proposal-reply", "proposal-comment", "report"}
+ACKABLE = {"disk", "ci-triage", "bot-triage", "stale-head", "issue-taken", "proposal-reply", "proposal-comment", "report"}
 DISK_FLOOR_GIB = 6
 # Human feedback events keep their first observation time; community reviewers' technical points are weighed like a
 # maintainer's (react-date-picker #743, 2026-11-24), and inline threads carry what an empty review summary does not.
@@ -29,10 +28,11 @@ HUMAN = {f"{who}-{where}" for who in ("maintainer", "community") for where in ("
 COMMUNITY = {"community-comment", "community-review", "community-inline"}
 FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict"} | HUMAN
 # Replies to a proposal we posted on someone else's issue; the issue has no ledger row, so issue_events settles them.
-PROPOSAL_REPLIES = {"proposal-maintainer-reply", "proposal-community-reply"}
+MAINTAINER_ANSWERS = {"proposal-maintainer-reply", "issue-confirmed"}  # below a comment of ours, or on an issue of ours
+PROPOSAL_REPLIES = {*MAINTAINER_ANSWERS, "proposal-community-reply"}
 FIRST_SEEN = HUMAN | PROPOSAL_REPLIES | {"bot-comment", "bot-unclassified"}
 ORDER = {kind: index for index, kind in enumerate(("push", "disk", "repair", "owner-action", "ci-triage", "bot-triage", "stale-head", "proposal-reply", "issue-taken",
-          "issue-confirmed", "lesson", "coordinator-review", "ship", "mail-request", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "outcome-record", "release", "commit", "measure", "running", "report"))}
+          "lesson", "coordinator-review", "ship", "mail-request", "propose", "stalled-item", "takeover", "held", "proposal-comment", "records", "wave", "silence-lesson", "route-lessons", "outcome-record", "release", "commit", "measure", "running", "report"))}
 ITEM_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError)
 ITEM_STALL = dt.timedelta(days=5)
 HISTORY_REFRESH = dt.timedelta(hours=12)
@@ -51,7 +51,7 @@ SCOPES = ("all", "feedback", "contribution", "express")
 URGENT_SCOPES = {"feedback", "express"}
 HOUSEKEEPING = {"records", "silence-lesson", "route-lessons", "release", "stalled-item"}
 FEEDBACK_KINDS = {"ci-triage", "bot-triage", "stale-head", "proposal-reply", "proposal-comment", "owner-action", "outcome-record"}
-CONTRIBUTION_KINDS = {"propose", "mail-request", "issue-taken", "issue-confirmed", "measure"}
+CONTRIBUTION_KINDS = {"propose", "mail-request", "issue-taken", "measure"}
 ITEM_KINDS = {"coordinator-review", "ship", "held", "takeover", "stalled-item", "repair"}
 FEEDBACK_ROLES = {"follow", "fix", "review", "takeover"}
 # After this time (set by the scheduler before a run's deadline) no new scouting or new-item work starts.
@@ -701,11 +701,22 @@ def still_watched(value, url):
     return (match[1].lower(), int(match[2])) in {(r.lower(), n) for r, n in followup.watched_issues(data)}
 
 
+def pr_since(value):
+    """When the item's PR went out, the beginning of time when nobody noted it; None while it has none or cannot be read."""
+    try:
+        data = read_json(local_path(value) / "item.json") or {}
+    except (OSError, ValueError):
+        return None
+    if not data.get("pr_url"):
+        return None
+    return parse_iso(data["submitted_at"]) if data.get("submitted_at") else dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+
 def issue_events(events):
     """Issues have no ledger row, so current_event cannot retire their observations. A failed read ends with a later
     complete read of the same issue, with its item parked, blocked or finished, or once the item no longer watches the
-    issue; a proposal reply ends once a later read finds our comment after it; replies and takeovers end with a finished
-    item, not with a parked one."""
+    issue; a proposal reply ends once a later read finds our comment after it, and a maintainer's answer with the PR that
+    followed it; replies and takeovers end with a finished item, not with a parked one."""
     def thread(url):
         # An issue and a discussion share one number space, so a read of either supersedes a failure saved for the other.
         return re.sub(r"^(https?://github\.com/[^/]+/[^/]+)/discussions/(\d+)$", r"\1/issues/\2", url)
@@ -722,7 +733,9 @@ def issue_events(events):
                 continue
             if error and read and parse_iso(read["at"]) > parse_iso(event["at"]):
                 continue
-            if error and event.get("item") and still_watched(event["item"], url) is False:
+            if (error or kind == "issue-confirmed") and event.get("item") and still_watched(event["item"], url) is False:
+                continue  # for our own issue: its PR is out
+            if kind in MAINTAINER_ANSWERS and event.get("item") and (sent := pr_since(event["item"])) and (message_time(event) or parse_iso(event["at"])) <= sent:
                 continue
             pending = detail(read).get("pending") if read else None
             if kind in PROPOSAL_REPLIES and isinstance(pending, list) and parse_iso(read["at"]) >= parse_iso(event["at"]) \
@@ -732,30 +745,80 @@ def issue_events(events):
     return kept
 
 
+def wants_person(url, replies):
+    """Whether these replies want a person's own words: the repository's lane says so, or a maintainer just did."""
+    return lanes.prose_mode("/".join(url.split("/")[3:5])) == "email-hitl" or any(followup.asks_for_person(e) for e in replies)
+
+
+def owner_reply_commands(url, *arguments):
+    """What a session does where a person's own words are wanted: the owner answers by mail, and nothing more of ours goes
+    there (rollup, 2026-12-22)."""
+    repo = "/".join(url.split("/")[3:5])
+    return [command("mail", "request-reply", *arguments),
+            "Post nothing written by an agent there: no reply, no apology, no new proposal or PR. "
+            f"In lines/oss/lanes.json set prose_mode email-hitl for {repo} with the maintainer's words as the reason, and stop the "
+            "lane when they ask for fewer contributions. Park the item unless they invited the change.",
+            command("next", "--refresh")]
+
+
+def ackable(entry):
+    """Whether an acknowledgement settles this action. A maintainer's answer to the question of an item without a PR is
+    settled only by recording what follows from it: an acknowledged "please start" was forgotten for three days (recharts #2932, 2026-12-20)."""
+    return entry["kind"] in ACKABLE and not entry.get("decision")
+
+
+def decision_commands(where):
+    return ["Then record what follows, the moment you know it. They agree, or say how they want it: "
+            + command("answered", where, "--build", "--note", "<their words>") + " (no thank-you comment; the PR is the answer, due in two hours). "
+            "We asked back in the thread: " + command("answered", where, "--clarify", "--note", "<our question>") + ". "
+            "They declined or somebody else does it: " + command("answered", where, "--drop", "--note", "<their words>") + "."]
+
+
+def undecided_action(entry):
+    """A maintainer answered, our comment followed, and nobody recorded what we do about it."""
+    url, when = entry["url"].split("#", 1)[0], iso(entry["answers"][-1])
+    aside = f" The item is {entry['status']}." if entry["status"] in plan.PARKED else ""
+    read = f"Read the whole discussion at {url}" if "/discussions/" in url else command("gh", "--", "issue", "view", url, "--json", "state,comments")
+    result = action("proposal-reply", url, [entry["item"], when], "Decide what follows from the maintainer's answer",
+                    f"A maintainer answered us on {url} at {when}, and nothing follows from it yet.{aside} If we said that a PR would come, it is overdue.",
+                    [read, *decision_commands(entry["item"])], "The decision is recorded in item.json.")
+    return {**result, "item": entry["item"], "people_at": when, "decision": True}
+
+
 def proposal_action(url, replies, target, source=""):
     """One action per issue for the replies since our latest comment; a newer reply changes the ID."""
-    maintainer = any(e["kind"] == "proposal-maintainer-reply" for e in replies)
+    maintainer = any(e["kind"] in MAINTAINER_ANSWERS for e in replies)
+    decision = bool(maintainer and target and not pr_since(target))
     where = target or "the item"
     quotes = "\n".join(f"{detail(e).get('author_login') or '[deleted]'}"
-                       f"{' (maintainer)' if e['kind'] == 'proposal-maintainer-reply' else ''}: "
+                       f"{' (maintainer)' if e['kind'] in MAINTAINER_ANSWERS else ''}: "
                        f"{' '.join(detail(e).get('body', '').split())[:300]}" for e in replies)
     read = (f"Read the discussion and its threaded replies at {url}" if "/discussions/" in url
             else command("gh", "--", "issue", "view", url, "--json", "state,comments"))
     cmds = [read,
             "Read docs/repairs.md#proposal-replies and the whole thread before deciding. "
-            + ("Answer the maintainer's question truthfully and briefly; an invitation resumes the item through its normal reviews."
+            + ("Answer a question truthfully and in a few sentences; an invitation needs no reply."
                if maintainer else "A reporter's or bystander's reply may need an answer, a narrower proposal, or nothing."),
             f"To answer, write the reply as a file in {where}, have its text reviewed independently, then: "
             + command("approve-proposal", where, "--file", "<reply>.md", "--note", "<applicable owner quote>"),
             command("propose", where, "--file", "<reply>.md"),
+            *(decision_commands(where) if decision else ()),
             command("next", "--refresh")]
-    entry = action("proposal-reply" if maintainer else "proposal-comment", url, replies[-1]["key"],
-                   "Answer the maintainer on our proposal" if maintainer else "Read the reply to our proposal",
-                   (source + " " if source else "") + f"Replies on {url} since our latest comment there:\n" + quotes, cmds,
-                   "A later refresh finds our comment after these replies, or the item is dropped. When no public answer is "
-                   "warranted, acknowledge this ID with the decision and its evidence.")
+    title = "Answer the maintainer on our proposal" if maintainer else "Read the reply to our proposal"
+    done = ("What follows from the answer is recorded in item.json." if decision else
+            "A later refresh finds our comment after these replies, or the item is dropped. When no public answer is "
+            "warranted, acknowledge this ID with the decision and its evidence.")
+    if maintainer and target and wants_person(url, replies):
+        title = "Ask the owner to answer this maintainer in person"
+        cmds = owner_reply_commands(url, "--item", where, "--thread", url)
+        done = ("The request is recorded as sent. The mail tick posts the owner's reply, except in a discussion, where the owner "
+                "answers on the web page; a later message there asks again.")
+    entry = action("proposal-reply" if maintainer else "proposal-comment", url, replies[-1]["key"], title,
+                   (source + " " if source else "") + f"Replies on {url} since our latest comment there:\n" + quotes, cmds, done)
     if target:
         entry["item"] = target
+    if decision:
+        entry["decision"] = True
     times = [moment for moment in (message_time(reply) for reply in replies) if moment]
     if times:
         entry["people_at"] = iso(min(times))
@@ -949,10 +1012,11 @@ def follow_replied(item, events):
     data = object_data(item.file("follow.json"))
     if not {e["key"] for e in events}.issubset(set(data.get("event_keys", []))):
         return False
-    if settled_without_reply(item, data):
+    newest = max(parse_iso(e["at"]) for e in events)
+    # Where a person is wanted the owner has the question in their mail; their reply goes out from there.
+    if settled_without_reply(item, data) or mailbus.asked_owner(item.meta.get("pr_url") or "", newest):
         return True
     # Every destination must be posted; a failed or missing post keeps the feedback owed.
-    newest = max(parse_iso(e["at"]) for e in events)
     posted = [posted_at(item, name, thread, newest) for name, thread in reply_destinations(data)]
     return all(posted) and max(posted) >= newest
 
@@ -1397,6 +1461,9 @@ def wave_task(item, role, facts, feedback=()):
         details = [{**detail(e), "text": f"CONFLICT {e['url']}: {followup.CONFLICT_REPAIR}"}
                    if e["kind"] == "conflict" else e["detail"] for e in feedback]
         task["note"] = json.dumps(details, ensure_ascii=False) + "\nSave event_keys in follow.json: " + json.dumps([e["key"] for e in feedback])
+        if any(followup.asks_for_person(e) for e in feedback):
+            task["note"] += "\nA maintainer wants to hear from a person. Make the code change they ask for, if any, then: " + " ".join(
+                owner_reply_commands(item.meta["pr_url"], "--item", target, "--quote", "<their words>")[:2])
     return task
 
 
@@ -1489,6 +1556,21 @@ def item_actions(item, bucket, entry, feedback):
             role = "follow"
     task = wave_task(item, role, facts, feedback) if role else None
     return result, task
+
+
+def asks_question(item, bucket):
+    """Whether this item's next step only leads to a new question for the maintainers. It keeps no place in the repository
+    while the proposal window is full. Where no question may be asked at all, the value review still runs and can drop it."""
+    if item.meta.get("pr_url") or item.meta.get("answer") or bucket not in {"proposal_ready", "needs_value_review"}:
+        return False
+    if bucket == "proposal_ready":
+        return True
+    if lanes.prose_mode(item.meta["repo"]) == "email-hitl":
+        return False
+    try:
+        return object_data(item.file("demand.json")).get("decision") == "propose"
+    except ITEM_ERRORS:
+        return False  # the item's own stage reports the unreadable file
 
 
 def stalled_action(item, at):
@@ -1681,7 +1763,7 @@ def actions(observe=True, include_release=True):
                                       "Notify the owner once, then continue other work; do not sign on their behalf."], "docs/owner-actions.md names this PR URL."))
         elif kind in {"ci-failing", "pre-existing-failures"}:
             ci.setdefault((url, event_head(event)), []).append(event)
-        elif kind in {"stale-pr-head", "stale-head", "issue-taken", "issue-confirmed"}:
+        elif kind in {"stale-pr-head", "stale-head", "issue-taken"}:
             name = "stale-head" if kind == "stale-pr-head" else kind
             target = event.get("item") or by_url.get(url, {}).get("item")
             if target:
@@ -1708,7 +1790,7 @@ def actions(observe=True, include_release=True):
             if name == "issue-taken":
                 cmd.append("If the competing work solves this issue, mark the item dropped with its URL and reason; this settles the action without ack. "
                            "Otherwise acknowledge only the still-pending ID with evidence that the reference is unrelated.")
-            if target and name in {"stale-head", "issue-confirmed"}:
+            if target and name == "stale-head":
                 done = review_done(item, review_done(item, done), "coordinator")
             entry = action(name, url, [event["key"], data, by_url.get(url, {}).get("head_sha")], name.replace("-", " ").capitalize(),
                            source + " " + data.get("text", ""), cmd, done)
@@ -1734,9 +1816,20 @@ def actions(observe=True, include_release=True):
                 entry["commands"].append("If the read still fails, acknowledge this ID with the failure evidence to defer it for twelve hours; continue other repositories.")
                 entry["done_when"] += " Deferral does not clear the warning or permit code work or scouting in this repository."
             result.append(entry)
+    asked = plan.proposals()
+    settled = {entry["url"].split("#", 1)[0].lower(): max(entry["answers"]) for entries in asked.values() for entry in entries if entry["decision"]}
     for url, replies in sorted(proposals.items()):
+        # A recorded decision settles the maintainer's answers up to then, also where we posted nothing.
+        replies = [e for e in replies if (message_time(e) or parse_iso(e["at"])) > settled.get(url.lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc))]
+        if not replies or mailbus.asked_owner(url, max(message_time(e) or parse_iso(e["at"]) for e in replies)):
+            continue  # the owner has the question in their mail, or chose not to answer it
         item = load_item(replies[-1]["item"]) if replies[-1].get("item") else None
         result.append(proposal_action(url, replies, item_target(item) if item is not None else None, source))
+    shown = {entry["target"].lower() for entry in result if entry["kind"] == "proposal-reply"}
+    for entry in (entry for entries in asked.values() for entry in plan.undecided(entries)):
+        url = entry["url"].split("#", 1)[0]
+        if url.lower() not in shown and not mailbus.asked_owner(url, entry["answers"][-1]):
+            result.append(undecided_action(entry))
     for (url, head), failures in sorted(ci.items(), key=lambda pair: str(pair[0])):
         result.append(ci_triage_action(url, head, failures, by_url, source))
     entries, items = {}, {}
@@ -1769,7 +1862,6 @@ def actions(observe=True, include_release=True):
     empty_this_shift = {repo for repo, stamp in last_empty.items() if stamp >= start}
     # Repositories with unfinished work that is not merely waiting for a maintainer's answer
     in_progress = set(unobserved_repos)
-    waiting_proposals = Counter()
     hunted.update(empty_this_shift)
     missing_clones = {(ROOT / entry["item"]).resolve() for entry in state.get("missing_clone", [])}
     # One new-PR count per Asia/Singapore day, shared by every shift (owner, 2026-11-26). The target is the day's
@@ -1779,8 +1871,16 @@ def actions(observe=True, include_release=True):
     _, day_cap = ledger.day_cap(at, rows)
     day_full = bool(day_cap) and opened_today >= day_cap
     grouped = plan.by_repo(rows)
-    # A repository slow to answer holds its next ship, like a sender with a full congestion window (owner, 2026-12-22).
+    # A repository slow to answer holds our PRs without an issue, like a sender with a full congestion window (owner,
+    # 2026-12-22); the PR that answers an issue is never held (owner, 2026-12-23).
+    def no_room(item):
+        repo = canonical(item.meta["repo"]).lower()
+        rows = grouped.get(repo, [])
+        return plan.unresponsive(rows, at) or plan.no_room(item.meta, rows, asked.get(repo, []), at)
+
     full = {key: reason for key, group in grouped.items() if (reason := plan.first_contact(group) or plan.window_full(group, at))}
+    question_held = {repo: reason for repo in {canonical(item.meta["repo"]).lower() for item in items.values()}
+                     if (reason := plan.proposals_full(repo, asked.get(repo, []), at))}
     active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
     depth = {canonical(repo).lower() for repo in active["depth"]}
     # The exploration budget counts, per Asia/Singapore ISO week, every item created and every empty scout acknowledged
@@ -1799,11 +1899,11 @@ def actions(observe=True, include_release=True):
             continue
         repo, target = canonical(item.meta["repo"]).lower(), item_target(item)
         unfinished_item = not item.meta.get("pr_url") and not inactive(item, by_url)
+        holds_question = (repo in question_held and lanes.prose_mode(repo) != "email-hitl"
+                          and asks_question(item, entries.get(target, (None,))[0]))
         if unfinished_item:
             unfinished.add(repo)
-            if plan._proposal_posted(item):
-                waiting_proposals[repo] += 1
-            else:
+            if not plan._proposal_posted(item) and not holds_question:
                 in_progress.add(repo)
         try:
             with evidence_file(path):
@@ -1816,8 +1916,8 @@ def actions(observe=True, include_release=True):
                         hunted.add(repo)
                     if repo not in inside and created.astimezone(ZONE).isocalendar()[:2] == week:
                         explored += 1
-            waits_built = repo in full and entries.get(target, (None,))[0] == "ship_ready"
-            if unfinished_item and repo not in unobserved_repos and not waits_built:
+            waits = holds_question or (entries.get(target, (None,))[0] == "ship_ready" and bool(no_room(item)))
+            if unfinished_item and repo not in unobserved_repos and not waits:
                 triage = stalled_action(item, at)
                 if triage:
                     if item.dir in missing_clones:
@@ -1830,11 +1930,14 @@ def actions(observe=True, include_release=True):
             unfinished.add(repo)
             in_progress.add(repo)
             broken.add(item.dir)
-    tasks, blocked, answering = [], [], set()
+    tasks, blocked, answering, held_questions = [], [], set(), {}
     for target, item in items.items():
         if canonical(item.meta["repo"]).lower() in unobserved_repos or target in stalled or item.dir in broken:
             continue
         bucket, entry = entries.get(target, (None, {}))
+        if canonical(item.meta["repo"]).lower() in question_held and asks_question(item, bucket):
+            held_questions.setdefault(canonical(item.meta["repo"]).lower(), []).append(target)
+            continue
         try:
             blocker = follow_blocker(item, feedback.get(target, []))
             if blocker:
@@ -1865,7 +1968,6 @@ def actions(observe=True, include_release=True):
     standing = {}
     depth_cleared = set()
     stopped_depth = set()
-    max_waiting_proposals = CONFIG.get("limits", {}).get("max_waiting_proposals_per_repo", 2)
     for lane, repos in active.items():
         for repo in repos:
             key = canonical(repo).lower()
@@ -1881,15 +1983,14 @@ def actions(observe=True, include_release=True):
             stopped = slot.get("stopped") or bool(standing[key]["reasons"])
             if lane == "depth" and stopped:
                 stopped_depth.add(key)
-            # Waiting proposals do not lock out a repository until max_waiting_proposals_per_repo is reached;
-            # active in-progress work still keeps one writer per repository (2026-12-16).
-            proposal_capped = max_waiting_proposals is not None and waiting_proposals[key] >= max_waiting_proposals
+            # Waiting proposals never lock out a repository: they fill their own window, and a scout there looks for
+            # issues that need no question (owner, 2026-12-23). In-progress work keeps one writer per repository (2026-12-16).
             # A scout would hold the repository's one writer lease while a person there waits for our answer: on 2026-12-22 a
             # review of knip #2672 was held up that way.
-            repo_busy = key in in_progress or key in answering or proposal_capped
+            repo_busy = key in in_progress or key in answering
             # A depth lane is cleared once it has nothing more to offer this shift: it is stopped, it was
-            # already scouted this shift (each lane is scouted once), or it has reached its waiting-proposal cap.
-            if lane == "depth" and (stopped or key in hunted or (proposal_capped and key not in in_progress)):
+            # already scouted this shift (each lane is scouted once).
+            if lane == "depth" and (stopped or key in hunted):
                 depth_cleared.add(key)
             if stopped or repo_busy or key in hunted:
                 continue
@@ -2090,13 +2191,17 @@ def actions(observe=True, include_release=True):
     # A ship action for an item that already has a PR is a follow-up push, not a new PR; it is never held.
     new_prs = sorted(entry["target"] for entry in result if entry["kind"] == "ship"
                      and entry["target"] in items and not items[entry["target"]].meta.get("pr_url"))
-    ready = {target: canonical(items[target].meta["repo"]).lower() for target in new_prs}
-    result = [entry for entry in result if not (entry["kind"] == "ship" and ready.get(entry["target"]) in full)]
-    new_prs = [target for target in new_prs if ready[target] not in full]
-    for key in sorted(full.keys() & (standing.keys() | set(ready.values()))):
-        built = [target for target in sorted(ready) if ready[target] == key]
-        why += f"\nBacked off: {full[key]}." + (" Built and waiting to ship then: " + ", ".join(built) + "." if built else "")
-    from factory.core import mailbus, prereview
+    waiting = {target: reason for target in new_prs if (reason := no_room(items[target]))}
+    result = [entry for entry in result if not (entry["kind"] == "ship" and entry["target"] in waiting)]
+    new_prs = [target for target in new_prs if target not in waiting]
+    for key in sorted(full.keys() & standing.keys()):
+        why += f"\nHeld for PRs without an issue: {full[key]}."
+    for target, reason in sorted(waiting.items()):
+        why += f"\nBuilt and waiting to ship: {target}, because {reason}."
+    for key, targets in sorted(held_questions.items()):
+        then = "Drop or park" if lanes.prose_mode(key) == "email-hitl" else "Ready to ask then"
+        why += f"\nQuestions held back: {question_held[key]}. {then}: {', '.join(sorted(targets))}."
+    from factory.core import prereview
     from factory.oss import submit as oss_submit
 
     hitl = [target for target in new_prs
@@ -2175,7 +2280,7 @@ def actions(observe=True, include_release=True):
             return False
         if entry.get("observation"):
             return at < parse_iso(ack["at"]) + dt.timedelta(hours=12)
-        return entry["kind"] in ACKABLE
+        return ackable(entry)
 
     if running:
         result.append(action("running", "shift", sorted({task["key"] for task in running}), "Wait for the work in progress",
@@ -2291,7 +2396,7 @@ def acknowledge(action_id, note):
             scouts.update((task["key"], task) for task in wave_tasks(pending_action) if task["role"] == "scout")
         if entry is None and action_id not in scouts:
             raise ValueError("ID is no longer pending; run bin/factory next and use the current ID")
-        if entry and entry["kind"] not in ACKABLE and not entry.get("observation"):
+        if entry and not ackable(entry) and not entry.get("observation"):
             raise ValueError("This action closes through observed state, not ack; satisfy done_when or park the item")
         if entry and entry["kind"] == "disk" and not re.search(r"\d+(?:\.\d+)?\s*GiB", note):
             raise ValueError("State the free space left and what holds the rest, for example "
@@ -2323,7 +2428,7 @@ def print_action(entry):
         print(f"{index}. {text}")
     print("Done when: " + entry["done_when"])
     print("ID: " + entry["id"])
-    if entry["kind"] in ACKABLE or entry.get("observation"):
+    if ackable(entry) or entry.get("observation"):
         prefix = "" if entry["kind"] == "report" else "Only if this ID is still pending after bin/factory next: "
         print(prefix + command("ack", entry["id"], "--note", "<observed result and evidence>"))
 

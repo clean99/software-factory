@@ -205,6 +205,20 @@ def unresponsive(rows, at=None):
             f"here has been answered since {oldest.date().isoformat()}"]
 
 
+def pool_prs(rows):
+    """Our PRs that take a place in the PR pool. An issue deserves at least one PR, so the PR that answers it takes none,
+    whoever opened the issue (owner, 2026-12-23: 『一个issue至少对应一个pr，这个pr不应该占额度』). Another PR for the same
+    issue does, while the first is open."""
+    answered, found = set(), []
+    for row in sorted(rows, key=lambda r: str(r.get("submitted_at") or "")):
+        issue = row.get("issue")
+        if not issue or issue in answered:
+            found.append(row)
+        elif row.get("status") not in ledger.DONE:
+            answered.add(issue)
+    return found
+
+
 def first_contact(rows):
     """Why another PR must wait in a repository whose maintainers have never answered us (2026-11-30); None otherwise.
 
@@ -213,7 +227,7 @@ def first_contact(rows):
     limit = CONFIG["limits"].get("first_contact_open_prs", 2)
     if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
         return None
-    waiting = [r for r in rows if r.get("status") not in ledger.DONE]
+    waiting = [r for r in pool_prs(rows) if r.get("status") not in ledger.DONE]
     if len(waiting) < limit:
         return None
     return (f"{len(waiting)} of our PRs in {canonical(rows[0].get('repo'))} are open and no maintainer has answered any yet; "
@@ -224,28 +238,32 @@ def window_events(rows, at, timeout):
     """Our PRs in one repository up to `at`: the sorted (time, kind, when the PR opened) events that move its window,
     the PRs still waiting for a first answer, and when we opened the newest one.
 
-    A close uses last_check when closed_at is absent. An answer whose time was never recorded counts as in time."""
+    A close uses last_check when closed_at is absent. An answer whose time was never recorded counts as in time. A PR
+    outside the pool only shows that the maintainers answer and merge; its silence or its close costs nothing."""
     def past(value):
         when = parse_iso(value) if value else None
         return when if when and when <= at else None
 
     events, in_flight, newest = [], [], None
+    pool = {id(row) for row in pool_prs(rows)}
     for r in rows:
         done = r.get("status") in ledger.DONE
         end = (r.get("merged_at") or r.get("closed_at") or r.get("last_check")) if done else None
         opened, ended = past(r.get("submitted_at")), past(end)
         if not opened or r.get("status") == "abandoned" or (done and not end):
             continue
-        newest = max(newest or opened, opened)
         if ended and r["status"] == "merged":
             events += [(ended, "answered", opened), (ended, "merged", opened)]
-        elif ended:
-            events.append((ended, "closed", opened))
         first, latest = past(r.get("maintainer_first_answered_at")), past(r.get("maintainer_answered_at"))
         events += [(when, "answered", opened) for when in (first, latest) if when]
         undated = maintainer_answered(r) and not (r.get("maintainer_first_answered_at") or r.get("maintainer_answered_at"))
         if undated:
             events.append((ended or at, "answered", opened))
+        if id(r) not in pool:
+            continue
+        newest = max(newest or opened, opened)
+        if ended and r["status"] != "merged":
+            events.append((ended, "closed", opened))
         answered = first or latest or undated
         waited = min(filter(None, (first, ended)), default=at) - opened
         if waited >= timeout and (first or not answered):
@@ -265,15 +283,24 @@ def open_window(rows, at=None):
     repository is silent: the next PR is a single probe one timeout after our newest PR there, and that wait doubles
     with each further silent round, up to four timeouts, until a maintainer answers. A close alone is not an answer,
     since a bot or we may have closed it."""
-    limits, at = CONFIG["limits"], at or now()
-    window, most, days = (limits.get(f"repo_window_{name}") for name in ("start", "max", "timeout_days"))
-    if not (window and most and days):
+    at, limits = at or now(), pool_limits("repo_window")
+    if limits is None:
         return None
-    timeout = dt.timedelta(days=days)
-    events, in_flight, newest = window_events(rows, at, timeout)
+    events, in_flight, newest = window_events(rows, at, limits[2])
     if not any(kind == "answered" for _, kind, _ in events):
         return None
+    window, retry_at = congestion(events, newest, *limits)
+    return {"window": window, "in_flight": in_flight, "retry_at": retry_at}
 
+
+def pool_limits(pool):
+    """(start, max, timeout) of a pool from limits.<pool>_start, _max and _timeout_days; None when it is not configured."""
+    window, most, days = (CONFIG["limits"].get(f"{pool}_{name}") for name in ("start", "max", "timeout_days"))
+    return (window, most, dt.timedelta(days=days)) if window and most and days else None
+
+
+def congestion(events, newest, window, most, timeout):
+    """(window, when to send the next probe or None) after these (time, kind, when it was sent) events in time order."""
     def new_round(previous, when):
         return previous is None or when - previous >= timeout
 
@@ -291,8 +318,19 @@ def open_window(rows, at=None):
             silent = last_answer is None or last_answer < opened
             if silent and new_round(last_silence, when):
                 silent_rounds, last_silence = silent_rounds + 1, when
-    retry_at = newest + timeout * min(2 ** (silent_rounds - 1), 4) if silent_rounds else None
-    return {"window": window, "in_flight": in_flight, "retry_at": retry_at}
+    return window, newest + timeout * min(2 ** (silent_rounds - 1), 4) if silent_rounds else None
+
+
+def no_room(meta, rows, asked=None, at=None):
+    """Why this item's PR must wait for room; None when it may go out. The PR that answers an issue never waits (pool_prs).
+    Where ship first opens an issue of our own, the question pool has to have room for that issue. `asked` holds the
+    repository's entries of proposals() when the caller has read them."""
+    issue = meta.get("issue")
+    if issue and not any(row.get("issue") == issue and row.get("status") not in ledger.DONE for row in rows):
+        return None
+    if not issue and meta.get("issue_first") == "issue":
+        return question_held(meta["repo"]) if asked is None else proposals_full(meta["repo"], asked, at)
+    return first_contact(rows) or window_full(rows, at)
 
 
 def window_full(rows, at=None):
@@ -309,6 +347,146 @@ def window_full(rows, at=None):
     if state["retry_at"] and at < state["retry_at"]:
         return (f"{repo} let our last PRs time out unanswered; send one probe PR on or after "
                 f"{state['retry_at'].date().isoformat()}, or earlier once a maintainer answers")
+    return None
+
+
+def heard(*kinds):
+    """When somebody wrote in a thread of ours, as {issue or discussion URL in lower case: sorted times}, from the saved
+    events of these kinds."""
+    found = {}
+    for line in ledger.event_lines(ledger.events_path()):
+        if any(f'"{kind}"' in line for kind in kinds):
+            event = json.loads(line)
+            if event.get("kind") in kinds:
+                said = (event.get("detail") or {}).get("created_at") or event["at"]
+                found.setdefault(str(event.get("url")).lower(), []).append(parse_iso(said))
+    return {url: sorted(times) for url, times in found.items()}
+
+
+def maintainer_replies():
+    return heard("proposal-maintainer-reply", "issue-confirmed")
+
+
+def pr_answers(row):
+    """When a maintainer answered this PR, by its ledger row; the last look at it when only the fact was recorded."""
+    times = [row[key] for key in ("maintainer_first_answered_at", "maintainer_answered_at", "merged_at") if row.get(key)]
+    if not times and row.get("submitted_at") and maintainer_answered(row):
+        times = [row.get("last_check") or row["submitted_at"]]
+    return [parse_iso(when) for when in times]
+
+
+def proposal(folder, meta, replies, row=None):
+    """What the question pool needs to know of an item that wants something from a maintainer: a comment that asks, or an
+    issue of our own. Where, when, the maintainer's answers, and whether it still waits; `row` is the ledger row of its PR.
+    None for an item that did neither. Parked and blocked items count like any other: the question stands in the
+    maintainer's issue whatever we call our own record (rollup, 2026-12-22). An issue of ours keeps its place when its PR is
+    out, until a maintainer answers either: the PR takes no place of its own."""
+    own = not meta.get("proposal_url")
+    if own and not opened_by_us(folder, meta):
+        return None
+    url = meta.get("proposal_url") or meta.get("tracking_issue")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return None
+    row = row or {}
+    # Items older than 2026-12-23 name the time of the question only in the later ones of these records.
+    opened = [entry.get("at") for entry in meta.get("issues_opened") or [] if entry.get("url") == url]
+    approval = read_json(folder / "approval-proposal.json", {}) or {}
+    asked = first_time(meta.get("proposal_at"), meta.get("tracking_issue_at"), *opened, approval.get("at"), meta["created_at"])
+    answers = [when for when in replies.get(url.split("#", 1)[0].lower(), []) if when >= asked]
+    if own:
+        answers = sorted([*answers, *pr_answers(row)])
+    ended, waits_with_pr = None, own and row and row.get("status") not in ledger.DONE
+    if not waits_with_pr and (meta.get("pr_url") or meta.get("question_ended_at") or meta.get("status") in INACTIVE - PARKED):
+        times = (meta.get(key) for key in ("question_ended_at", "submitted_at", "dropped_at", "closed_at", "updated_at"))
+        ended = max(asked, first_time(row.get("merged_at"), row.get("closed_at"), *times, iso()))
+    answer = meta.get("answer") or {}
+    decision = answer.get("decision") if answers and answer.get("at") and parse_iso(answer["at"]) >= answers[-1] else None
+    if decision == "build" and meta.get("status") in PARKED and not meta.get("waits_for"):
+        decision = None  # told to go ahead and then laid aside: that is the promise we used to forget
+    return {"url": url, "own": own, "asked": asked, "since": parse_iso(answer["at"]) if decision == "clarify" else asked,
+            "answers": answers, "ended": ended, "merged": "merged" in {meta.get("status"), row.get("status")},
+            "pr": bool(meta.get("pr_url")), "item": rel(folder), "status": meta.get("status"), "decision": decision}
+
+
+def opened_by_us(folder, meta):
+    """Whether an item's tracking issue is ours: early items also name there somebody else's issue that they work on. Only
+    open-issue makes that issue the item's own (`issue`) or notes when it was opened."""
+    try:
+        author = (read_json(folder / "qualify.json", {}) or {}).get("author")
+    except (OSError, ValueError, AttributeError):
+        author = None
+    if author:
+        return author.lower() == CONFIG["github_user"].lower()
+    return bool(meta.get("issue") or meta.get("tracking_issue_at") or meta.get("issues_opened"))
+
+
+def first_time(*values):
+    """The first of these ISO times that is set."""
+    return parse_iso(next(filter(None, values)))
+
+
+def proposals(runs=None):
+    """Every question we put to maintainers, as {repository in lower case: [proposal]}."""
+    replies, found = maintainer_replies(), {}
+    prs = {row.get("url"): row for row in ledger.load()}
+    for path in sorted((runs or path_from_config("runs_dir")).glob("*/*/item.json")):
+        try:
+            meta = read_json(path)
+            entry = proposal(path.parent, meta, replies, prs.get(meta.get("pr_url")))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue  # an unreadable item is reported by run()
+        if entry:
+            found.setdefault((canonical(meta.get("repo")) or "").lower(), []).append(entry)
+    return found
+
+
+def undecided(entries):
+    """The questions a maintainer answered and for which nobody recorded what follows. A posted reply does not settle one: on
+    raptor #61 we promised a PR on 2026-12-18 and on recharts #2932 we were told to start, and nothing remembered either."""
+    return [entry for entry in entries if entry["answers"] and entry["ended"] is None and not entry["decision"] and not entry["pr"]]
+
+
+def their_move(entry):
+    """Whether this open question waits for the maintainers: nobody answered it, or we asked back."""
+    return not entry["answers"] or entry["decision"] == "clarify"
+
+
+def question_held(repo):
+    """proposals_full for the questions on record."""
+    return proposals_full(repo, proposals().get((canonical(repo) or "").lower(), []))
+
+
+def proposals_full(repo, asked, at=None):
+    """Why we may ask the maintainers of this repository nothing more for now; None when there is room (owner, 2026-12-23).
+
+    Questions and issues of our own have a window of their own, driven like the PR window, so an unanswered one never holds
+    back a PR for an issue, nor a slow PR a question. One holds its place until a maintainer answers it, or for
+    proposal_window_timeout_days, when it is closed (questions.py); once answered, until we act on the answer, however long
+    that takes: on rollup we asked the next question while the last answer lay unused."""
+    from factory.oss import lanes
+
+    if lanes.prose_mode(repo) == "email-hitl":
+        return f"the maintainers of {canonical(repo)} want to read a person's own words, so the factory writes no proposal there"
+    limits, at = pool_limits("proposal_window"), at or now()
+    if limits is None or not asked:
+        return None
+    timeout, events, held = limits[2], [], []
+    for entry in asked:
+        sent, since, answers, ended = entry["asked"], entry["since"], entry["answers"], entry["ended"]
+        events += [(when, "answered", sent) for when in answers]
+        if entry["merged"]:
+            events += [(ended, "answered", sent), (ended, "merged", sent)]
+        first = min([when for when in (*answers, ended) if when and when > since], default=at)
+        if first - since >= timeout and (entry["own"] or not entry["pr"]):
+            events.append((since + timeout, "lost", since))
+        if ended is None and (at - since < timeout if their_move(entry) else not entry["pr"]):
+            held.append(entry)
+    window, retry_at = congestion(sorted(events), max(entry["asked"] for entry in asked), *limits)
+    if len(held) >= window:
+        where = ", ".join(f"{entry['url'].split('#', 1)[0]} ({'unanswered' if their_move(entry) else 'answered, our move'})" for entry in held)
+        return f"open questions of ours in {canonical(repo)} fill its proposal window of {window}: {where}"
+    if retry_at and at < retry_at:
+        return f"{canonical(repo)} left our last questions unanswered; ask the next one on or after {retry_at.date().isoformat()}"
     return None
 
 
@@ -383,16 +561,17 @@ def min_stars_reason(repo, rows, record):
 
 def lane_standing(repo, rows):
     """A scout lane's standing from the ledger and the saved merge-recency record, with no GitHub read: why it is
-    closed to new work (empty when open), how many of our PRs it merged, and its recent outside merges."""
+    closed to new work (empty when open), why it takes no PR without an issue (`own_held`), how many of our PRs it merged,
+    and its recent outside merges."""
     from factory.oss import health
 
     record = health.saved_recency(repo)
     reasons = [reason for reason in (
         idle_reason(repo, rows, record),
         min_stars_reason(repo, rows, record),
-        (first_contact(rows) or window_full(rows)) if rows else None,
     ) if reason]
-    return {"reasons": reasons, "merged": sum(1 for r in rows if r.get("status") == "merged"),
+    return {"reasons": reasons, "own_held": (first_contact(rows) or window_full(rows)) if rows else None,
+            "merged": sum(1 for r in rows if r.get("status") == "merged"),
             "outside_merges": (record or {}).get("outside_merges_in_window") or 0}
 
 
@@ -449,11 +628,11 @@ def repo_slots(rows):
 
 
 def _proposal_posted(item):
-    """A proposal is out as a comment (proposal_url) or as the item's own issue, opened because the value review said propose."""
+    """A question is out as a comment (proposal_url) or as the item's own issue, opened to ask before the fix."""
     meta = item.meta
     if meta.get("status") != "awaiting-maintainer":
         return False
-    if meta.get("proposal_url"):
+    if meta.get("proposal_url") or (meta.get("tracking_issue") and meta.get("issue_asks")):
         return True
     if not meta.get("tracking_issue"):
         return False

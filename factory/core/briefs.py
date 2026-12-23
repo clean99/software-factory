@@ -249,6 +249,19 @@ def compose(role, item=None, repo=None, pr=None, task=None):
     facts = _facts(item, repo, pr, task)
     if role == "scout" and repo and not item:
         facts["clone"] = str(clone_dir(repo))
+    if role in {"scout", "value-review"} and repo:
+        from factory.oss import plan
+
+        full = plan.question_held(repo)
+        answer = (item.meta.get("answer") if item else None) or {}
+        if answer.get("decision") == "build":
+            facts["go_ahead"] = (f"A maintainer answered our question on {answer['url']}: {answer['note']} Read the thread. Scope the change to what "
+                                 "they agreed to, also where it differs from our proposal; decide build or drop, never propose again.")
+        elif full:
+            facts["no_new_question"] = full + ". Ask nothing there and open no issue of ours for now: bring an issue somebody else opened that can go straight to a PR; propose means drop."
+        held = plan.lane_standing(repo, plan.repo_rows(repo))["own_held"] if role == "scout" else None
+        if held:
+            facts["issue_needed"] = held + ". This holds only a PR without an issue: bring a change that answers one."
     card = _substitute(_variant(_read(directory / "roles" / f"{role}.md"), schema), item, repo, facts.get("head"))
     parts = [
         ("common", _read(directory / "roles/_common.md")),
@@ -386,7 +399,7 @@ def cmd_brief(args):
                 print(f"LEASE BUSY ({scope}): {lease['reason']}.\nDo no work on this task now. Return verdict 'deferred' with summary "
                       f"'lease busy ({scope}): {lease['reason']}', the item you were given (or an empty item) and an empty head; the wave retries it later.")
                 return 75
-        if item and args.role in {"implement", "review", "fix", "follow", "coordinator-review", "takeover"}:
+        if item and args.role in {"value-review", "implement", "review", "fix", "follow", "coordinator-review", "takeover"}:
             clones.ensure(item)
         elif args.role == "scout" and args.repo and not item:
             clones.ensure_repo(args.repo)

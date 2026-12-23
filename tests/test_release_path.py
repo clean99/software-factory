@@ -924,7 +924,7 @@ class ShipCoordinator(ReleaseCase):
                     self.item.meta.update(issue=None if needs_issue else 2, issue_first="issue" if needs_issue else "direct")
                     self.item.save()
                     self.item.file("pr.md").write_text("# fix: retain parsed titles\n\nFixes #ISSUE\n" if needs_issue else "# fix: retain parsed titles\n\nFixes #2\n")
-                    self.item.file("issue.md").write_text("# Parser loses titles\n\nParse a named field.\n")
+                    self.item.file("issue.md").write_text("# Parser loses titles\n\nReproduce: parse a named field.\n\nFix: keep its title.\n")
                     if schema == 2:
                         review = read_json(self.item.file("coordinator-review.json"))
                         write_json(self.item.file("coordinator-review.json"), {**review, "pr_sha256": verdicts.pr_sha256(self.item)})
@@ -1032,7 +1032,7 @@ class ReleaseEvidence(ReleaseCase):
     def test_schema2_issue_first_ship_keeps_review_proofs_and_approves_final_text(self):
         self.item.meta.update(issue=None, issue_first="issue", target="none")
         self.item.file("pr.md").write_text("# fix: retain titles\n\nFixes #ISSUE\n")
-        self.item.file("issue.md").write_text("# Parser loses titles\n\nParse a named field.\n")
+        self.item.file("issue.md").write_text("# Parser loses titles\n\nReproduce: parse a named field.\n\nFix: keep its title.\n")
         self.schema2()
         self.extra.side_effect = RUN_EXTRA
         self.item.file("approval.json").unlink()
@@ -1136,7 +1136,7 @@ class ReleaseEvidence(ReleaseCase):
     def test_open_issue_requires_full_release_checks_except_before_fix(self):
         self.schema2()
         self.extra.side_effect = RUN_EXTRA
-        self.item.file("issue.md").write_text("# Parser loses titles\n\nParse a named field.\n")
+        self.item.file("issue.md").write_text("# Parser loses titles\n\nReproduce: parse a named field.\n\nFix: keep its title.\n")
         self.cli("approve-proposal", str(self.folder), "--file", "issue.md", "--note", "Approved discussion.")
         self.item.file("approval.json").unlink()
         for name in ("review.json", "coordinator-review.json"):

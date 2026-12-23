@@ -1,5 +1,8 @@
 import hashlib
 import io
+import itertools
+import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -13,7 +16,8 @@ sys.path.insert(0, str(ROOT))
 from support import setup_module
 
 from factory import cli  # noqa: E402
-from factory.oss import thread_reply  # noqa: E402
+from factory.core import mailbus  # noqa: E402
+from factory.oss import followup, submit, thread_reply  # noqa: E402
 from factory.util import CommandError, read_json, write_json  # noqa: E402
 
 LIVE_PR = thread_reply.live_pr
@@ -136,6 +140,82 @@ class ReplyGuard(unittest.TestCase):
             self.reply(force=True)
         self.fetch.assert_not_called()
         self.post.assert_not_called()
+
+    def test_a_long_reply_is_not_approved(self):
+        reply = self.directory / "reply.md"
+        reply.write_text("word " * 81 + "\n```\n" + "code " * 200 + "\n```\n")
+        with self.assertRaisesRegex(SystemExit, "reply.md has 81 words, over the 80 allowed"):
+            cli.main(["approve-reply", str(self.directory), "--note", "ok"])
+        reply.write_text("word " * 80 + "\n```\n" + "code " * 200 + "\n```\n")
+        self.assertIn(cli.main(["approve-reply", str(self.directory), "--note", "ok"]), (0, None))
+
+    def test_where_a_maintainer_asked_for_a_person_only_the_owner_text_is_approved(self):
+        events = self.directory / "events.jsonl"
+        said = {"key": "k", "kind": "maintainer-comment", "url": self.meta["pr_url"], "at": "2026-12-22T18:17:00+00:00",
+                "detail": {"author_login": "keeper", "body": "Please answer in your own words."}}
+        events.write_text(json.dumps(said) + "\n")
+        with patch.object(followup.ledger, "events_path", return_value=events):
+            for command in (["approve-reply", str(self.directory), "--note", "ok"], ["approve-proposal", str(self.directory), "--file", "reply.md", "--note", "ok"]):
+                with self.subTest(command=command[0]), self.assertRaisesRegex(SystemExit, "keeper asked for a person in https://github.com/o/r/pull/1"):
+                    cli.main(command)
+            # Neither does an approval from before the maintainer's message let the text out.
+            with self.assertRaisesRegex(SystemExit, "keeper asked for a person"):
+                self.reply()
+            self.post.assert_not_called()
+            (self.directory / "owner-reply-r1.md").write_text("word " * 200)
+            approve = ["approve-reply", str(self.directory), "--file", "owner-reply-r1.md", "--note", "ok"]
+            with patch.dict(os.environ, {"FACTORY_MAIL_STATE_DIR": str(self.directory / "state")}):
+                (self.directory / "state").mkdir()
+                def request(**fields):
+                    write_json(self.directory / "state/mail-pending.json", {"seq": {"R": 1}, "items": {"R1": {
+                        "short_id": "R1", "kind": "hitl_reply", "status": "pending", "item_dir": str(self.directory), **fields}}})
+                words = mailbus.text_sha256("word " * 200)
+                for fields in ({}, {"reply_sha256": mailbus.text_sha256("other words")}, {"reply_sha256": words, "item_dir": "/elsewhere"}):
+                    request(**fields)
+                    with self.subTest(fields=fields), self.assertRaises(SystemExit):
+                        cli.main(approve)
+                request(reply_sha256=words)
+                self.assertIn(cli.main(approve), (0, None))
+
+    def test_a_request_for_a_person_is_found_in_every_thread_of_the_item(self):
+        issue = "https://github.com/o/r/issues/7"
+        write_json(self.directory / "item.json", {**self.meta, "pr_url": None, "tracking_issue": issue, "issue": 7})
+        (self.directory / "reply.md").write_text("Both forms are affected.\n")
+        events = self.directory / "events.jsonl"
+        said = {"key": "k", "kind": "issue-confirmed", "url": issue, "at": "2026-12-22T18:17:00+00:00",
+                "detail": {"author_login": "keeper", "body": "Please answer in your own words."}}
+        inline = {"key": "i", "kind": "maintainer-inline", "url": "https://github.com/o/r/pull/1", "at": "2026-12-22T18:17:00+00:00",
+                  "detail": {"author_login": "keeper", "body": "ping", "thread_body": "Is this written by AI? Write it yourself.\n\nping"}}
+        events.write_text(json.dumps(said) + "\n" + json.dumps(inline) + "\n")
+        with patch.object(followup.ledger, "events_path", return_value=events):
+            with self.assertRaisesRegex(SystemExit, "asked for a person in " + issue):
+                cli.main(["approve-proposal", str(self.directory), "--file", "reply.md", "--note", "ok"])
+            self.assertIn("keeper asked for a person", submit.person_block(cli.Item(self.directory)))
+            self.assertEqual(followup.person_asked(["https://github.com/o/r/pull/1"])["by"], "keeper")
+        self.assertEqual(thread_reply.spoken_in(cli.Item(self.directory), issue), ("o/r", 7), "the owner can answer there")
+
+    def test_the_first_words_in_a_thread_are_a_question_whatever_the_file_is_called(self):
+        write_json(self.directory / "item.json", {"repo": "o/r", "issue": 7, "status": "preparing", "created_at": "2026-12-22T00:00:00+00:00"})
+        text = "The title is lost.\n\n**Reproduce:** parse `a`.\n\n**Fix:** keep the title.\n\nWould you take a PR?\n"
+        posted = itertools.count(11)
+        def propose(name, body=text):
+            (self.directory / name).write_text(body)
+            with redirect_stdout(self.out):
+                cli.main(["approve-proposal", str(self.directory), "--file", name, "--note", "ok"])
+                cli.main(["propose", str(self.directory), "--file", name])
+            return read_json(self.directory / "item.json")
+        with patch.object(cli, "gh_json", return_value=[]), patch.object(cli, "iso", side_effect=lambda *a: f"2026-12-23T00:00:{next(posted)}+00:00"), \
+                patch.object(cli, "run", side_effect=lambda *a, **k: Mock(stdout=f"https://github.com/o/r/issues/7#issuecomment-{next(posted)}\n")):
+            with patch.object(cli, "new_question", return_value="open questions of ours fill its window"), self.assertRaisesRegex(SystemExit, "fill its window"):
+                propose("question.md")
+            with patch.object(cli, "new_question", return_value=None) as window:
+                first = propose("question.md")
+                self.assertEqual((first["status"], window.call_count), ("awaiting-maintainer", 1))
+                self.assertIn("#issuecomment-", first["proposal_url"])
+                answer = propose("reply.md", "Yes, both forms.\n")
+                self.assertEqual((answer["proposal_url"], len(answer["issue_comments"]), window.call_count), (first["proposal_url"], 1, 1))
+                again = propose("proposal.md", text.replace("lost", "gone"))
+                self.assertEqual(again["proposal_at"], first["proposal_at"], "answers to the first wording still count")
 
     def test_force_does_not_post_if_live_fetch_fails(self):
         self.fetch.side_effect = CommandError("read timed out after 120s")

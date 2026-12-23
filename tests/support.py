@@ -34,10 +34,19 @@ def active_repository(repo, at=None, refresh=False):
             "reason": "fixture: an outside contributor's PR merged this week"}
 
 
+def questions_left_open(at, state):
+    """A radar pass in a test closes nothing: the runs directory of the checkout holds the real records. Tests of the closing
+    call questions_left_open.real with records of their own."""
+    return []
+
+
 @contextlib.contextmanager
 def isolated_config():
     from factory.core import memguard, privacy, slop
-    from factory.oss import health, records
+    from factory.oss import health, radar, records
+
+    if radar.close_unanswered is not questions_left_open:
+        questions_left_open.real = radar.close_unanswered
 
     if health.merge_recency is not active_repository:
         active_repository.read = health.merge_recency
@@ -66,6 +75,7 @@ def isolated_config():
                 patch.object(slop, "identity_markers", return_value=[]), \
                 patch.object(records, "ROOT", pathlib.Path(home)), \
                 patch.object(health, "merge_recency", active_repository), \
+                patch.object(radar, "close_unanswered", questions_left_open), \
                 patch.object(memguard, "start"), \
                 patch.dict(os.environ, environment, clear=True):
             yield

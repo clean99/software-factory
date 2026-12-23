@@ -10,7 +10,7 @@ import tokenize
 
 from factory.core import privacy, published
 from factory.core.privacy import SECRET_PATTERNS, identity_markers
-from factory.util import CONFIG, git, run
+from factory.util import CONFIG, git, read_json, run
 
 # Scheme libraries keep their suite as a sibling library named exactly test.sld (chibi-scheme: lib/srfi/41/test.sld).
 # A whole test/tests directory segment counts in any ASCII case (PolyML: Tests/Succeed/Test224.ML); re.I is not used,
@@ -347,6 +347,132 @@ def private_findings(label, text):
     return sensitive_findings(label, text)
 
 
+def prose_words(text):
+    """How many words of prose a reader has to get through: fenced code, quoted lines, HTML comments and tags, headings,
+    checklist rows, link targets and the closing or disclosure line do not count, and two CJK characters count as one word."""
+    text = re.sub(r"^[ \t]*(```+|~~~+)[^\n]*\n.*?^[ \t]*\1[^\n]*$", " ", text, flags=re.S | re.M)
+    text = re.sub(r"<!--.*?-->|</?[A-Za-z][^<>\n]*>", " ", text, flags=re.S)
+    text = re.sub(r"\]\([^)]*\)|https?://[^\s\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]+", " ", text)
+    lines = [line for line in text.splitlines() if not re.match(
+        r"\s*(>|#{1,6}\s|[-*]\s+\[[ xX]\]|(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[^.]{0,40}#\d+\W*$|_?generated with AI_?$)", line, re.I)]
+    text = "\n".join(lines)
+    cjk = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text))
+    return len(re.findall(r"[A-Za-z0-9_][^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]*", text)) + (cjk + 1) // 2
+
+
+def length_findings(kind, label, text):
+    """Why this public text is too long for its kind (reply, proposal or pr), as a list (owner, 2026-12-23)."""
+    limit, words = CONFIG["limits"].get(f"max_{kind}_words"), prose_words(text)
+    if not limit or words <= limit:
+        return []
+    return [f"{label} has {words} words, over the {limit} allowed: say what goes wrong, how to reproduce it and the idea of the fix; "
+            "the code tells the implementation details"]
+
+
+AI_MARK = re.compile(
+    r"^[\W_]*(?:(?:this|the) \w+ (?:was|is) )?(?:(?:generated|written|created|drafted|made|prepared|assisted) (?:with|by|using) (?:the help of )?(?:an? )?"
+    r"\[?(?:AI(?! SDK)|LLMs?|Claude|ChatGPT|GPT|Copilot|Codex|Gemini)(?![A-Za-z0-9])[^\n]{0,60}|AI[- ](?:generated|assisted|written)(?: \w+)?[\W_]*)$"
+    r"|^[\W_]*(?:AI|LLM) disclosure\b.*$", re.I | re.M)
+
+
+def mark_findings(label, text):
+    """A line that labels the text as made by AI: many readers stop there, so it goes only where a repository's written
+    rules demand it, which ship adds by itself (owner, 2026-12-23). Whoever asks is still answered truthfully."""
+    mark = AI_MARK.search(text)
+    return [f"{label} labels itself as made by AI ({mark[0].strip()[:80]}); take the line out"] if mark else []
+
+
+REPRODUCE = r"(?:(?:how|steps|minimal) )?(?:to )?repro\w*(?: \w+)?|steps?\b[^\n:*]*|(?:minimal )?example|before\b[^\n:*]*|use case|where"
+FIX = r"(?:the |proposed |suggested )?(?:fix|solution)"
+CHANGES = r"(?:the |proposed |suggested )?changes?"
+
+
+NEXT_LABEL = re.compile(r"#{1,6}[ \t]|(?:[-*][ \t]+)?[*_]{2}[\w /]{1,40}(?::[*_]{2}|[*_]{2}[ \t]*(?::|$))", re.M)
+TASK = re.compile(r"[ \t]*[-*][ \t]+\[[ xX]\]")
+
+
+def labelled(text, words):
+    """What stands behind a label such as "- **Fix:** …" or below a heading such as "### Fix": the first such place with
+    words of ours, "" when all are empty or hold only checkboxes, None without the label."""
+    found = None
+    for match in re.finditer(rf"^[ \t]*(?:[-*][ \t]+|\d+\.[ \t]+|#{{1,6}}[ \t]+)?[*_]{{0,2}}(?:{words})[*_]{{0,2}}[ \t]*(?::[*_]{{0,2}}[ \t]*|$)(.*)", text, re.I | re.M):
+        found, rest = "", (match[1] + text[match.end():]).strip()
+        if not match[1].strip() and NEXT_LABEL.match(rest):
+            continue
+        part = re.split(r"\n\s*\n|\n[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?[*_]{2}\w", rest, maxsplit=1)[0]
+        written = "\n".join(line for line in part.splitlines() if not TASK.match(line)).strip()
+        if written:
+            return written
+    return found
+
+
+def focus_findings(label, text):
+    """Why a proposal, an issue or a PR body misses its point: a reader looks for how to reproduce the problem and for the
+    idea of the fix in one sentence (owner, 2026-12-23: 『要让AI抓重点，比如复现步骤，一句话描述清楚改动思路这些』)."""
+    found, text = [], re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    if not labelled(text, REPRODUCE):
+        found.append(f"{label} does not show how to reproduce the problem: add '**Reproduce:**' with steps or a snippet ('**Example:**' for a feature, "
+                     "'**Where:**' for documentation)")
+    fix = labelled(text, FIX) or labelled(text, CHANGES)
+    if not fix:
+        found.append(f"{label} does not say the idea of the fix: add '**Fix:**' with one sentence")
+    else:
+        plain = re.sub(r"`[^`\n]*`", "x", re.sub(r"\b(?:e\.g|i\.e|vs|etc)\.", "", fix))
+        points = re.split(r"\n[ \t]*(?:[-*]|\d+\.)[ \t]+", "\n" + plain)  # a template's list of changes is one point per line
+        if any(re.search(r"[.!?]\s+\S", point.strip()) for point in points) or prose_words(fix) > 40:
+            found.append(f"{label} needs more than one short sentence for the idea of the fix; keep the idea, the code tells the rest")
+    return found
+
+
+def disclosure_demanded(item, kind):
+    """Whether the saved rules of the item's repository demand a statement about AI use in this kind of text (pr or issue).
+    What an issue form asks says nothing about a pull request; any other rule is about pull requests, and about issues
+    only when it names them."""
+    from factory.oss import policy
+
+    def applies(source, text):
+        if policy.FORM_SOURCE.search(source):
+            return kind == "issue"
+        return kind == "pr" or "pull_request_template" not in source.lower() and bool(re.search(r"\bissues?\b", text, re.I))
+
+    rules = read_json(item.file("policy.json")) or {}
+    demands = [(spec.get("source", ""), spec.get("text", "")) for spec in rules.get("disclosure_formats") or []]
+    for quote in [*((rules.get("flags") or {}).get("ai_disclosure_format") or []), *policy.disclosure_required(rules)]:
+        source, _, text = quote.partition(": ")
+        demands.append((source, text))
+    return any(applies(source, text) for source, text in demands)
+
+
+def own_text(item, body):
+    """The PR body without what the repository's own template says and we have to keep, such as its instructions and its
+    checklist, ticked or not. Its headings and labels stay: they say what our words below them are."""
+    names = ("pull_request_template.md", "pull_request_template")
+    found = [path for folder in (".github", ".", "docs") for path in (item.clone / folder).glob("*") if path.name.lower() in names]
+    templates = [path for entry in found for path in (entry.glob("*.md") if entry.is_dir() else [entry])]
+
+    def plain(line):
+        return re.sub(r"\[[xX]\]", "[ ]", line.strip())
+
+    template = {plain(line) for path in templates for line in path.read_text(errors="replace").splitlines()} - {""}
+    kept = []
+    for line in body.splitlines():
+        if plain(line) in template:
+            label = re.match(r"\s*(?:#{1,6}\s.*|(?:[-*]\s+)?([*_]{2})[^*_\n]+\1:?)", line)
+            if not label:
+                continue
+            line = label[0]
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def text_findings(kind, label, text, demanded=False):
+    """Everything that keeps this public text from going out as it is (kind: reply, proposal, issue or pr). `demanded`
+    says that the repository's rules demand an AI statement; they never do so for a comment."""
+    focus = focus_findings(label, text) if kind != "reply" else []
+    mark = [] if demanded and kind in {"issue", "pr"} else mark_findings(label, text)
+    return length_findings("proposal" if kind == "issue" else kind, label, text) + focus + mark
+
+
 def prose_findings(label, text, allowed_lines=(), allow=(), waive=()):
     fails, soft = sensitive_findings(label, text, allow, prose=True, waive=waive), []
     for raw in text.splitlines():
@@ -394,6 +520,9 @@ def follows_convention(path, tracked):
 
 
 def check(item):
+    from factory.oss import lanes
+    from factory.oss.submit import owner_prose
+
     meta, clone = item.meta, item.clone
     limits = CONFIG["limits"]
     fails, warns, soft = [], [], []
@@ -534,6 +663,10 @@ def check(item):
             body_lines = [l for l in body.splitlines() if l.strip() and not l.strip().startswith("<!--")]
             if len(body_lines) > limits["max_pr_body_lines"]:
                 warns.append(f"PR body has {len(body_lines)} non-empty lines; maintainers skim, cut it down")
+            # An open PR keeps the text its readers already have: a long one must not hold back a fix.
+            # Where the owner writes the text, pr.md is a draft that is never posted (knip #2680).
+            if not meta.get("prose_by_owner") and lanes.prose_mode(meta.get("repo") or "") != "email-hitl" and not owner_prose(item):
+                (warns if meta.get("pr_url") else fails).extend(text_findings("pr", "pr.md", own_text(item, body), demanded=disclosure_demanded(item, "pr")))
             if meta.get("issue") and meta.get("target", "issue") == "issue" and str(meta["issue"]) not in body and meta.get("line") == "oss":
                 warns.append(f"PR body does not reference issue #{meta['issue']}")
     else:

@@ -254,7 +254,8 @@ def skip_reason(issue, me):
         return "filed by a bot"
     if issue.get("state") != "open":
         return "already closed"
-    if issue.get("assignees"):
+    assignees = [user["login"].lower() for user in issue.get("assignees") or []]
+    if assignees and me not in assignees:
         return "assigned"
     if issue.get("locked"):
         return "locked"
@@ -329,8 +330,8 @@ def claimed(issue, me):
     """Who has this issue already, or None. A PR that was closed without merging leaves it free."""
     if issue["state"] != "OPEN":
         return "closed"
-    assigned = [user["login"] for user in issue["assignees"]["nodes"] if user["login"].lower() != me]
-    if assigned:
+    assigned = [user["login"] for user in issue["assignees"]["nodes"]]
+    if assigned and me not in [login.lower() for login in assigned]:
         return "assigned to " + ", ".join(assigned)
     for pr in issue["closedByPullRequestsReferences"]["nodes"]:
         author = (pr["author"] or {}).get("login") or "a deleted account"
@@ -364,7 +365,8 @@ def mark_taken(at, state):
     """Note on each new or chosen issue who has it by now, so that no worker is spent on finding out. On the first day
     seven of the nine chosen issues got a PR from their own reporter, five of them within seven minutes. A claim that
     goes away, like the PR of a deleted account, gives the issue back."""
-    waiting = [entry for entry in state["fresh"] if entry["status"] in {"new", "go"} and entry.get("taken") != GONE]
+    waiting = [entry for entry in state["fresh"] if entry["status"] in {"new", "go"} and entry.get("taken") != GONE
+               and "/discussions/" not in entry["url"]]  # nobody is assigned to a discussion, and no PR closes one
     asking = sorted(waiting, key=lambda entry: entry["opened_at"], reverse=True)[:CLAIM_LOOKS]
     if not asking:
         return []
@@ -433,6 +435,22 @@ def decide(decisions, at=None):
                     entry.setdefault("taken_at", iso(at))
         save_state(state)
     return changed
+
+
+def go_ahead(repo, number, url, title, why, at=None):
+    """Hand an issue whose maintainer agreed to our question to an express session, with two hours from now on."""
+    at = at or now()
+    with locked():
+        state = load_state()
+        key, name = fresh_key(repo, number), canonical(repo)
+        entry = next((e for e in state.setdefault("fresh", []) if e["key"] == key), None)
+        if entry is None:
+            entry = {"key": key, "repo": name, "number": number, "issue": f"{name.lower()}#{number}", "url": url, "title": title, "opened_at": iso(at)}
+            state["fresh"].append(entry)
+        entry.update(status="go", why=why[:300], seen_at=iso(at))
+        for field in ("taken", "taken_at", "body"):
+            entry.pop(field, None)
+        save_state(state)
 
 
 def taken_keys(keys):
@@ -602,8 +620,6 @@ def owed(at):
             if scope == "feedback":
                 item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry.get("people_at"), True))
             add(scope, item, express_fields(target=entry["target"]) if scope == "express" else ())
-        elif entry["kind"] == "issue-confirmed":
-            found["contribution"].append({"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": True})
     return found
 
 
@@ -643,7 +659,8 @@ def tick(progress=None):
         for part, work in (("seen", lambda: seen.run(state_path().with_name("seen.json"))),
                            ("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
                            ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())]),
-                           ("taken", lambda: mark_taken(at, state))):
+                           ("taken", lambda: mark_taken(at, state)),
+                           ("unanswered", lambda: close_unanswered(at, state))):
             try:
                 report[part] = work()
             except (CommandError, OSError, ValueError, KeyError, TypeError) as error:
@@ -659,6 +676,17 @@ def tick(progress=None):
         save_state(state)
     report["ok"] = not report["errors"]
     return report
+
+
+def close_unanswered(at, state):
+    """Once an hour, close the questions and issues of ours that nobody answered in time."""
+    from factory.oss import questions
+
+    last = _moment(state.get("unanswered_at"))
+    if last and at - last < dt.timedelta(hours=1):
+        return None
+    state["unanswered_at"] = iso(at)
+    return questions.close_lapsed(at)
 
 
 def stale_room():
@@ -686,6 +714,6 @@ def cmd_radar(args):
 
 
 def register(sub):
-    parser = sub.add_parser("radar", help="read what changed on GitHub since the last pass and list new issues; no model calls; its only write to GitHub is the reaction of `seen`")
+    parser = sub.add_parser("radar", help="read what changed on GitHub since the last pass and list new issues; no model calls; it writes to GitHub only the reaction of `seen` and the close of an issue of ours that nobody answered")
     parser.add_argument("--decide", action="store_true", help="record triage decisions for new issues from standard input")
     parser.set_defaults(fn=cmd_radar)

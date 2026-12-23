@@ -196,7 +196,7 @@ class ReleasedLoop(unittest.TestCase):
         self.assertIn("stop before publication", output)
 
     def test_open_issue_restores_before_built_branch_check(self):
-        self.item.file("issue.md").write_text("# Titles are lost\n\nParse a named title.\n")
+        self.item.file("issue.md").write_text("# Titles are lost\n\nReproduce: parse a named title.\n\nFix: keep it.\n")
         self.invoke("approve-proposal", self.item.dir, "--file", "issue.md", "--note", "Approved draft")
         self.release()
         def count(*args, **options):

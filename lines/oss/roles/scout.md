@@ -14,7 +14,7 @@ Task scope, repo, current policy/health, existing items/PRs.
 5. Run `bin/factory qualify <target>`.
    New target: owner/repo#N, or owner/repo without an issue; pass every collision phrase as `--keyword "<phrase>"` and discussions as `--discussion` to both qualify and new.
 6. If no item exists, create at most one eligible item: `bin/factory new <target> --slug <slug> --kind <small|large> --implementer <identity>`.
-7. Before code changes record real usage, documented contract, correct sibling, dated maintainer signal. If scope/invitation is missing, draft `proposal.md`, not a full implementation.
+7. Before code changes record real usage, documented contract, correct sibling, dated maintainer signal. If scope/invitation is missing, draft `proposal.md` (problem, reproduction, idea of the fix, one question; at most 120 words), not a full implementation; when the facts hold `no_new_question`, take a candidate that can go straight to a PR instead. With `issue_needed`, bring only a change that answers an issue.
 
 ## Produce
 Item `notes.md`: examined candidates, selection/rejection reasons, source URLs/dates, grades, sibling, remaining scope. With zero candidates, return reasons in summary; no report outside an item.

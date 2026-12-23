@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from factory.core import mailbus
-from factory.oss import lanes, policy, submit
+from factory.oss import lanes, plan, policy, submit
 
 
 def make_cfg():
@@ -473,6 +473,136 @@ class MailbusTests(unittest.TestCase):
             out = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>")
         posted.assert_called_once_with(fake_item, "owner-reply-r4.md", "Owner text.")
         self.assertEqual((out["ok"], out["status"], out["url"]), (True, "replied", url))
+        for error, retry in ((SystemExit("refused"), False), (OSError("502"), True)):
+            with patch.object(mailbus, "Item", return_value=fake_item), patch.object(thread_reply, "comment", side_effect=error):
+                self.assertEqual(mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>")["retry"], retry)
+
+    def test_a_thread_request_quotes_every_message_in_full_and_posts_the_owner_text_there(self):
+        from factory.oss import thread_reply
+        from factory.util import read_json, write_json
+        url = "https://github.com/o/r/issues/7"
+        folder = self.root / "item-thread"
+        folder.mkdir()
+        write_json(folder / "item.json", {"repo": "o/r", "status": "dropped", "proposal_url": url + "#issuecomment-1",
+                                          "issue_comments": [{"file": "reply.md", "url": url + "#issuecomment-2", "at": "2026-12-22T16:33:00+00:00"}]})
+        def said(number, at, body, kind="proposal-maintainer-reply", where=url):
+            return json.dumps({"key": f"{where}#{kind}#{number}", "kind": kind, "url": where, "at": at,
+                               "detail": {"author_login": "keeper", "body": body, "created_at": at}})
+        events = self.root / "events.jsonl"
+        long = "I am drowning in AI PRs. " + "word " * 200 + "END"
+        events.write_text("\n".join([said(3, "2026-12-22T16:15:00+00:00", "answered already"), said(5, "2026-12-22T18:17:00+00:00", "Write it yourself."),
+                                     said(4, "2026-12-22T18:16:00+00:00", long), said(6, "2026-12-22T19:00:00+00:00", "elsewhere", where=url + "0")]) + "\n")
+        sent, at = [], dt.datetime(2026, 12, 23, 2, 0, tzinfo=dt.timezone.utc)
+        ask = lambda **extra: mailbus.request_reply(folder, thread=url, at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg(), **extra)
+        with patch.object(mailbus.ledger, "events_path", return_value=events):
+            first, again = ask(), ask()
+            for spelled in (url + "/", url + "#issuecomment-5"):
+                self.assertEqual(mailbus.request_reply(folder, thread=spelled, at=at, cfg=make_cfg())["already_asked"], "R1")
+            self.assertFalse(mailbus.request_reply(folder, thread="not a thread", at=at, cfg=make_cfg())["ok"])
+            self.assertFalse(mailbus.request_reply(folder, thread=url + "9", at=at, cfg=make_cfg())["ok"])
+            self.assertEqual(mailbus.asked_owner(url, dt.datetime(2026, 12, 22, 18, 17, tzinfo=dt.timezone.utc)), "R1")
+            self.assertIsNone(mailbus.asked_owner(url, at + dt.timedelta(hours=1)), "a later message asks again")
+        self.assertEqual((first["short_id"], again["sent"], again["already_asked"], len(sent)), ("R1", False, "R1", 1))
+        text = sent[0].get_content()
+        self.assertIn(long, text.replace("\r\n", "\n"))
+        self.assertLess(text.index("drowning"), text.index("Write it yourself."))
+        self.assertNotIn("answered already", text)
+        self.assertNotIn("elsewhere", text)
+        entry = json.loads((self.state / "mail-pending.json").read_text())["items"]["R1"]
+        self.assertEqual(mailbus._default_apply_action(entry, "SKIP", "", "<t1@ex>")["status"], "skipped")
+        self.assertEqual(read_json(folder / "item.json")["status"], "dropped")
+        with patch.object(thread_reply, "gh_paginate", return_value=[]), \
+                patch.object(thread_reply, "execute", return_value=Mock(stdout=url + "#issuecomment-8\n")) as posted:
+            out = mailbus._default_apply_action(entry, "PROSE", "Sorry, my mistake. I will slow down.", "<t2@ex>")
+        self.assertEqual((out["ok"], out["url"]), (True, url + "#issuecomment-8"))
+        self.assertIn("repos/o/r/issues/7/comments", posted.call_args.args[0])
+        self.assertIn("body=Sorry, my mistake. I will slow down.", posted.call_args.args[0])
+        saved = read_json(folder / "item.json")
+        # The thread is watched again, so the maintainer's next message reaches the owner too.
+        self.assertEqual((saved["status"], saved["issue_comments"][-1]["file"]), ("parked", "owner-reply-r1.md"))
+        # The dropped question stays ended: the conversation takes no place in the proposal window.
+        self.assertIsNotNone(plan.proposal(folder, {**saved, "created_at": "2026-12-20T00:00:00+00:00"}, {})["ended"])
+        # A refusal of the text is final; an outage is not.
+        for error, retry in ((SystemExit("reply not posted: private term"), False), (OSError("502"), True)):
+            with patch.object(thread_reply, "on_issue", side_effect=error):
+                self.assertEqual(mailbus._default_apply_action(entry, "PROSE", "Text.", "<t3@ex>")["retry"], retry)
+
+    def test_a_quoted_request_is_sent_once_while_it_waits(self):
+        from factory.util import write_json
+        folder, url = self.root / "item-quoted", "https://github.com/o/r/issues/8"
+        folder.mkdir()
+        write_json(folder / "item.json", {"repo": "o/r", "status": "parked", "proposal_url": url + "#issuecomment-1"})
+        (self.root / "none.jsonl").write_text("")
+        at = dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc)
+        ask = lambda: mailbus.request_reply(folder, "Please reply yourself.", thread=url, at=at, smtp_send=lambda c, m: None, cfg=make_cfg())
+        with patch.object(mailbus.ledger, "events_path", return_value=self.root / "none.jsonl"):
+            self.assertTrue(ask()["sent"])
+            self.assertEqual(ask().get("already_asked"), "R1")
+
+    def test_what_the_owner_means_with_a_command_word_or_with_chinese(self):
+        def request(name, kind):
+            return {"short_id": name, "kind": kind, "status": "pending", "message_id": f"<{name.lower()}@ex>"}
+        active = {"P1": request("P1", "hitl_pr"), "R2": request("R2", "hitl_reply"), "R5": request("R5", "hitl_reply")}
+        for to, text, name, verb in (
+                ("P1", "SKIP P1, not needed anymore.", "P1", "SKIP"), ("P1", "SKIP, not needed anymore, thanks", "P1", "SKIP"),
+                ("P1", "#P1 SKIP not needed", "P1", "SKIP"), ("", "SKIP R2 not now", "R2", "SKIP"), ("P1", "DROP #R2 because", "R2", "DROP"),
+                ("P1", "SKIP not needed anymore for now", "P1", "UNCLEAR"), ("P1", "Drop the flag.", "P1", "UNCLEAR"), ("R5", "Drop R2 support", "R5", "UNCLEAR"),
+                ("P1", "跳过这个", "P1", "UNCLEAR"), ("R5", "不用回了", "R5", "UNCLEAR"), ("P1", "#P1 修复空值", "P1", "PROSE"),
+                ("P1", "#P1 Drop the flag.", "P1", "PROSE"), ("P1", "Skip the workaround and fix the cause", "P1", "PROSE"),
+                ("R5", "Drop R2 support from the build matrix", "R5", "PROSE"), ("P1", "Shows `标签` in the list.", "P1", "PROSE")):
+            with self.subTest(text=text, to=to):
+                status, value = mailbus.resolve_target(f"<{to.lower()}@ex>" if to else "", text, active)
+                self.assertEqual((status, value[0]["short_id"], value[2]), ("matched", name, verb))
+
+    def test_an_unclear_answer_does_nothing_and_asks_the_owner(self):
+        folder = self.root / "item-unclear"
+        folder.mkdir()
+        (folder / "item.json").write_text(json.dumps({"repo": "o/r", "status": "ready"}))
+        entry = {"short_id": "P1", "kind": "hitl_pr", "item_dir": str(folder), "expected_head_sha": "abc"}
+        out = mailbus._default_apply_action(entry, "UNCLEAR", "Drop the flag.", "<u@ex>")
+        self.assertEqual((out["ok"], out["status"]), (False, "unclear"))
+        self.assertIn("SKIP #P1", out["reply"])
+        self.assertEqual(json.loads((folder / "item.json").read_text())["status"], "ready")
+
+    def test_a_sentence_that_starts_like_a_command_is_the_owners_answer(self):
+        request = {"short_id": "R1", "kind": "hitl_reply", "status": "pending", "message_id": "<r1@ex>", "thread": "https://github.com/o/r/issues/7"}
+        pending = {"R1": request}
+        for text in ("Skip the workaround and fix the root cause.", "Approve the direction, but here is my concern.",
+                     "Pause and think about the tradeoff first.", "Drop support for Node 18\n\nIt reached its end of life."):
+            with self.subTest(text=text):
+                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending), ("matched", (request, text, "PROSE")))
+                self.assertEqual(mailbus.resolve_target(None, "#R1 " + text, pending)[1][2], "PROSE")
+        # Too short to tell: nothing is posted and nothing is parked until the owner says which it is.
+        for text in ("Drop the flag.", "Skip it", "Approve the fix.", "Pause the timer."):
+            with self.subTest(text=text):
+                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending)[1][1:], (text, "UNCLEAR"))
+                self.assertEqual(mailbus.resolve_target("<r1@ex>", "#R1 " + text, pending)[1][1:], (text, "PROSE"), "named first, it is the answer")
+        self.assertEqual(mailbus.resolve_target("<r1@ex>", "SKIP 这个不用回了", pending)[1][2], "UNCLEAR")
+        self.assertEqual(mailbus.resolve_target("<r1@ex>", "#R1 SKIP 这个不用回了", pending)[1][1:], ("这个不用回了", "SKIP"))
+        self.assertEqual(mailbus.resolve_target("<r1@ex>", "Drop R2 support, please.", pending)[1][2], "UNCLEAR", "R2 is no request here")
+        for text in ("SKIP", "skip.", "SKIP #R1", "#R1 skip", "SKIP\n\nSent from my new phone today"):
+            with self.subTest(text=text):
+                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending)[1][2], "SKIP")
+        self.assertEqual(mailbus.resolve_target("<r1@ex>", "PAUSE", pending)[0], "global")
+        self.assertEqual(mailbus.resolve_target(None, "PAUSE until I am back on Monday", pending)[0], "global")
+        # A new mail that names no request never goes public in somebody's issue.
+        self.assertEqual(mailbus.resolve_target(None, "This was meant for another thread.", pending), ("ambiguous", ["R1"]))
+
+    def test_an_owner_reply_survives_a_github_outage(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 0, "R": 1, "W": 0}, "items": {
+            "R1": {"short_id": "R1", "kind": "hitl_reply", "status": "pending", "message_id": "<r1@ex>", "thread": "https://github.com/o/r/issues/7"}}}))
+        mail, sent, outcomes = make_inbound(message_id="<m@ex>", body="#R1 My answer."), [], []
+        def tick():
+            return mailbus.poll_and_apply(at=dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc), cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", mail)],
+                                          smtp_send=lambda c, m: sent.append(m), apply_action=lambda *a: outcomes.pop(0))["processed"]
+        down = {"ok": False, "status": "reply_failed", "retry": True, "reply": "failed"}
+        outcomes += [down, {"ok": True, "status": "replied", "reply": "posted"}]
+        tick()
+        self.assertEqual(sent, [], "the next tick tries again before the owner hears of it")
+        self.assertEqual(tick()[0]["status"], "replied")
+        self.assertEqual((tick(), len(sent)), ([], 1))
+        (self.state / "mail-processed.jsonl").unlink(missing_ok=True)
 
     def test_reply_to_a_submitted_or_removed_item_does_not_ship(self):
         item_dir = self.root / "item-done"
@@ -538,7 +668,7 @@ class MailbusTests(unittest.TestCase):
         again = mailbus.reconcile_submitted(at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
         self.assertEqual((again["submitted"], again["closed"], len(sent)), ([], [], 1))
 
-    def test_gate_accepts_owner_prose_for_this_head_on_email_hitl_lanes_only(self):
+    def test_gate_accepts_owner_prose_for_this_head(self):
         from factory.core import gate
 
         lane = {"depth": [{"repo": "webpro-nl/knip", "state": "active", "reason": "Core pool", "since": "2026-12-15",
@@ -564,7 +694,7 @@ class MailbusTests(unittest.TestCase):
             (item_dir / "owner-prose.md").write_text("Owner text.\n", encoding="utf-8")
         fake_item.head_sha.return_value = "deadbeef1234"
         with patch.object(lanes, "read_json", return_value={"depth": [], "explore": []}):
-            self.assertEqual(gate.owner_typed(fake_item), "")
+            self.assertIn("#P2", gate.owner_typed(fake_item), "submit posts it on every lane")
 
 
 if __name__ == "__main__":

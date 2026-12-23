@@ -53,13 +53,20 @@ def clock(meta, end, answered):
             for ref in (meta.get("tracking_issue"), meta.get("proposal_url"))]  # early items saved only the issue number
     threads = [radar.thread_key(url) for url in urls]
     replies = [at for thread in threads if thread for at in answered.get(thread, []) if start < at <= end]
-    # The first answer, though it may only be a question: a later "any news?" must not restart the clock.
-    return (min(replies), "go-ahead") if replies else (start, basis)
+    if not replies:
+        return start, basis
+    decision = meta.get("answer") or {}
+    if decision.get("decision") == "build":
+        # After a question and an answer or two, the clock starts at the answer we decided to build on.
+        replies = [max([when for when in replies if when <= parse_iso(decision["at"])] or replies)]
+    # Otherwise the first answer, though it may only be a question: a later "any news?" must not restart the clock.
+    return min(replies), "go-ahead"
 
 
 def pull_requests(since, at):
     """Every PR opened since `since` and every started item that is past its two hours without one."""
     answered, done, late = go_aheads(), [], []
+    unsettled = {entry["item"] for entries in plan.proposals().values() for entry in plan.undecided(entries)}
     submitted = {row["url"]: row for row in ledger.load()}
     limit = radar.PR_WITHIN.total_seconds() / 3600
     for path in sorted(path_from_config("runs_dir").glob("*/*/item.json")):
@@ -76,7 +83,8 @@ def pull_requests(since, at):
         entry["owner_text"] = lanes.prose_mode(meta["repo"]) == "email-hitl"
         if row:
             done.append({**entry, "pr": row["url"]})
-        elif meta.get("status") not in plan.INACTIVE and not plan._proposal_posted(Item(path.parent)) and entry["hours"] > limit:
+        elif entry["hours"] > limit and (plan.rel(path.parent) in unsettled or (
+                meta.get("status") not in plan.INACTIVE and not plan._proposal_posted(Item(path.parent)))):
             late.append(entry)
     return done, late
 
@@ -155,7 +163,7 @@ def messages(since, at, directory):
             found.append({"pr": row["url"], "name": name, "at": wait["at"], "asked": bool(wait.get("asked")),
                           "pickup_minutes": round(_hours(said, began) * 60) if began else None,
                           "answer_hours": _hours(said, answer or at), "answered": answer is not None,
-                          "owner_text": lanes.prose_mode(row["repo"]) == "email-hitl"})
+                          "owner_text": lanes.prose_mode(row["repo"]) == "email-hitl", "over": row.get("status") in ledger.DONE})
     return found
 
 
@@ -237,11 +245,11 @@ def report(since=None, at=None, directory=None):
     pr_limit, answer_limit = (limit.total_seconds() / 3600 for limit in (radar.PR_WITHIN, radar.ANSWER_WITHIN))
     pickup_limit = radar.PICKUP_WITHIN.total_seconds() / 60
     counted = [entry for entry in waits if not entry["owner_text"]]
-    notes = [entry for entry in counted if not entry["answered"] and not entry["asked"]]
+    notes = [entry for entry in counted if not entry["answered"] and not entry["asked"] and not entry["over"]]
     settled = [entry for entry in counted if entry["answered"] or (entry["asked"] and entry["answer_hours"] > answer_limit)]
     noticed = [entry for entry in counted if entry["pickup_minutes"] is not None or entry["answer_hours"] * 60 > pickup_limit]
     # Threads still waiting: the worst pickup so far, naming the threads, and the time a message never picked up has waited.
-    waiting = [entry for entry in counted if not entry["answered"]]
+    waiting = [entry for entry in counted if not entry["answered"] and not entry["over"]]
     waited_minutes = lambda entry: round(entry["answer_hours"] * 60)
     elapsed = lambda entry: entry["pickup_minutes"] if entry["pickup_minutes"] is not None else waited_minutes(entry)
     worst = max((elapsed(entry) for entry in waiting), default=None)

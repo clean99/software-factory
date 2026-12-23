@@ -300,7 +300,10 @@ def run(repo, num, keywords=(), target="issue"):
     if issue["state"] != "open":
         skip.append(f"issue is {issue['state']} ({issue.get('state_reason')})")
     others = [a for a in assignees if a.lower() != me]
-    if others:
+    if others and len(others) < len(assignees):
+        # cerberus #2828, 2026-12-15: the maintainer assigned both of us and left one part to us; we called it taken and never delivered.
+        plus.append(f"assigned to us together with {', '.join(others)}: read the thread for the part that is ours")
+    elif others:
         skip.append(f"assigned to {', '.join(repr(a) for a in others)} ({issue['html_url']})")
     for l in labels:
         if STOP_LABEL.search(l):
@@ -404,9 +407,9 @@ def run(repo, num, keywords=(), target="issue"):
 
 
 def standing(repo, result):
-    """Why the repository itself is closed to a new PR from us (2026-11-30), whatever the issue says: it has not
-    merged an outside contributor's PR within merge_recency_days, or the first-contact cap or the
-    repository's window of unanswered PRs is reached.
+    """Why the repository itself is closed to a new PR from us (2026-11-30): it has not merged an outside contributor's PR
+    within merge_recency_days, or, for a change without an issue, the first-contact cap or the repository's window of
+    unanswered PRs is reached. An issue is never held by how many PRs of ours are open (owner, 2026-12-23).
 
     The merge-recency record is stored in the result. The cli applies this to a candidate before any work starts;
     run itself stays free of it, because the gate and the post-push collision check also call run for PRs that are
@@ -417,7 +420,7 @@ def standing(repo, result):
     record = health.merge_recency(repo)
     result["merge_recency"] = record
     return [reason for reason in (plan.idle_reason(repo, rows, record), plan.min_stars_reason(repo, rows, record),
-                               plan.first_contact(rows) or plan.window_full(rows)) if reason]
+                               plan.no_room({"issue": result.get("issue")}, rows)) if reason]
 
 
 OLD_LINES = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)

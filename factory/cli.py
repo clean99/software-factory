@@ -1,13 +1,14 @@
 """Command-line entry points for contribution preparation, review and release."""
 import argparse
 import datetime as dt
+import functools
 import json
 import re
 import shutil
 import sys
 
 from factory.core import clones
-from factory.util import CONFIG, ROOT, CommandError, Item, clone_dir, gh_json, git, iso, path_from_config, read_json, normalize_ref, run, split_ref, write_json
+from factory.util import CONFIG, ROOT, CommandError, Item, clone_dir, gh_json, git, iso, parse_iso, path_from_config, read_json, normalize_ref, run, split_ref, write_json
 
 
 def emit(data):
@@ -192,7 +193,7 @@ def cmd_new(a):
     templates = ROOT / "lines" / "oss" / "templates"
     for t in templates.glob("*.md"):
         destination = item_dir / t.name
-        if t.name == "review.md" or (t.name in ("design.md", "proposal.md") and a.kind != "large"):
+        if t.name in ("review.md", "issue.md") or (t.name in ("design.md", "proposal.md") and a.kind != "large"):
             continue
         if not destination.exists():
             shutil.copy(t, destination)
@@ -290,27 +291,91 @@ def cmd_strip_image(a):
     return 0
 
 
+def owner_typed(item, name):
+    """Whether this file holds a reply the owner sent by mail: named after a request of this item, with the words that
+    the mailbus received for it."""
+    from factory.core import mailbus
+
+    request = re.fullmatch(r"owner-reply-(r\d+)\.md", name)
+    return bool(request) and item.file(name).is_file() and mailbus.received(request[1].upper(), item.dir, item.file(name).read_text())
+
+
+def fit_to_post(item, kind, path):
+    """Refuse text that is too long, misses the reproduction or the idea of the fix, or labels itself as made by AI
+    (owner, 2026-12-23). What the owner typed goes out as it is."""
+    from factory.core.slop import disclosure_demanded, text_findings
+
+    if owner_typed(item, path.name):
+        return
+    found = text_findings(kind, path.name, path.read_text(), demanded=kind == "issue" and disclosure_demanded(item, "issue"))
+    if found:
+        raise SystemExit("\n".join(found))
+
+
+def owner_words_only(item, name):
+    """Refuse agent-written text where people want a person's own words: on an email-hitl lane, or in a thread where a
+    maintainer said so."""
+    from factory.oss import followup, lanes
+
+    if owner_typed(item, name):
+        return
+    meta = item.meta
+    asked = followup.person_asked([meta.get("pr_url"), meta.get("tracking_issue"), *followup.posted_urls(meta)])
+    if not asked and lanes.prose_mode(meta["repo"]) != "email-hitl":
+        return
+    why = f"{asked['by']} asked for a person in {asked['url']}" if asked else f"the lane of {meta['repo']} is email-hitl"
+    raise SystemExit(f"{name} not accepted: {why}, so nothing written by an agent is posted there. Ask the owner with bin/factory mail "
+                     f"request-reply --item {item.dir} --thread <issue URL>, or --quote '<their words>' for a pull request (docs/repairs.md)")
+
+
 def cmd_approve_proposal(a):
     item = Item(a.item)
     proposal = item.file(a.file)
     if not proposal.exists():
         raise SystemExit(f"{a.file} missing")
+    owner_words_only(item, a.file)
+    fit_to_post(item, {"proposal.md": "proposal", "issue.md": "issue"}.get(a.file, "reply"), proposal)
     write_json(item.file(f"approval-{proposal.stem}.json"), {"at": iso(), "sha256": _sha(proposal), "by": "user", "note": a.note})
     print(f"approved {a.file} for {item.dir.name}")
 
 
+def asks_first(item):
+    return (read_json(item.file("value-review.json"), {}) or {}).get("verdict") == "propose"
+
+
+def new_question(item):
+    """Why this repository gets no new question from us now; None when its proposal window has room."""
+    from factory.oss import plan
+
+    return plan.question_held(item.meta["repo"])
+
+
+def one_question_at_a_time(command):
+    """Two sessions must not both find room in the window of a repository and both ask."""
+    @functools.wraps(command)
+    def locked(a):
+        from factory.core import leases
+
+        with leases.publication("questions-" + Item(a.item).meta["repo"]):
+            return command(a)
+    return locked
+
+
+@one_question_at_a_time
 def cmd_open_issue(a):
     from factory.core import prereview
     item = Item(a.item)
     meta, draft = item.meta, item.file(a.file)
-    from factory.oss import plan
-    rows = plan.repo_rows(meta["repo"])
-    held = prereview.block_reason(item, "open-issue", text_file=draft) or plan.first_contact(rows) or plan.window_full(rows)
+    owner_words_only(item, draft.name)
+    held = prereview.block_reason(item, "open-issue", text_file=draft)
+    if not held and not meta.get("tracking_issue"):
+        held = new_question(item)
     if held:
         raise SystemExit(held)
     approval = read_json(item.file(f"approval-{draft.stem}.json"))
     if not approval or approval["sha256"] != _sha(draft):
         raise SystemExit(f"{a.file} not approved in its current form; run approve-proposal --file {a.file}")
+    fit_to_post(item, "issue", draft)
     text = draft.read_text().strip()
     fails, soft = publication_findings(item, draft.name, text)
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
@@ -347,7 +412,9 @@ def cmd_open_issue(a):
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
             f.write(body + "\n")
         url = run(["gh", "issue", "create", "-R", meta["repo"], "--title", title, "--body-file", f.name]).stdout.strip().splitlines()[-1]
-    meta.update(tracking_issue=url, tracking_issue_at=iso(), status="awaiting-maintainer")
+    if url != meta.get("tracking_issue"):
+        meta.update(tracking_issue=url, tracking_issue_at=iso())
+    meta.update(status="awaiting-maintainer", issue_asks=a.before_fix or asks_first(item))
     if not meta.get("issue"):
         meta.update(issue=int(url.rstrip("/").rsplit("/", 1)[1]), target="issue", precondition_met=url)
     pr = item.file("pr.md")
@@ -358,16 +425,23 @@ def cmd_open_issue(a):
     print(url)
 
 
+@one_question_at_a_time
 def cmd_propose(a):
     from factory.core import prereview
     item = Item(a.item)
     meta, proposal = item.meta, item.file(a.file)
+    owner_words_only(item, proposal.name)
     held = prereview.block_reason(item, "propose", text_file=proposal)
+    # Whatever the file is called, our first words in a thread are a question to its maintainers.
+    first = not (meta.get("proposal_url") or meta.get("tracking_issue") or meta.get("issue_comments"))
+    if not held and first:
+        held = new_question(item)
     if held:
         raise SystemExit(held)
     approval = read_json(item.file(f"approval-{proposal.stem}.json"))
     if not approval or approval["sha256"] != _sha(proposal):
         raise SystemExit("proposal not approved in its current form; show it to the user and run approve-proposal")
+    fit_to_post(item, "proposal" if proposal.name == "proposal.md" else "reply", proposal)
     fails, soft = publication_findings(item, "proposal.md", proposal.read_text())
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
         raise SystemExit("proposal fails hygiene: " + "; ".join(fails + soft))
@@ -398,12 +472,61 @@ def cmd_propose(a):
             url = mine[0]["html_url"]
         else:
             url = run(["gh", "issue", "comment", str(issue), "-R", meta["repo"], "--body-file", str(proposal)]).stdout.strip()
-    if proposal.name == "proposal.md":
-        meta.update(proposal_url=url, status="awaiting-maintainer")
+    if first or proposal.name == "proposal.md" and not meta.get("tracking_issue"):
+        # The time of the first question stays: answers count from there, and a reworded one must not erase them.
+        meta.update(proposal_url=url, proposal_at=meta.get("proposal_at") or iso(), status="awaiting-maintainer")
     else:
         meta.setdefault("issue_comments", []).append({"file": proposal.name, "url": url, "at": iso()})
     item.save()
     print(url)
+
+
+def cmd_answered(a):
+    """Record what follows from a maintainer's answer to our question. Until then the answer stays a pending action."""
+    from factory.oss import plan, questions, radar
+
+    item = Item(a.item)
+    meta, note = item.meta, " ".join(a.note.split())
+    asked = plan.proposal(item.dir, meta, plan.maintainer_replies())
+    if not asked or not asked["answers"]:
+        raise SystemExit("no saved maintainer answer to a question of this item; run bin/factory next --refresh first")
+    if asked["ended"] or asked["pr"]:
+        raise SystemExit(f"the item is already {meta['status']}" + (f" with {meta['pr_url']}" if meta.get("pr_url") else ""))
+    if len(note) < 20:
+        raise SystemExit("--note quotes what the maintainer wants, or why nothing is built")
+    issue = asked["url"].split("#", 1)[0]
+    if a.decision == "clarify":
+        ours = [parse_iso(comment["at"]) for comment in meta.get("issue_comments", []) if comment.get("at")]
+        if not ours or max(ours) < asked["answers"][-1]:
+            raise SystemExit("clarify means that we asked back: post the question first (approve-proposal and propose --file)")
+        meta.update(status="awaiting-maintainer", issue_asks=asked["own"])
+    elif a.decision == "drop":
+        meta.update(status="dropped", dropped_at=iso(), dropped_reason=note)
+    else:
+        value = item.file("value-review.json")
+        if (read_json(value, {}) or {}).get("verdict") == "propose":
+            value.rename(item.file(f"value-review-propose-{dt.date.today():%Y%m%d}.json"))
+        meta["status"] = "preparing"
+    if meta["status"] != "dropped":
+        for field in ("parked_at", "parked_reason", "blocked_reason", "reopen_when", "waits_for"):
+            meta.pop(field, None)
+    changed = questions.settle(issue, a.decision) if asked["own"] else None
+    for field in ("unanswered_at", "unanswered_since"):
+        meta.pop(field, None)
+    meta["answer"] = {"decision": a.decision, "at": iso(), "url": issue, "note": note}
+    item.save()
+    if a.decision == "build":
+        repo, number = split_ref(issue)
+        title = (read_json(item.file("qualify.json"), {}) or {}).get("title") or meta["slug"]
+        radar.go_ahead(repo, number, issue, title, "a maintainer agreed: " + note)
+    emit({"item": str(item.dir), "status": meta["status"], "answer": meta["answer"], **({"our_issue": changed} if changed else {})})
+
+
+def cmd_close_unanswered(a):
+    """Close the questions and issues of ours that nobody answered in time; the radar does it every hour."""
+    from factory.oss import questions
+
+    emit(questions.close_lapsed(dry_run=a.dry_run))
 
 
 def cmd_approve_reply(a):
@@ -411,6 +534,8 @@ def cmd_approve_reply(a):
     reply = item.file(a.file)
     if not reply.exists():
         raise SystemExit(f"{reply} missing")
+    owner_words_only(item, reply.name)
+    fit_to_post(item, "reply", reply)
     write_json(item.file(f"approval-{reply.stem}.json"), {"at": iso(), "sha256": _sha(reply), "by": "user", "note": a.note})
     print(f"approved {reply.name} for {item.dir.name}")
 
@@ -428,6 +553,9 @@ def cmd_reply(a):
     approval = read_json(item.file(f"approval-{reply.stem}.json"))
     if not approval or approval["sha256"] != _sha(reply):
         raise SystemExit(f"{reply.name} not approved in its current form; show it to the user and run approve-reply")
+    # Checked again here: the approval may be older than the maintainer's wish for a person or than the text rules.
+    owner_words_only(item, reply.name)
+    fit_to_post(item, "reply", reply)
     withdrawn = [r for r in meta.get("replies", []) if r.get("withdrawn_at")
                  and (r.get("file") == reply.name or r.get("sha256") == _sha(reply))]
     if withdrawn:
@@ -607,6 +735,8 @@ def cmd_thread_reply(a):
     if held:
         raise SystemExit(held)
     name, text = thread_reply.approved_text(item, a.file)
+    owner_words_only(item, name)
+    fit_to_post(item, "reply", item.file(name))
     fails, soft = publication_findings(item, name, text)
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
         raise SystemExit(f"{name} fails hygiene: " + "; ".join(fails + soft))
@@ -749,6 +879,19 @@ def main(argv=None):
     s.add_argument("--file", default="proposal.md")
     s.add_argument("--note", required=True)
     s.set_defaults(fn=cmd_approve_proposal)
+
+    s = sub.add_parser("answered", help="record what follows from a maintainer's answer to our question: build it, ask back, or drop it")
+    s.add_argument("item")
+    choice = s.add_mutually_exclusive_group(required=True)
+    for name, text in (("build", "they agree or say how: a PR is due in two hours"), ("clarify", "we asked back in the thread and wait again"),
+                       ("drop", "nothing of ours follows")):
+        choice.add_argument(f"--{name}", dest="decision", action="store_const", const=name, help=text)
+    s.add_argument("--note", required=True, help="the maintainer's words that decide it, or why nothing is built")
+    s.set_defaults(fn=cmd_answered)
+
+    s = sub.add_parser("close-unanswered", help="close our questions and issues that nobody answered in time; the radar does it every hour")
+    s.add_argument("--dry-run", action="store_true", help="only list them")
+    s.set_defaults(fn=cmd_close_unanswered)
 
     s = sub.add_parser("propose", help="post the approved proposal.md (or --file) as an issue or discussion comment (idempotent)")
     s.add_argument("item")

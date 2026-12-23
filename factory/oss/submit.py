@@ -17,7 +17,7 @@ import time
 from factory.core import clone_heal, gate, leases, ledger, privacy_git, publication, published
 from factory.core.repos import canonical
 from factory.core.slop import parse_pr_md
-from factory.oss import disclosure, health, lanes, plan, qualify
+from factory.oss import disclosure, followup, health, lanes, plan, qualify
 from factory.util import CONFIG, CommandError, gh_json, git, iso, now, parse_iso, read_json, run as sh, write_json
 
 CREATED_AT_READS = 3
@@ -59,15 +59,16 @@ def unresponsive(repo):
     return plan.unresponsive([r for r in ledger.load() if (canonical(r.get("repo")) or "").lower() == key])
 
 
-def standing(repo):
+def standing(repo, item=None):
     """Why a new PR must not be opened in this repository now (2026-11-30); None when it may.
 
-    The first-contact cap and the per-repository window are read from the ledger. The merge-recency record is read from
-    GitHub once and then reused from the repository record while it is fresh. A record that cannot be read refuses, since nothing is known."""
+    The first-contact cap and the per-repository window are read from the ledger; they never hold the PR that answers an
+    issue (owner, 2026-12-23). The merge-recency record is read from GitHub once and then reused from the repository
+    record while it is fresh. A record that cannot be read refuses, since nothing is known."""
     rows = plan.repo_rows(repo)
-    capped = plan.first_contact(rows) or plan.window_full(rows)
-    if capped:
-        return capped
+    held = plan.no_room(item.meta if item else {}, rows)
+    if held:
+        return held
     try:
         record = health.merge_recency(repo)
     except (CommandError, KeyError, TypeError, ValueError) as error:
@@ -107,6 +108,15 @@ def email_hitl_block(repo, item=None):
             "request-pr), never from pr.md alone. Leave the item built and continue other work")
 
 
+def person_block(item):
+    """Why the PR waits for the owner's own text although the lane is open: a maintainer asked for a person in the item's thread."""
+    asked = followup.person_asked([item.meta.get("tracking_issue"), *followup.posted_urls(item.meta)])
+    if not asked or owner_prose(item):
+        return None
+    return (f"{asked['by']} asked for a person in {asked['url']}; the PR text must be the owner's own (bin/factory mail request-pr), "
+            "and the lane belongs on prose_mode email-hitl")
+
+
 def preconditions(item):
     """The read-only refusals that need neither the gate nor an issue number; the reason, or None when they pass.
 
@@ -117,7 +127,7 @@ def preconditions(item):
         return "the feedback scope handles existing PRs only and never opens a new PR; the contribution run ships this item"
     from factory.core import prereview
 
-    held = email_hitl_block(item.meta["repo"], item)
+    held = email_hitl_block(item.meta["repo"], item) or person_block(item)
     if held:
         return held
     pr_path = item.file("pr.md") if hasattr(item, "file") else None
@@ -134,7 +144,7 @@ def preconditions(item):
     stopped = unresponsive(item.meta["repo"])
     if stopped:
         return "maintainers have not responded to our work here: " + "; ".join(stopped)
-    refused = standing(item.meta["repo"])
+    refused = standing(item.meta["repo"], item)
     if refused:
         return refused
     stacked_on = item.meta.get("stacked_on")
@@ -358,11 +368,10 @@ def _run(item, dry_run=False, draft=False):
         return {"ok": False, "reason": reason}
 
     title, body = parse_pr_md(text.decode("utf-8"))
-    if lanes.prose_mode(repo) == "email-hitl":
-        typed = owner_prose(item)
-        if not typed:
-            return {"ok": False, "reason": email_hitl_block(repo, item)}
-        body = typed
+    typed = owner_prose(item)
+    if not typed and lanes.prose_mode(repo) == "email-hitl":
+        return {"ok": False, "reason": email_hitl_block(repo, item)}
+    body = typed or body
     try:
         body = disclosure.new_pr_body(body, read_json(item.file("policy.json")) or {},
                                       provenance=read_json(item.file("provenance.json"), []))

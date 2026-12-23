@@ -12,7 +12,7 @@ import uuid
 from factory.core import ledger
 from factory.oss import check_runs, pr_signals
 from factory.oss.qualify import CORE
-from factory.util import CONFIG, GH_READ_TIMEOUT, GITHUB_URL, gh_json, gh_paginate, iso, now, parse_iso
+from factory.util import CONFIG, GH_READ_TIMEOUT, GITHUB_URL, gh_json, gh_paginate, iso, now, parse_iso, read_json, write_json
 
 FIELDS = ("state,mergedAt,mergedBy,closedAt,reviewDecision,statusCheckRollup,commits,updatedAt,mergeable,isDraft,baseRefName,"
           "headRefOid,headRepositoryOwner,headRepository,headRefName")
@@ -441,6 +441,51 @@ WAITING = {"awaiting-maintainer", "issue-only", "ready", "preparing"}
 SETTLED = {"dropped", "closed", "abandoned", "merged"}
 
 
+# People who say they want to hear from a person, or that the AI-written work itself is the burden.
+AI = r"(AI|LLMs?|agents?|bots?|claude|codex|copilot|chatgpt)"
+PERSON_WANTED = re.compile(
+    r"\byour own words\b|\b(wr[io]te|written|writing|type|answer|reply|respond|explain|say)( \w+){0,4} (yourself|personally|by hand)\b"
+    r"|\b(prefer|want|like|need|expect|get|appreciate)( \w+){0,3} (a|an actual|a real) (human|person)\b"
+    r"|\bhuman[- ](answer|reply|response|words|written)\b|\b(written|made|sent) by (an? |actual |real )*(humans?|people|person)\b"
+    r"|\b(have|let) (the|a|an actual|a real) (author|human|person)( \w+)? (answer|reply|respond|write)\b"
+    rf"|\b(don'?t|do not|never|stop|avoid|without|no more)( (please|just|ever|simply))?( (use|using|let|letting|have|having))?( an?| your| any)? {AI}"
+    r" (((to|for) )?(writ|generat|draft|creat|produc|repl|answer|comment|respond|describ|explain)\w*"
+    r"|(for|in|on) (this|the|your|our|these|any|all)( \w+)? (PRs?|pull requests?|issues?|descriptions?|comments?|repl(y|ies)|messages?|contributions?))\b"
+    rf"|\b(talk|speak|chat|discuss)(ing)? (to|with) (an? )?(real |actual )?(human|person|{AI})\b|\bAI[- ](slop|spam)\b", re.I)
+# Words about AI-written work are a complaint, unless the sentence is about the statement or the form that the rules want.
+AI_WORK = re.compile(
+    rf"\byour (own )?{AI}\b|\bAI[- ](PRs?|pull requests?|comments?|repl(y|ies))\b|\b(AI|LLM|agent|machine)[- ](generated|written)\b"
+    rf"|\b(written|generated|drafted|produced|made) (by|with) (an? |the )?{AI}\b", re.I)
+ROUTINE = re.compile(r"\bdisclos\w*|\bcheck ?box|\btemplate\b|\bAI (usage|policy|section|statement)\b", re.I)
+
+
+def person_wanted(text):
+    """Whether this message asks for a person's own words or objects to AI-written ones; quoted lines are somebody else's."""
+    said = re.sub(r"(?m)^\s*>.*$", "", str(text or ""))
+    return any(PERSON_WANTED.search(sentence) or AI_WORK.search(sentence) and not ROUTINE.search(sentence)
+               for sentence in re.split(r"(?<=[.!?])\s+|\n+", said))
+
+
+def asks_for_person(event):
+    """Whether this saved event is a maintainer's message that wants a person. An inline thread is read whole: its newest
+    comment may be only a ping."""
+    said = event.get("detail") if isinstance(event.get("detail"), dict) else {}
+    return (str(event.get("kind")).startswith(("maintainer-", "proposal-maintainer-", "issue-confirmed"))
+            and (person_wanted(said.get("body")) or person_wanted(said.get("thread_body"))))
+
+
+def person_asked(urls):
+    """The newest saved message in these threads in which a maintainer asked for a person, or None."""
+    wanted, found = {str(url).split("#", 1)[0].lower() for url in urls if url}, None
+    for line in ledger.event_lines(ledger.events_path()):
+        if '"maintainer-' in line or '"proposal-maintainer-reply"' in line or '"issue-confirmed"' in line:
+            entry = json.loads(line)
+            said = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
+            if str(entry.get("url")).lower() in wanted and asks_for_person(entry):
+                found = {"url": entry["url"], "by": said.get("author_login") or "a maintainer", "body": said.get("body") or ""}
+    return found
+
+
 def posted_urls(item):
     """The proposal and later comment URLs the item records as posted by us."""
     later = item.get("issue_comments")
@@ -526,9 +571,34 @@ def issue_read(row, **detail):
     event(row, "issue-read", uuid.uuid4().hex, {"text": "issue read successfully", **detail})
 
 
+def wake(path, at):
+    """A maintainer answered a question that we closed for want of a reply: the item waits for our decision again. An answer
+    from the minutes before the close counts too. An item that was dropped for another reason later stays dropped."""
+    item = read_json(path, {}) or {}
+    since = item.get("unanswered_since")
+    if item.get("status") != "dropped" or item.get("dropped_at") != item.get("unanswered_at") or not since or parse_iso(at) <= parse_iso(since):
+        return
+    for field in ("question_ended_at", "dropped_at", "dropped_reason"):
+        item.pop(field, None)
+    write_json(path, {**item, "status": "awaiting-maintainer", "updated_at": iso()})
+
+
+def closed_by_us(path, closed):
+    """Whether this close of our own issue is the one that ended an unanswered question (questions.py)."""
+    who = (closed.get("actor") or {}).get("login") or ""
+    return who.lower() == CONFIG["github_user"].lower() and bool((read_json(path, {}) or {}).get("unanswered_at"))
+
+
+def reopened(path, events, me):
+    """Somebody reopened our issue after we had closed it for want of an answer: that is their answer, with or without a word."""
+    ended = (read_json(path, {}) or {}).get("unanswered_at")
+    return [{**e, "body": "(reopened our issue)"} for e in events if ended and e.get("event") == "reopened" and e.get("created_at")
+            and parse_iso(e["created_at"]) > parse_iso(ended) and ((e.get("actor") or {}).get("login") or "").lower() != me]
+
+
 def own_issue(path, row, me, actions):
-    """Our own issue whose PR is not out yet: a maintainer reply means submit now, and another
-    contributor's PR or a close means the item is gone (L-055)."""
+    """Our own issue whose PR is not out yet: every maintainer reply is saved and waits for a decision, and another
+    contributor's PR or a close by somebody else means the item is gone (L-055)."""
     url, repo, issue = row["url"], row["repo"], row["number"]
     try:
         view = gh_json("issue", "view", url, "--json", "state,author", timeout=GH_READ_TIMEOUT) or {}
@@ -551,16 +621,23 @@ def own_issue(path, row, me, actions):
     mergers = repo_mergers(repo) or frozenset()
     replies = [e for e in events if e.get("event") == "commented" and response_kind(
         {"author": e.get("actor") or e.get("user"), "authorAssociation": e.get("author_association"), "body": e.get("body")}, mergers) == "maintainer"]
-    if view.get("state") == "CLOSED" or others:
+    replies = sorted([*replies, *reopened(path, events, me)], key=lambda e: str(e.get("created_at") or ""))
+    ours = max((str(e.get("created_at") or "") for e in events if e.get("event") == "commented"
+                and ((e.get("actor") or e.get("user") or {}).get("login") or "").lower() == me), default="")
+    closed = next((e for e in reversed(events) if e.get("event") == "closed"), {})
+    if view.get("state") == "CLOSED" and not closed_by_us(path, closed) or others:
         by = f" by PR {', '.join(f'#{n}' for n in others)}" if others else ""
         source = next((e.get("id") for e in reversed(events) if e.get("event") in {"closed", "cross-referenced"}), None)
         action(actions, row, f"ISSUE TAKEN {url}: {'closed' if view.get('state') == 'CLOSED' else 'referenced'}{by}; drop {path.parent.name} unless that PR is ours (L-055)",
                source=source, pull_requests=others)
-    elif replies:
-        who = ((replies[-1].get("actor") or replies[-1].get("user") or {}).get("login")) or "[deleted]"
-        action(actions, row, f"ISSUE CONFIRMED {url} by {who}: submit {path.parent.name} now, before someone else does (L-055)",
-               source=replies[-1].get("id"), body=replies[-1].get("body") or "")
-    issue_read(row, state=view.get("state"))
+    else:
+        for reply in replies:
+            who = ((reply.get("actor") or reply.get("user") or {}).get("login")) or "[deleted]"
+            action(actions, row, f"ISSUE CONFIRMED {url} by {who}: decide {path.parent.name} now, before someone else does (L-055)",
+                   source=reply.get("id"), body=reply.get("body") or "", author_login=who, created_at=reply.get("created_at"))
+        if replies and replies[-1].get("created_at"):
+            wake(path, replies[-1]["created_at"])
+    issue_read(row, state=view.get("state"), pending=[e.get("id") for e in replies if str(e.get("created_at") or "") > ours])
 
 
 def proposal_issue(path, row, posted, me, actions):
@@ -586,7 +663,7 @@ def proposal_issue(path, row, posted, me, actions):
     comments = [e for e in events if e.get("event") == "commented"]
     ours = sorted((c for c in comments if (author(c).get("login") or "").lower() == me or c.get("id") in posted), key=moment)
     closed = next((e for e in reversed(events) if e.get("event") in {"closed", "reopened"}), None)
-    closed = closed if closed and closed.get("event") == "closed" else None
+    closed = closed if closed and closed.get("event") == "closed" and not closed_by_us(path, closed) else None
     if not ours:
         # Without our comment there is no point to read replies from; the state is still a complete observation.
         issue_read(row, state="CLOSED" if closed else "OPEN", pending=[])
@@ -607,6 +684,8 @@ def proposal_issue(path, row, posted, me, actions):
         if response_kind(response, mergers or frozenset()) == "maintainer":
             action(actions, row, f"PROPOSAL REPLY {url} by {who}: a maintainer answered our proposal; read it and answer on {name}",
                    source=reply.get("id"), kind="proposal-maintainer-reply", **detail)
+            if reply.get("created_at"):
+                wake(path, reply["created_at"])
         else:
             action(actions, row, f"PROPOSAL COMMENT {url} by {who}: read it and decide whether {name} owes an answer",
                    source=reply.get("id"), kind="proposal-community-reply", **detail)
@@ -646,10 +725,12 @@ def observe_issues(watches, me, progress):
 
 def watched_issues(item):
     """Issues an item still waits on, as {(repo, number): posted comment ids or None}: its own issue until its PR is
-    pushed, and other people's issues where we posted a proposal or a later comment until the item settles."""
+    pushed, and other people's issues where we posted a proposal or a later comment until the item settles. A question we
+    closed because nobody answered stays watched: the answer may come late."""
     issue, repo, status = item.get("issue"), item.get("repo"), item.get("status")
-    watched = posted_comments(item) if status not in SETTLED else {}
-    if status in WAITING and isinstance(issue, int) and repo and not item.get("pushed_head") \
+    live = status not in SETTLED or bool(item.get("unanswered_at"))
+    watched = posted_comments(item) if live else {}
+    if (status in WAITING or live and item.get("tracking_issue")) and isinstance(issue, int) and repo and not item.get("pushed_head") \
             and (repo.lower(), issue) not in {(r.lower(), n) for r, n in watched}:
         watched = {(repo, issue): None, **watched}
     return watched
