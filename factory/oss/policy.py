@@ -11,7 +11,7 @@ import re
 from factory.oss import community, records
 from factory.util import CONFIG, ROOT, CommandError, gh_json, iso, parse_iso, read_json, write_json
 
-VERSION = 13
+VERSION = 14
 
 FILES = [
     "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst",
@@ -77,7 +77,7 @@ RULES = {
 }
 
 
-AI = r"(?:(?<![A-Za-z0-9])AI(?![A-Za-z0-9])|\bLLMs?\b|artificial intelligence|large language models?|ChatGPT|Copilot|Claude|Codex|Cursor|automated (?:agents?|contributions?|pull requests?)|autonomous (?:AI )?agents?)"
+AI = r"(?:(?<![A-Za-z0-9])AI(?![A-Za-z0-9])|\bLLMs?\b|artificial intelligence|large language models?|\b(?:ChatGPT|Copilot|Claude|Codex|Cursor)\b(?![-*])|automated (?:agents?|contributions?|pull requests?)|autonomous (?:AI )?agents?)"
 AI_BAN = re.compile(
     rf"\b(?:do not|don't|won't|will not|never|not)\s+(?:accept|allow|merge|review|submit|use)\b[^.\n]{{0,140}}{AI}"
     rf"|\b(?:do not|don't|never)\s+(?:open|send|create|file|raise)\s+(?:a\s+|any\s+)?(?:pull requests?|PRs?)\b[^.\n]{{0,140}}{AI}"
@@ -100,6 +100,8 @@ DISCLOSE = re.compile(
     r"|\b(?:last|final) line[^.]*\bmust\b", re.I)
 # Outside an AI section, only a clause that itself concerns AI use is a disclosure instruction.
 ABOUT_AI_USE = re.compile(rf"{AI}|\b(?:disclos|declar|indicat|mention|label|attribut)\w*|\b(?:assist|generat)\w*|co-authored|\b(?:trailer|footer)\b", re.I)
+# An inclusive qualifier ("including any code generated with AI") is conditional scope, not a claim that AI was used.
+INCLUSIVE_AI = re.compile(rf"\b(?:including|if any)\b[^.;\n]{{0,80}}{AI}", re.I)
 # A tool's name inside a link target or a dot-directory path (`.claude/skills/x.md`) names a file, not AI use.
 TOOL_PATH = re.compile(r"\]\([^)\s]*\)|(?<![\w/])(?:[\w.-]+/)*\.[\w-]+/[\w./-]*")
 # A file path or URL in a code span (`media/header_ai.png`) is not an AI term, and a rule cannot sit wholly inside one name (`ai-rejected`).
@@ -189,7 +191,9 @@ def automation_rules(texts):
             flat = " ".join(paragraph.split())
             if re.match(r"#{1,6} ", flat):
                 heading = flat
-            context = (heading + ": " if re.search(AI, FILE_NAME.sub(" ", heading), re.I) and heading != flat else "") + flat
+            # A parenthetical names the harnesses a skill serves, not the section's subject.
+            heading_subject = re.sub(r"\([^)]*\)", " ", FILE_NAME.sub(" ", heading))
+            context = (heading + ": " if re.search(AI, heading_subject, re.I) and heading != flat else "") + flat
             quote, source = f"{path}:{n}: {context}", f"{path}:{n}"
             if NO_AI_ATTRIBUTION.search(context):
                 flags.setdefault("no_ai_attribution", []).append(quote)
@@ -201,12 +205,13 @@ def automation_rules(texts):
             if not re.search(AI, TOOL_PATH.sub(" ", context), re.I):
                 continue
             if re.match(r"[-*] \[[ xX]\] ", flat):
-                formats.append({"kind": "checkbox", "text": flat, "source": source})
+                if re.search(AI, TOOL_PATH.sub(" ", INCLUSIVE_AI.sub(" ", flat)), re.I):
+                    formats.append({"kind": "checkbox", "text": flat, "source": source})
                 continue
             if "pull_request_template" in path.lower() and SECTION.fullmatch(flat):
                 formats.append({"kind": "section", "text": flat, "source": source})
                 continue
-            for clause in re.split(r";|(?<=[.!?])\s+", flat):
+            for clause in re.split(r";|(?<=[.!?])\s+", re.sub(r"([.!?])[*_]+(?=\s|$)", r"\1", flat)):
                 if not FORMAT.search(clause) or not DISCLOSE.search(clause.strip().replace("**", "")):
                     continue
                 if context == flat and not ABOUT_AI_USE.search(TOOL_PATH.sub(" ", clause)):

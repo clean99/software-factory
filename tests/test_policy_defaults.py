@@ -190,6 +190,30 @@ class CommunityDefaults(unittest.TestCase):
         })
         self.assertIn("ai_disclosure_format", flags)
 
+    def test_agent_guide_lines_and_responsibility_checkbox_are_not_disclosure_formats(self):
+        # TanStack/ai AGENTS.md, CLAUDE.md and PR template (2026-12-23).
+        rules = policy.automation_rules({
+            "AGENTS.md": "## Docs skill (mandatory for Claude, Grok, and Codex)\n\nLoad the `docs` skill.\n\n"
+                         "Use the Skill tool if this harness has one. If it does not, Read `.claude/skills/docs/SKILL.md`.\n\n"
+                         "## Documentation\n\n- **Use the latest model per provider**, sourced from each adapter's "
+                         "`model-meta.ts` (newest `gpt-*`, `claude-*`, …), in example code.\n",
+            "CLAUDE.md": "### E2E Testing (REQUIRED)\n\n"
+                         "**Every feature, bug fix, or behavior change MUST include E2E test coverage.** The E2E suite "
+                         "lives at `testing/e2e/` and uses Playwright + [aimock](https://example.com/CopilotKit/aimock) "
+                         "for deterministic LLM mocking.\n",
+            ".github/pull_request_template.md": "## ✅ Checklist\n\n"
+                                                "- [ ] I fully understand the code in this pull request, including any "
+                                                "code generated with AI assistance.\n"
+                                                "- [ ] I have followed the steps in the Contributing guide.\n",
+        })
+        self.assertEqual(rules, ({}, []))
+        for text in ("- [ ] I used AI assistance.", "- [ ] This PR includes AI-generated code",
+                     "- [ ] This PR does not contain AI-generated code.",
+                     "- [ ] I have personally reviewed all AI-generated code"):
+            with self.subTest(text=text):
+                _, formats = policy.automation_rules({".github/pull_request_template.md": text})
+                self.assertEqual(len(formats), 1, formats)
+
     def test_label_and_file_names_in_code_spans_are_not_an_ai_ban(self):
         flags, _ = policy.automation_rules({
             "CONTRIBUTING.md": "- `ai-rejected` — the change is not useful, or it does not fix the claimed bug."
