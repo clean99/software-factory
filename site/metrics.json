@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-23T21:38:37+00:00",
+  "generated_at": "2026-12-23T21:53:20+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-23T09:36:50+00:00",
@@ -345,18 +345,18 @@
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
       "group": "Review history",
-      "value": 49,
+      "value": 52,
       "unit": "count",
       "status": "tracked",
       "definition": "PRs with a self non-merge commit or force-push after submission and after the first non-self review. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 290,
+        "covered": 302,
         "total": 302
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "total_pushes": 65
+      "total_pushes": 75
     },
     "fixes_pushed_before_review": {
       "label": "Pre-review self-corrections (defect signal)",
@@ -367,7 +367,7 @@
       "definition": "PRs with a self non-merge commit or force-push after submission before any non-self review, including PRs not yet reviewed. Total updates counts distinct commits and force-push events, not network push batches or proven code defects.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 290,
+        "covered": 302,
         "total": 302
       },
       "reason": null,
@@ -377,19 +377,19 @@
     "review_fix_hours": {
       "label": "Review request to pushed fix",
       "group": "Review history",
-      "value": 3.095,
+      "value": 3.018,
       "unit": "hours",
       "status": "tracked",
       "definition": "Median hours from each non-self CHANGES_REQUESTED review to the next self non-merge commit or force-push. Comment-only reviews are too ambiguous to establish a fix request; requests without a subsequent fix are excluded.",
       "source": "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache",
       "coverage": {
-        "covered": 290,
+        "covered": 302,
         "total": 302
       },
       "reason": null,
       "note": "Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; force-push times are exact. Merge commits are excluded. GitHub cannot recover every removed commit or delayed push.",
-      "samples": 17,
-      "requests": 18
+      "samples": 19,
+      "requests": 19
     },
     "median_lead_hours": {
       "label": "Median candidate-to-PR lead time",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 352
+        "total": 353
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 11310.8,
+      "value": 11330.4,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 315,
-        "total": 352
+        "covered": 316,
+        "total": 353
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 31775,
+      "value": 31833,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 315,
-        "total": 352
+        "covered": 316,
+        "total": 353
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -685,13 +685,13 @@
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 352,
-        "total": 352
+        "covered": 353,
+        "total": 353
       },
       "reason": null,
       "note": null,
-      "numerator": 248,
-      "denominator": 352,
+      "numerator": 249,
+      "denominator": 353,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -957,19 +957,19 @@
         "opened": 35,
         "merged": 12,
         "cohort_merged": 9,
-        "cohort_no_rework": 3,
+        "cohort_no_rework": 4,
         "cohort_closed": 1,
         "cohort_open": 25,
-        "history_covered": 23,
+        "history_covered": 35,
         "history_total": 35,
         "large_or_proposal_count": 1,
         "weekly_merge_share": 0.2571,
-        "weekly_no_rework_share": 0.3333,
-        "weekly_shift_completion_share": 0.9113,
+        "weekly_no_rework_share": 0.4444,
+        "weekly_shift_completion_share": 0.9118,
         "median_lead_hours": 2.366,
         "lead_time_samples": 35,
-        "review_fix_hours": 4.375,
-        "review_fix_samples": 2,
+        "review_fix_hours": 0.954,
+        "review_fix_samples": 4,
         "owner_interventions": null
       }
     ],
@@ -990,7 +990,7 @@
     "since": "2026-11-23",
     "opened": 169,
     "merged": 48,
-    "merged_no_rework": 34,
+    "merged_no_rework": 35,
     "closed": 9,
     "open": 112,
     "decided_merge_rate": 0.8421,
@@ -4835,11 +4835,14 @@
       "number": 3924,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "merged_unverified",
-      "reason": null,
-      "flags": [],
+      "bucket": "merged_reworked",
+      "reason": "author-update",
+      "flags": [
+        "author-update",
+        "maintainer-repair"
+      ],
       "evidence": null,
-      "edit_class": null
+      "edit_class": "unclassified"
     },
     {
       "url": "https://github.com/tanstack/ai/pull/2621",
@@ -4859,9 +4862,12 @@
       "number": 2681,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "merged_unverified",
-      "reason": null,
-      "flags": [],
+      "bucket": "merged_reworked",
+      "reason": "change-requested",
+      "flags": [
+        "change-requested",
+        "author-update"
+      ],
       "evidence": null,
       "edit_class": null
     },
@@ -4871,7 +4877,7 @@
       "number": 2685,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "merged_unverified",
+      "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
       "evidence": null,
@@ -5245,10 +5251,10 @@
   "population": {
     "prs": 302,
     "items": 684,
-    "shift_summaries": 352,
+    "shift_summaries": 353,
     "projects": 103,
     "merged_projects": 40,
-    "command_receipts": 23464
+    "command_receipts": 23476
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
