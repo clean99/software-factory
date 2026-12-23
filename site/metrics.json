@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-23T01:07:27+00:00",
+  "generated_at": "2026-12-23T01:21:58+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-22T20:05:16+00:00",
@@ -430,7 +430,7 @@
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
       "source": "PR ledger: checks; follow-up events: ci-failing",
       "coverage": {
-        "covered": 211,
+        "covered": 212,
         "total": 283
       },
       "reason": null,
@@ -4577,7 +4577,7 @@
       "opened": "2026-12-22",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "no-reply",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4637,7 +4637,7 @@
       "opened": "2026-12-23",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -5013,7 +5013,7 @@
     "shift_summaries": 214,
     "projects": 99,
     "merged_projects": 39,
-    "command_receipts": 19690
+    "command_receipts": 19713
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
