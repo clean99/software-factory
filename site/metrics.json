@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-24T01:28:52+00:00",
+  "generated_at": "2026-12-24T01:38:57+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-23T21:55:38+00:00",
@@ -242,7 +242,7 @@
     "prs_merged": {
       "label": "PRs merged",
       "group": "Output",
-      "value": 154,
+      "value": 155,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved merged outcome.",
@@ -257,7 +257,7 @@
     "prs_open": {
       "label": "PRs open",
       "group": "Output",
-      "value": 131,
+      "value": 130,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved open outcome. Open sub-states: awaiting-cla is agreement; otherwise no-reply requires silent status or explicit responded.maintainer=false and responded.community=false, with neither a true human response flag nor in-review/community-review status. A human response flag or in-review/community-review status is in-review; other submissions are unchecked. Source: factory/oss/followup.py:341-351,394-409; factory/oss/submit.py:336-339.",
@@ -328,19 +328,19 @@
     "decided_merge_rate": {
       "label": "Merged among decided",
       "group": "Outcome",
-      "value": 0.885,
+      "value": 0.886,
       "unit": "percent",
       "status": "partial",
       "definition": "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 174,
+        "covered": 175,
         "total": 305
       },
       "reason": null,
       "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
-      "numerator": 154,
-      "denominator": 174
+      "numerator": 155,
+      "denominator": 175
     },
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
@@ -446,7 +446,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 154
+        "total": 155
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -461,7 +461,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 154
+        "total": 155
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -469,7 +469,7 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.543,
+      "value": 1.546,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 691,
+      "value": 692,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 691,
-        "total": 691
+        "covered": 692,
+        "total": 692
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -499,14 +499,14 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 381,
+      "value": 382,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 691,
-        "total": 691
+        "covered": 692,
+        "total": 692
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 685,
-        "total": 691
+        "covered": 686,
+        "total": 692
       },
       "reason": null,
       "note": null
@@ -536,7 +536,7 @@
       "source": "Item value-review records",
       "coverage": {
         "covered": 429,
-        "total": 691
+        "total": 692
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 365,
-        "total": 691
+        "total": 692
       },
       "reason": null,
       "note": null
@@ -596,7 +596,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 154
+        "total": 155
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -611,7 +611,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 154
+        "total": 155
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 368
+        "total": 370
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 11682.9,
+      "value": 11701.9,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 331,
-        "total": 368
+        "covered": 333,
+        "total": 370
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 33320,
+      "value": 33372,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 331,
-        "total": 368
+        "covered": 333,
+        "total": 370
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.715,
+      "value": 0.716,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 368,
-        "total": 368
+        "covered": 370,
+        "total": 370
       },
       "reason": null,
       "note": null,
-      "numerator": 263,
-      "denominator": 368,
+      "numerator": 265,
+      "denominator": 370,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -955,17 +955,17 @@
       {
         "week": "2026-12-21",
         "opened": 38,
-        "merged": 12,
-        "cohort_merged": 9,
+        "merged": 13,
+        "cohort_merged": 10,
         "cohort_no_rework": 4,
         "cohort_closed": 1,
-        "cohort_open": 28,
+        "cohort_open": 27,
         "history_covered": 35,
         "history_total": 38,
         "large_or_proposal_count": 1,
-        "weekly_merge_share": 0.2368,
-        "weekly_no_rework_share": 0.4444,
-        "weekly_shift_completion_share": 0.9132,
+        "weekly_merge_share": 0.2632,
+        "weekly_no_rework_share": 0.4,
+        "weekly_shift_completion_share": 0.914,
         "median_lead_hours": 2.083,
         "lead_time_samples": 38,
         "review_fix_hours": 0.954,
@@ -979,8 +979,8 @@
         "total": 305
       },
       "merge_dates": {
-        "covered": 154,
-        "total": 154
+        "covered": 155,
+        "total": 155
       }
     }
   },
@@ -989,11 +989,11 @@
     "as_of": "2026-12-24",
     "since": "2026-11-24",
     "opened": 158,
-    "merged": 45,
+    "merged": 46,
     "merged_no_rework": 33,
     "closed": 9,
-    "open": 104,
-    "decided_merge_rate": 0.8333,
+    "open": 103,
+    "decided_merge_rate": 0.8364,
     "matured_window_days": 45,
     "matured_since": "2026-11-09",
     "matured_cutoff": "2026-12-10",
@@ -4679,8 +4679,8 @@
       "number": 12231,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "open",
-      "reason": "no-reply",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -5280,7 +5280,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 268,
+    "missing_files": 269,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -5289,11 +5289,11 @@
   },
   "population": {
     "prs": 305,
-    "items": 691,
-    "shift_summaries": 368,
+    "items": 692,
+    "shift_summaries": 370,
     "projects": 103,
     "merged_projects": 40,
-    "command_receipts": 23909
+    "command_receipts": 23921
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
