@@ -1997,11 +1997,11 @@ def actions(observe=True, include_release=True):
             if stopped or repo_busy or key in hunted:
                 continue
             candidates[lane].append({"key": task_id, "role": "scout", "repo": canonical(repo), "lock_key": key.rsplit("/", 1)[-1]})
-        # Repositories that merged our work come first, by our merged PRs and then by recent outside merges in the
-        # saved record; least recently scouted breaks ties. Stable sorting preserves lane order for the rest,
-        # including repositories never scouted.
+        # Repositories that need nothing from the owner come first (2026-12-24), then those that merged our work, by our
+        # merged PRs and then by recent outside merges in the saved record; least recently scouted breaks ties. Stable
+        # sorting preserves lane order for the rest, including repositories never scouted.
         candidates[lane].sort(key=lambda task: (
-            -standing[task["repo"].lower()]["merged"], -standing[task["repo"].lower()]["outside_merges"],
+            lanes.needs_owner(task["repo"]), -standing[task["repo"].lower()]["merged"], -standing[task["repo"].lower()]["outside_merges"],
             last_scout.get(task["repo"].lower(), dt.datetime.min.replace(tzinfo=dt.timezone.utc))))
     drain = draining(at)
     fresh = radar.express_issues(at)

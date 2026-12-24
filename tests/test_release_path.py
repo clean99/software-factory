@@ -355,6 +355,37 @@ class SubmitPreview(ReleaseCase):
             with patch.object(publication, "release_gate", side_effect=refresh):
                 self.assertTrue(publication.gh_release(args, self.clone, self.folder))
 
+    def test_a_body_edit_that_only_joins_lines_needs_no_new_approval(self):
+        """Mail cut the owner's sentences in the middle on knip #2685 and assistant-ui #11647 (2026-12-23)."""
+        from factory.core import publication
+        self.item.meta["pr_url"] = URL
+        self.item.save()
+        outgoing = self.root / "body.txt"
+        args = ["pr", "edit", URL, "--body-file", str(outgoing)]
+        live = {"body": "Knip reports the\ncustom config file ([review](\nhttps://example.org/1)\n).\r\n"}
+        with patch.object(publication, "gh_json", return_value=live), \
+                patch.object(publication, "release_gate", return_value=["release gate failed"]):
+            outgoing.write_text("Knip reports the custom config file ([review](https://example.org/1)).\n")
+            self.assertEqual(publication.gh_release(args, self.clone, self.folder), [])
+            self.assertTrue(publication.gh_release([*args, "--title", "Another title"], self.clone, self.folder))
+            self.assertTrue(publication.gh_release(args, self.clone, None), "the PR must be the one of --item")
+            decoy = self.root / "decoy.txt"
+            decoy.write_text("Unreviewed text.\n")
+            for extra in (["-F", str(decoy)], ["--body-file", str(decoy)], ["-F=" + str(decoy)], ["--body", "Unreviewed text."],
+                          ["--repo", "example/repo", "-R", "other/repo"], ["--add-label", "bug"]):
+                with self.subTest(extra=extra):  # gh takes the last of a repeated option
+                    self.assertTrue(publication.gh_release([*args, *extra], self.clone, self.folder))
+            for changed in ("Knip reports a custom config file ([review](https://example.org/1)).\n",
+                            "Knip reports the customconfig file ([review](https://example.org/1)).\n",
+                            "Knip reports the custom config file ([review] (https://example.org/1)).\n"):
+                with self.subTest(changed=changed):
+                    outgoing.write_text(changed)
+                    self.assertTrue(publication.gh_release(args, self.clone, self.folder))
+        with patch.object(publication, "gh_json", return_value={"body": ""}), \
+                patch.object(publication, "release_gate", return_value=["release gate failed"]):
+            outgoing.write_text("\n")
+            self.assertTrue(publication.gh_release(args, self.clone, self.folder))
+
     def test_body_edits_keep_disclosure_only_for_post_cutoff_prs(self):
         from factory.core import publication
         outgoing = self.root / "body.txt"

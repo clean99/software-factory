@@ -814,7 +814,11 @@ class NextActions(unittest.TestCase):
         self.row(3, repo="rank/merged-twice", **done)
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             scouts = [task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"]
-        self.assertEqual(scouts, ["rank/merged-twice", "rank/merged-once", "rank/busy", "rank/quiet", "rank/none"])
+            self.assertEqual(scouts, ["rank/merged-twice", "rank/merged-once", "rank/busy", "rank/quiet", "rank/none"])
+            # A repository whose PRs wait for the owner's own words comes after every one that runs without them (2026-12-24).
+            with patch.object(nextaction.lanes, "needs_owner", side_effect=lambda repo: repo == "rank/merged-twice"):
+                scouts = [task["repo"] for task in self.wave()["tasks"] if task["role"] == "scout"]
+        self.assertEqual(scouts, ["rank/merged-once", "rank/busy", "rank/quiet", "rank/none", "rank/merged-twice"])
 
     def test_real_active_exploration_waits_for_depth_then_takes_every_lane(self):
         def lane(repo):

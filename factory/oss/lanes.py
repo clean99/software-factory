@@ -66,6 +66,11 @@ def prose_mode(repo):
     return (find(repo) or {}).get("prose_mode")
 
 
+def needs_owner(repo):
+    """Whether each PR there waits for something only the owner can do. Work that runs without them is chosen first (2026-12-24)."""
+    return prose_mode(repo) == "email-hitl"
+
+
 def reconcile(*, apply=False, at=None, rows=None, data=None):
     """Evaluate active Core Pool depth lanes and demote unresponsive, probation-expired, idle or too small repos to dormant."""
     from factory.core import ledger

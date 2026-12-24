@@ -1956,7 +1956,15 @@ def session_runs(directory, config, kind, entries, now, active):
         return min(times, default=dt.datetime.max.replace(tzinfo=dt.timezone.utc)).timestamp()
 
     if kind == EXPRESS:
-        ordered = sorted(groups.items(), key=lambda pair: (0 if any(begun(entry) for entry in pair[1]) else 1, -opened(pair[1])))
+        from factory.oss import lanes
+
+        try:
+            owner_types = {issue for issue in groups if lanes.needs_owner(issue.partition("#")[0])}
+        except (OSError, ValueError, SystemExit):
+            owner_types = set()  # unreadable lane data costs the order, never the sessions
+        # Work already begun, then issues whose PR needs nothing from the owner (2026-12-24), newest first.
+        ordered = sorted(groups.items(), key=lambda pair: (not any(begun(entry) for entry in pair[1]),
+                                                           pair[0] in owner_types, -opened(pair[1])))
     else:
         ordered = sorted(groups.items(), key=lambda pair: (priority(pair[1]), oldest(pair[1]), str(pair[0])))
     for issue, items in ordered:

@@ -329,6 +329,20 @@ def tag_findings(cwd, oid, ctx):
     return oid, found
 
 
+def identity_findings(cwd, revisions):
+    """Outgoing commits that carry another author or committer than the factory's own account. A machine's global git identity
+    is the owner's real name and work address (2026-12-24)."""
+    ours = (CONFIG["git_name"], CONFIG["git_email"])
+    fields = "%x00".join(("%h", "%an", "%ae", "%cn", "%ce"))
+    commits = privacy_git.git(cwd, "log", "--no-show-signature", "--encoding=UTF-8", "--format=" + fields, *revisions,
+                              "--").decode("utf-8", errors="replace").splitlines()
+    wrong = [sha for sha, *who in (line.split("\0") for line in commits) if tuple(who) != ours * 2]
+    if not wrong:
+        return []
+    return [f"{len(wrong)} outgoing commit(s) carry another author or committer than {ours[0]}: {', '.join(wrong[:5])}; set user.name and "
+            "user.email of this clone to the factory's account and make those commits again"]
+
+
 def check_push(args, cwd, item_dir=None, public=(), *, plan=None, advertised=None):
     """`public` names commits already published upstream (a fresh fetch of the PR target), so a stale
     fork does not make upstream history count as outgoing."""
@@ -336,52 +350,66 @@ def check_push(args, cwd, item_dir=None, public=(), *, plan=None, advertised=Non
         return push_findings(args, cwd, item_dir, public, plan=plan, advertised=advertised)
 
 
+def outgoing(update, cwd, public, advertised, ctx):
+    """(revisions this ref update publishes, findings in its annotated tag). `advertised` keeps each remote's refs."""
+    url, flag, source, dest, summary = update
+    if url not in advertised:
+        advertised[url] = remote_refs(url, cwd)
+    refs = advertised[url]
+    old = refs.get(dest)
+    if (flag == "*" and old) or (flag != "*" and not old):
+        raise ValueError("remote changed during preflight; retry the scan")
+    oid = privacy_git.git(cwd, "rev-parse", "--verify", source).decode().strip()
+    if old:
+        match = re.match(r"([0-9a-f]+)\.{2,3}([0-9a-f]+)", summary)
+        if not match or not old.startswith(match[1]) or not oid.startswith(match[2]):
+            raise ValueError("ref update changed during preflight; retry the scan")
+    head, tag_hits = tag_findings(cwd, oid, ctx)
+    revisions = [head]
+    if old:
+        # Missing old objects fail closed rather than trusting a stale tracking branch.
+        old_commit, _ = tag_findings(cwd, old, ctx)
+        revisions.append("^" + old_commit)
+    else:
+        for remote_oid in set(refs.values()):
+            known = privacy_git.git(cwd, "rev-parse", "--verify", remote_oid + "^{commit}", check=False).decode().strip()
+            if known:
+                revisions.append("^" + known)
+    revisions += ["^" + oid for oid in public]
+    return revisions, tag_hits
+
+
 def push_findings(args, cwd, item_dir, public, *, plan, advertised):
     _, _, ctx = context(item_dir)
     found = []
     target = push_target(args)
     urls = push_urls(args, cwd)
-    if urls and all(private_destination(url) for url in urls):
-        return []
-    for url in urls:
-        if ":" in url and not url.startswith(("/", "./", "../")):
-            found += text_findings("push destination", url, ctx)
-    # Scan publication operands, never local transport or item paths.
-    for arg in args:
-        if arg != target and not arg.startswith("--repo="):
-            found += text_findings("push argument", arg, ctx)
-    if found:
-        return found
     plan = planned_push(args, cwd) if plan is None else plan
+    # git's own plan names the destinations: --repo and several push URLs make them differ from what the arguments say.
+    if not all(private_destination(url) for url in {update[0] for update in plan} or urls):
+        for url in urls:
+            if ":" in url and not url.startswith(("/", "./", "../")):
+                found += text_findings("push destination", url, ctx)
+        # Scan publication operands, never local transport or item paths.
+        for arg in args:
+            if arg != target and not arg.startswith("--repo="):
+                found += text_findings("push argument", arg, ctx)
+        if found:
+            return found
     advertised = {} if advertised is None else advertised
-    for url, flag, source, dest, summary in plan:
-        found += text_findings("outgoing refs", source + "\n" + dest, ctx)
+    for update in plan:
+        url, flag, source, dest, _ = update
+        private = private_destination(url)
+        if not private:
+            found += text_findings("outgoing refs", source + "\n" + dest, ctx)
         if flag in {"=", "-"}:
             continue
-        if url not in advertised:
-            advertised[url] = remote_refs(url, cwd)
-        refs = advertised[url]
-        old = refs.get(dest)
-        if (flag == "*" and old) or (flag != "*" and not old):
-            raise ValueError("remote changed during preflight; retry the scan")
-        oid = privacy_git.git(cwd, "rev-parse", "--verify", source).decode().strip()
-        if old:
-            match = re.match(r"([0-9a-f]+)\.{2,3}([0-9a-f]+)", summary)
-            if not match or not old.startswith(match[1]) or not oid.startswith(match[2]):
-                raise ValueError("ref update changed during preflight; retry the scan")
-        head, tag_hits = tag_findings(cwd, oid, ctx)
+        revisions, tag_hits = outgoing(update, cwd, public, advertised, ctx)
+        if private:
+            # What goes to the owner's own private repositories is not published: only who made its commits is checked.
+            found += identity_findings(cwd, revisions)
+            continue
         found += tag_hits
-        revisions = [head]
-        if old:
-            # Missing old objects fail closed rather than trusting a stale tracking branch.
-            old_commit, _ = tag_findings(cwd, old, ctx)
-            revisions.append("^" + old_commit)
-        else:
-            for remote_oid in set(refs.values()):
-                known = privacy_git.git(cwd, "rev-parse", "--verify", remote_oid + "^{commit}", check=False).decode().strip()
-                if known:
-                    revisions.append("^" + known)
-        revisions += ["^" + oid for oid in public]
         snapshot_context = {}
         if github(url) and repository_name(url) == CONFIG.get("public", {}).get("repository", "").lower():
             from factory.core import public as public_export
@@ -615,6 +643,21 @@ def api_pr_edit(opts, words, cwd):
     return bool(re.fullmatch(r"repos/[^/]+/[^/]+/(?:pulls|issues)/\d+", endpoint) and fields & {"body", "title"})
 
 
+def words_of(text):
+    """The words of a text in their order; a break just inside a parenthesis, as in a link cut by mail, does not count."""
+    return re.sub(r"(?<=\()\s+|\s+(?=\))", "", text).split()
+
+
+def only_spacing_changes(opts, url, cwd):
+    """Whether this edit keeps every word of the published PR body and changes only spaces and line breaks. Mail had cut the
+    owner's sentences in the middle, and putting them together again needs no new review (2026-12-24)."""
+    files = [value for key, value in opts if key == "--body-file"]
+    if len(files) != 1 or files[0] == "-" or any(key not in {"--body-file", "--repo"} for key, _ in opts):
+        return False
+    live = gh_json("pr", "view", url, "--json", "body", timeout=GH_READ_TIMEOUT) or {}
+    return bool(live.get("body")) and words_of(live["body"]) == words_of(read_file(cwd / files[0]).decode("utf-8"))
+
+
 def gh_release(args, cwd, item_dir):
     if gh_kind(args) != "write":
         return []
@@ -630,6 +673,8 @@ def gh_release(args, cwd, item_dir):
         return ["PR body and title edits require --item and release approval; use bin/factory submit"]
     item = Item(item_dir)
     url = item.meta.get("pr_url")
+    if sum(key in {"--repo", "-R"} for key, _ in opts) > 1:
+        return ["PR edit names its repository more than once; name it once"]  # gh takes the last one
     repo = fields.get("--repo") or fields.get("-R") or os.environ.get("GH_REPO")
     selector = words[2:]
     if not url or len(selector) != 1 or not (
@@ -639,6 +684,8 @@ def gh_release(args, cwd, item_dir):
         return ["PR edit must name the --item PR URL (or number and --repo); use bin/factory submit"]
     if (repo and repository_name(repo) != repository_name(item.meta["repo"])) or "--hostname" in fields or os.environ.get("GH_HOST", "github.com").lower() != "github.com":
         return ["PR edit repository or host differs from --item; use bin/factory submit"]
+    if only_spacing_changes(opts, url, cwd):
+        return []
     from factory.core.slop import parse_pr_md
     from factory.oss.disclosure import existing_pr_body
 
