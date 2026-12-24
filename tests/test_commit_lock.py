@@ -806,6 +806,14 @@ class FactoryCommit(unittest.TestCase):
         self.assertEqual(self.head(), self.base)
         self.assertEqual(sh(self.root, "git", "show", "HEAD:notes.md"), "seed")
 
+    def test_a_git_too_old_for_the_scan_refuses_the_commit(self):
+        (self.root / "notes.md").write_text("fine\n")
+        with patch.object(commit, "GIT_FLOOR", (99, 0)):
+            result = commit.run_commit("notes", paths=[str(self.root / "notes.md")], push=False)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("the secret scan needs git 99.0 or newer, this machine has git version", result["refused_reason"])
+        self.assertEqual(self.head(), self.base)
+
     def test_real_gitleaks_scans_a_file_marked_binary_by_committed_attributes(self):
         self.gitleaks = None
         token = "glpat-" + "Ab3dEf7hIj9kLm2nOp4q"

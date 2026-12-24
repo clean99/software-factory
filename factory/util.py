@@ -104,6 +104,17 @@ def run(cmd, cwd=None, check=True, input=None, env=None, timeout=None):
     return proc
 
 
+# The oldest git the tests have passed on. Git 2.39 ignores GIT_ATTR_SOURCE without a word, so the secret scan
+# skipped every file that .gitattributes marks binary.
+GIT_FLOOR = (2, 46)
+
+
+def git_version(text):
+    """(major, minor) from the output of `git --version`; () when it cannot be read."""
+    found = re.match(r"git version (\d+)\.(\d+)", text or "")
+    return tuple(map(int, found.groups())) if found else ()
+
+
 def git(repo, *args, check=True):
     return run(["git", "-C", str(repo), *args], check=check).stdout.strip()
 

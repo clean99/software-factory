@@ -721,7 +721,8 @@ class Runtime(unittest.TestCase):
                 self.assertEqual(options["stdout"], agent_shift.subprocess.DEVNULL)
                 self.assertEqual(options["stderr"], agent_shift.subprocess.DEVNULL)
                 return Mock(returncode=0, stdout="secret fixture", stderr="secret fixture")
-            output = "Python 3.12.8" if argv[-1] == "--version" else "main\n" if "branch" in argv else ""
+            output = ("git version 2.46.2" if argv == ["git", "--version"] else "Python 3.12.8" if argv[-1] == "--version"
+                      else "main\n" if "branch" in argv else "")
             return Mock(returncode=0, stdout=output)
         before = set(self.root.rglob("*"))
         with patch.object(agent_shift, "load_schedule", return_value=self.config), \
@@ -777,6 +778,14 @@ class Runtime(unittest.TestCase):
         for field in ("git", "gh", "gitleaks", "gh_auth", "claude", "router", "router_python", "logs", "checkout"):
             self.assertEqual(report["checks"][field]["status"], "missing", field)
         self.assertEqual(report["checks"]["checkout"], {"status": "missing", "on_main": False, "clean": False})
+
+    def test_doctor_refuses_a_git_too_old_for_the_secret_scan(self):
+        for text, status in (("git version 2.39.5", "missing"), ("git version 2.46.2", "ok"),
+                             ("git version 2.50.1 (Apple Git-155)", "ok"), ("galaxy 1.0", "missing")):
+            with self.subTest(text=text), patch.object(agent_shift, "load_schedule", return_value=self.config), \
+                    patch.object(agent_shift, "executable", return_value="present"), \
+                    patch.object(agent_shift.subprocess, "run", return_value=Mock(returncode=0, stdout=text)):
+                self.assertEqual(agent_shift.doctor()["checks"]["git"]["status"], status)
 
     def test_doctor_reports_invalid_schedule_as_json(self):
         self.schedule.write_text('{"runtime": {"router_port": "invalid"}}')

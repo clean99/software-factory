@@ -10,7 +10,7 @@ import time
 
 from factory.core import publication
 from factory.core.leaks import CONFIG_FILE
-from factory.util import CONFIG, ROOT, CommandError, git, run
+from factory.util import CONFIG, GIT_FLOOR, ROOT, CommandError, git, git_version, run
 
 # Same limit as .githooks/pre-commit.
 LIMIT = 2 * 1024 * 1024
@@ -165,6 +165,9 @@ def leaks(index=None, attr_source=None):
     # gitleaks always loads <source>/.gitleaksignore; no flag turns that off.
     if os.path.lexists(ROOT / ".gitleaksignore"):
         return ".gitleaksignore in the factory root would waive gitleaks findings; remove it (factory commit takes no waivers)"
+    installed = run(["git", "--version"], check=False).stdout.strip()
+    if git_version(installed) < GIT_FLOOR:
+        return f"the secret scan needs git {GIT_FLOOR[0]}.{GIT_FLOOR[1]} or newer, this machine has {installed or 'none'}"
     command = ["gitleaks", "protect", "--staged", "--redact", "--no-banner", "--no-color", "--config", str(CONFIG_FILE),
                "--gitleaks-ignore-path", os.devnull, "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", "-"]
     try:

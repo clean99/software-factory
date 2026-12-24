@@ -30,7 +30,8 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from factory.core import memguard, privacy, shiftlock
-from factory.util import CONFIG, github_paused_until, load_config, parse_iso, path_from_config, run_group, write_json
+from factory.util import (CONFIG, GIT_FLOOR, git_version, github_paused_until, load_config, parse_iso, path_from_config,
+                          run_group, write_json)
 
 HOME = pathlib.Path.home()
 SCHEDULE = ROOT / "schedule" / "schedule.json"
@@ -2256,8 +2257,11 @@ def doctor():
         except (OSError, subprocess.TimeoutExpired):
             return None
 
-    for name in ("git", "gh", "gitleaks"):
+    for name in ("gh", "gitleaks"):
         record(name, bool(executable(name, runtime)))
+    installed = read_command(["git", "--version"]) if executable("git", runtime) else None
+    git_found = git_version(installed.stdout) if installed is not None else ()
+    record("git", git_found >= GIT_FLOOR, version=".".join(map(str, git_found)) or None)
     auth = read_command(["gh", "auth", "status"], capture=False) if checks["gh"]["status"] == "ok" else None
     record("gh_auth", auth is not None and auth.returncode == 0, exit_code=auth.returncode if auth else None)
     python = read_command([runtime["python"], "--version"])
