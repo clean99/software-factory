@@ -2,6 +2,7 @@
 import datetime as dt
 import email
 from email.message import EmailMessage
+import io
 import json
 import os
 import pathlib
@@ -9,7 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from factory.core import mailbus
+from factory import cli
+from factory.core import mailbus, mailtext
 from factory.oss import lanes, plan, policy, submit
 
 
@@ -21,13 +23,17 @@ def make_cfg():
         "smtp_port": 465,
         "imap_host": "imap.gmail.com",
         "imap_port": 993,
-        "owner_addresses": ["owner@example.com"],
+        "owner_addresses": ["10001@qq.example", "owner@example.com"],
+        "send_to": "10001@qq.example",
     }
+
+
+ALIGNED = "mx.google.com; dkim=pass header.i=@{0} header.s=s1 header.b=pWg9AeUn; spf=pass (google.com: domain of x@{0} designates 192.0.2.1 as permitted sender) smtp.mailfrom=x@{0}; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from={0}"
 
 
 def make_inbound(*, sender="owner@example.com", subject="[OSS Factory] Ops Thread — 2026-W51",
                  body="Fixed cache invalidation.", message_id="<in-1@mail.example.com>",
-                 in_reply_to=None, auth_results="mx.google.com; dkim=pass; spf=pass",
+                 in_reply_to=None, auth_results=ALIGNED.format("example.com"),
                  origin_header=None):
     msg = EmailMessage()
     msg["From"] = sender
@@ -90,17 +96,44 @@ class MailbusTests(unittest.TestCase):
         self.assertIsNone(sent[2]["In-Reply-To"])
         self.assertEqual(r3["week"], "2026-W52")
 
+    def test_mail_goes_to_the_mailbox_the_owner_reads_and_answers_from_it_count(self):
+        settings = {"address": "Owner@example.com", "app_password": "x", "owner_addresses": ["owner@example.com"], "send_to": "10001@QQ.example"}
+        self.cfg_file.write_text(json.dumps(settings))
+        cfg = mailbus.load_mail_config()
+        self.assertEqual((cfg["send_to"], cfg["owner_addresses"]), ("10001@qq.example", ["10001@qq.example", "owner@example.com"]))
+        sent = []
+        mailbus.send_in_thread("x", smtp_send=lambda c, m: sent.append(m), cfg=cfg)
+        self.assertEqual((sent[0]["To"], sent[0]["Cc"], sent[0]["Bcc"]), ("10001@qq.example", None, None))
+        settings.pop("send_to")
+        self.cfg_file.write_text(json.dumps(settings))
+        self.assertEqual(mailbus.load_mail_config()["send_to"], "owner@example.com")
+
+    def test_a_notice_is_never_mailed_and_a_step_for_the_owner_once(self):
+        from factory.core import notify
+        self.cfg_file.write_text(json.dumps({"address": "owner@example.com", "app_password": "x", "send_to": "10001@qq.example"}))
+        sent = []
+        with patch.object(mailbus, "_default_smtp_send", lambda c, m: sent.append(m)), patch.object(notify.subprocess, "run"), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            for text in ("shift auto-daily-2026-12-23: exited 0", "今日合入 1 个、今日提交 3 个"):
+                cli.main(["notify", text])
+            self.assertEqual(sent, [])
+            step = "Sign the CLA at https://cla.example/o/r?pr=1"
+            for words in (step, "Please sign https://cla.example/o/r?pr=1", "Sign the CLA at https://cla.example/o/other"):
+                self.assertIn(cli.main(["notify", "o/r #1 waits for a CLA", "--owner-step", words]), (0, None))
+        self.assertEqual(len(sent), 2, "the same link is the same step")
+        self.assertEqual(sent[0].get_content().strip(), "[需要你处理] o/r #1 waits for a CLA\n\n要做的事：" + step)
+
     def test_alert_cooldown_deduplicates(self):
         sent = []
         t0 = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.timezone.utc)
         t1 = t0 + dt.timedelta(hours=2)
         t2 = t0 + dt.timedelta(hours=7)
-        r0 = mailbus.send_alert("oauth", "Expired", "relogin", at=t0, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        r1 = mailbus.send_alert("oauth", "Expired", "relogin", at=t1, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        r2 = mailbus.send_alert("oauth", "Expired", "relogin", at=t2, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
+        r0 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t0, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
+        r1 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t1, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
+        r2 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t2, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
         self.assertTrue(r0["sent"])
         self.assertFalse(r1["sent"])
-        self.assertEqual(r1["suppressed"], "cooldown")
+        self.assertEqual(r1["already_asked"], t0.isoformat())
         self.assertTrue(r2["sent"])
         self.assertEqual(len(sent), 2)
 
@@ -124,6 +157,104 @@ class MailbusTests(unittest.TestCase):
                       "兼容 <react@18.2.0> 于2026年12月18日引入的行为，changelog 写道：\n- 保持原有签名"):
             self.assertEqual(mailbus.strip_quoted_reply(prose), prose)
 
+    def qq(self, *, plain=None, html=None, charset="utf-8", **fields):
+        """A reply as QQ Mail sends it: subject and text encoded, an X-QQ header, a plain part only sometimes."""
+        msg = EmailMessage()
+        for name, value in {"From": '"nick" <10001@qq.example>', "Subject": "回复： " + mailbus.week_subject("2026-W52"), "Message-ID": "<tencent_1@qq.example>",
+                            "In-Reply-To": "<p7@ex>", "X-QQ-mid": "webmail1", "Authentication-Results": ALIGNED.format("qq.example"), **fields}.items():
+            if value is not None:
+                msg[name] = value
+        if plain is not None:
+            msg.set_content(plain, charset=charset, cte="base64")
+        if html is not None:
+            (msg.add_alternative if plain is not None else msg.set_content)(html, subtype="html", charset=charset, cte="base64")
+        return email.message_from_bytes(msg.as_bytes())
+
+    def test_a_reply_from_qq_mail_reads_as_the_owner_typed_it(self):
+        words = "When a script runs `svgo --config <path>`, Knip reports the config as unused.\n\nThis PR reads `--config`, so A && B are kept."
+        escaped = words.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        web_quote = ("\n\n\n\n\n------------------&nbsp;原始邮件&nbsp;------------------\n发件人: &nbsp; &nbsp;\"owner\" <owner@example.com&gt;;\n"
+                     "发送时间:&nbsp;2026年12月23日(星期三) 下午5:37\n收件人:&nbsp;\"nick\"<10001@qq.example&gt;;\n\n主题:&nbsp;Re: x\n\n\n\n[待手写 PR 描述 | #P7]")
+        lines = "".join(f"<div>{line or '<br>'}</div>" for line in escaped.split("\n"))
+        card = "<div><includetail><div style='x'><br></div><div><a>nick</a></div><div>10001@qq.example</div></includetail></div>"
+        original = ("<div><div style='font-size: 12px'>------------------&nbsp;原始邮件&nbsp;------------------</div><div><div><b>发件人:</b>&nbsp;\"owner\"</div></div></div>"
+                    "<div>[待手写 PR 描述 | #P7]</div>")
+        for name, mail in (
+                ("web, plain part", self.qq(plain=escaped + web_quote)),
+                ("card above the quote", self.qq(plain=escaped + "\n\n\n\nnick\n10001@qq.example" + web_quote)),
+                ("gb18030", self.qq(plain=escaped + web_quote.replace("&nbsp;", " "), charset="gb18030")),
+                ("app", self.qq(plain=escaped + "\n\n\n---Original---\nFrom: \"owner\"<owner@example.com&gt;\nDate: Wed, Dec 23, 2026 17:37 PM\n")),
+                ("English page", self.qq(plain=escaped + "\n\n------------------&nbsp;Original&nbsp;------------------\nFrom: x")),
+                ("new page", self.qq(plain=escaped + "\n\n\n原始邮件\n\n发件人：owner <owner@example.com>\n发件时间：2026年12月23日 17:37\n")),
+                ("phone", self.qq(plain=escaped + "\n\n发自我的iPhone" + web_quote)),
+                ("HTML only", self.qq(html="<html><head><style>div{color:red}</style></head><body>" + lines + card + original + "</body></html>")),
+                ("HTML with an empty plain part", self.qq(plain="\n", html=lines + "<div><br></div><blockquote>[待手写 PR 描述 | #P7]</blockquote>")),
+                ("Apple Mail", self.qq(plain=words + "\n\n> 2026年12月23日 17:37，owner@example.com 写道：\n> \n> x", **{"X-QQ-mid": None, "X-Mailer": "iPhone Mail"})),
+                ("Outlook-like line", self.qq(plain=escaped + "\n\n2026年12月23日 17:37，owner <owner@example.com&gt; 写道：\nx"))):
+            with self.subTest(name=name):
+                self.assertEqual(mailbus.strip_quoted_reply(mailtext.body(mail), make_cfg()["owner_addresses"]), words)
+
+    def test_the_words_around_a_card_or_a_time_are_kept(self):
+        addresses = make_cfg()["owner_addresses"]
+        for text, kept in (("Fixes it.\n\nCloses #12\n\n10001@qq.example", "Fixes it.\n\nCloses #12"), ("Fixes it.\nCloses #12\n10001@qq.example", "Fixes it.\nCloses #12"),
+                           ("10001@qq.example", ""), ("Mail 10001@qq.example for help.", "Mail 10001@qq.example for help."),
+                           ("The log says 17:37 and the changelog wrote it down.", "The log says 17:37 and the changelog wrote it down.")):
+            with self.subTest(text=text):
+                self.assertEqual(mailbus.strip_quoted_reply(text, addresses), kept)
+        self.assertEqual(mailtext.from_html("<p>One <b>two</b>\n three</p><p>Four</p><ul><li>a</li><li>b</li></ul><pre>x\n  y</pre>z<br>&lt;T&gt;&nbsp;v"),
+                         "One two three\n\nFour\n\n- a\n- b\nx\n  y\nz\n<T> v")
+        self.assertEqual(mailtext.body(self.qq(plain="a &amp;&nbsp;b", **{"X-QQ-mid": None})), "a &amp;&nbsp;b\n", "only QQ Mail escapes its plain part")
+        odd = email.message_from_bytes(b"Content-Type: text/plain; charset=unknown-8bit\n\nplain words")
+        self.assertEqual(mailtext.body(odd), "plain words")
+
+    def poll(self, mail, outcome=None, entry=None):
+        """What one tick does with this mail: (applied actions, mailed texts, the request afterwards)."""
+        request = {"short_id": "P7", "kind": "hitl_pr", "status": "pending", "message_id": "<p7@ex>", "item_dir": str(self.root), "item_target": "runs/x",
+                   "expected_head_sha": "a" * 40, **(entry or {})}
+        (self.root / "item.json").write_text(json.dumps({"repo": "o/r", "status": "preparing"}))
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 7, "R": 0, "W": 0}, "items": {"P7": request}}))
+        (self.state / "processed-emails.jsonl").unlink(missing_ok=True)
+        applied, sent = [], []
+
+        def apply(entry, verb, body, mid):
+            applied.append((verb, body))
+            return dict(outcome) if outcome else mailbus._default_apply_action(entry, verb, body, mid)
+        for _ in range(2):
+            mailbus.poll_and_apply(at=dt.datetime(2026, 12, 23, 12, tzinfo=dt.timezone.utc), cfg=make_cfg(), imap_fetch=lambda c, s: [(mailbus.RECEIVED_LABEL, mail)],
+                                   smtp_send=lambda c, m: sent.append(m.get_content()), apply_action=apply)
+        return applied, sent, json.loads((self.state / "mail-pending.json").read_text())["items"]["P7"]["status"]
+
+    def test_the_owner_hears_back_only_when_something_is_asked_again(self):
+        mail = self.qq(plain="Reads `--config`.")
+        for status, ok, mailed in (("submitted", True, 0), ("skipped", True, 0), ("replied", True, 0), ("already_submitted", True, 0), ("merged", True, 0),
+                                   ("submit_failed", False, 0), ("stale_sha", False, 0), ("item_missing", False, 0), ("unclear", False, 1), ("empty", False, 1),
+                                   ("prose_refused", False, 1), ("reply_failed", False, 1), ("need_approve", False, 1), ("dirty_worktree", False, 1)):
+            with self.subTest(status=status):
+                applied, sent, _ = self.poll(mail, {"ok": ok, "status": status, "reply": "text"})
+                self.assertEqual((applied, len(sent)), ([("PROSE", "Reads `--config`.")], mailed))
+        _, sent, status = self.poll(self.qq(plain="SKIP #P7"))
+        self.assertEqual((sent, status), ([], "skipped"))
+        for word in ("PAUSE", "RESUME"):
+            self.assertEqual(self.poll(self.qq(plain=word))[1], [])
+        self.assertFalse(mailbus.is_paused())
+
+    def test_an_answer_without_readable_words_is_told_once(self):
+        below = "------------------ 原始邮件 ------------------\n发件人: x\n\nMy words below the quote."
+        applied, sent, status = self.poll(self.qq(plain=below))
+        self.assertEqual((applied, status), ([("PROSE", "")], "pending"))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("#P7", sent[0])
+        self.assertEqual(self.poll(self.qq(plain=below, **{"In-Reply-To": "<other@ex>"}))[:2], ([], []), "not an answer to a request")
+
+    def test_an_answer_to_code_that_changed_meanwhile_is_asked_for_again(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        entry = {"short_id": "R1", "kind": "hitl_reply", "pr_url": "https://github.com/o/r/pull/5", "created_at": "2026-12-23T10:00:00+00:00"}
+        since = dt.datetime(2026, 12, 23, 9, tzinfo=dt.timezone.utc)
+        for status, asked in (("pending", "R1"), ("skipped", "R1"), ("replied", "R1"), ("stale_sha", None)):
+            (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 0, "R": 1, "W": 0}, "items": {"R1": {**entry, "status": status}}}))
+            self.assertEqual(mailbus.asked_owner("https://github.com/o/r/pull/5", since), asked, status)
+
     def test_sender_verification_rejects_spoofing_and_factory_echoes(self):
         cfg = make_cfg()
         echo = make_inbound(origin_header=mailbus.ORIGIN_VALUE)
@@ -137,8 +268,21 @@ class MailbusTests(unittest.TestCase):
         # Sent folder from authenticated IMAP account is accepted even without Authentication-Results
         self.assertEqual(mailbus.verify_sender(no_auth, cfg, "[Gmail]/Sent Mail")[0], True)
 
-        valid = make_inbound(sender="Owner <owner@example.com>", auth_results="mx.google.com; dkim=pass")
-        self.assertEqual(mailbus.verify_sender(valid, cfg, "INBOX")[0], True)
+        for results, accepted in (
+                (ALIGNED.format("example.com"), True), ("mx.google.com; dkim=pass header.i=@example.com header.s=a", True),
+                ("mx.google.com;       dkim=pass\theader.d=example.com; spf=fail", True), ("mx.google.com; dmarc=pass (p=NONE) header.from=example.com", True),
+                # somebody else's server signed it, whatever the From line says
+                (ALIGNED.format("evil.example"), False), ("mx.google.com; dkim=pass; spf=pass", False),
+                (ALIGNED.format("evil.example").replace("header.from=evil.example", "header.from=example.com").replace("dmarc=pass", "dmarc=fail"), False),
+                ("mx.google.com; dkim=pass header.i=@example.com.evil.example", False), ("mx.google.com; dkim=pass header.i=@myexample.com.test", False), ("mx.google.com; dkim=pass header.i=@not{}".format("example.com"), False),
+                ('mx.google.com; dkim=pass header.i="a@example.com b"@evil.example', False),
+                ("mx.google.com; dkim=pass (header.i=@example.com ) header.i=@evil.example", False),
+                ("mx.google.com; dkim=fail header.i=@example.com; spf=pass smtp.mailfrom=x@evil.example", False)):
+            with self.subTest(results=results):
+                self.assertEqual(mailbus.verify_sender(make_inbound(sender="Owner <owner@example.com>", auth_results=results), cfg, "INBOX")[0], accepted)
+        forged = make_inbound(auth_results=ALIGNED.format("evil.example"))
+        forged["Authentication-Results"] = ALIGNED.format("example.com")
+        self.assertFalse(mailbus.verify_sender(forged, cfg, "INBOX")[0], "a header below the server's own is the sender's")
 
     def test_demux_precedence_ambiguity_and_idempotency(self):
         cfg = make_cfg()
@@ -235,13 +379,15 @@ class MailbusTests(unittest.TestCase):
 
 
 
-    def test_fetch_reads_localized_sent_mailbox_before_inbox(self):
-        # zh-CN Gmail names Sent "[Gmail]/&XfJT0ZCuTvY-"; a reply to oneself has an unauthenticated INBOX copy.
+    def test_fetch_reads_the_localized_sent_mailbox_and_what_the_owners_other_address_sent(self):
+        # zh-CN Gmail names Sent "[Gmail]/&XfJT0ZCuTvY-"; a reply to oneself has an unauthenticated received copy.
         subject = mailbus.week_subject("2026-W51")
         own = make_inbound(subject="Re: " + subject, message_id="<own@mail.example.com>", auth_results=None,
                            body="Owner prose.")
-        spoof = make_inbound(subject="Re: " + subject, message_id="<spoof@evil>", auth_results=None, body="x")
-        boxes = {'"[Gmail]/&XfJT0ZCuTvY-"': [own], "INBOX": [own, spoof]}
+        qq = make_inbound(sender="10001@qq.example", subject="回复：Re: " + subject, message_id="<tencent_1@qq.example>",
+                          auth_results=ALIGNED.format("qq.example"), body="#P1 Prose.")
+        spoof = make_inbound(sender="10001@qq.example", subject="Re: " + subject, message_id="<spoof@evil>", auth_results=None, body="x")
+        boxes = {'"[Gmail]/&XfJT0ZCuTvY-"': [own], '"[Gmail]/&YkBnCZCuTvY-"': [own, qq, spoof], "INBOX": [own, spoof]}
 
         class FakeIMAP:
             def __init__(self, *args, **kwargs):
@@ -255,14 +401,16 @@ class MailbusTests(unittest.TestCase):
             def list(self):
                 return "OK", [b'(\\HasNoChildren) "/" "INBOX"',
                               b'(\\HasChildren \\Noselect) "/" "[Gmail]"',
-                              b'(\\HasNoChildren \\Sent) "/" "[Gmail]/&XfJT0ZCuTvY-"']
+                              b'(\\HasNoChildren \\Sent) "/" "[Gmail]/&XfJT0ZCuTvY-"',
+                              b'(\\All \\HasNoChildren) "/" "[Gmail]/&YkBnCZCuTvY-"']
             def select(self, name, readonly=False):
                 if name not in boxes:
                     return "NO", [b"unknown mailbox"]
                 self.box = name
                 return "OK", [b"1"]
             def search(self, charset, *criteria):
-                return "OK", [" ".join(str(i + 1) for i in range(len(boxes[self.box]))).encode()]
+                sender = criteria[1].strip('"') if criteria[0] == "FROM" else ""
+                return "OK", [" ".join(str(i + 1) for i, m in enumerate(boxes[self.box]) if sender in m["From"]).encode()]
             def fetch(self, num, spec):
                 return "OK", [(b"1 (RFC822)", boxes[self.box][int(num) - 1].as_bytes())]
 
@@ -270,18 +418,20 @@ class MailbusTests(unittest.TestCase):
         with patch.object(mailbus.imaplib, "IMAP4_SSL", FakeIMAP):
             fetched = mailbus._default_imap_fetch(cfg, [subject])
         self.assertEqual([(label, m["Message-ID"]) for label, m in fetched],
-                         [(mailbus.SENT_LABEL, "<own@mail.example.com>"), ("INBOX", "<spoof@evil>")])
-        self.assertEqual([mailbus.verify_sender(m, cfg, label)[0] for label, m in fetched], [True, False])
+                         [(mailbus.SENT_LABEL, "<own@mail.example.com>"), (mailbus.RECEIVED_LABEL, "<tencent_1@qq.example>"),
+                          (mailbus.RECEIVED_LABEL, "<spoof@evil>")])
+        self.assertEqual([mailbus.verify_sender(m, cfg, label)[0] for label, m in fetched], [True, True, False])
 
         class NoSpecialUse(FakeIMAP):
             def list(self):
                 return "OK", [b'(\\HasNoChildren) "/" "INBOX"']
-        self.assertEqual(mailbus._sent_mailbox(NoSpecialUse()), mailbus.SENT_FALLBACK_MAILBOX)
+        self.assertEqual(mailbus._mailbox(NoSpecialUse(), "\\Sent", mailbus.SENT_FALLBACK_MAILBOX), mailbus.SENT_FALLBACK_MAILBOX)
+        self.assertEqual(mailbus._mailbox(NoSpecialUse(), "\\All", "INBOX"), "INBOX")
 
         class LiteralName(FakeIMAP):
             def list(self):
                 return "OK", [(b'(\\HasNoChildren \\Sent) "/" {11}', b'Sent "Box"')]
-        self.assertEqual(mailbus._sent_mailbox(LiteralName()), '"Sent \\"Box\\""')
+        self.assertEqual(mailbus._mailbox(LiteralName(), "\\Sent", "INBOX"), '"Sent \\"Box\\""')
 
     def test_single_pending_fallback_ignores_reply_written_before_the_request(self):
         pending = {"P1": {"short_id": "P1", "kind": "hitl_pr", "status": "pending",
@@ -601,8 +751,7 @@ class MailbusTests(unittest.TestCase):
         tick()
         self.assertEqual(sent, [], "the next tick tries again before the owner hears of it")
         self.assertEqual(tick()[0]["status"], "replied")
-        self.assertEqual((tick(), len(sent)), ([], 1))
-        (self.state / "mail-processed.jsonl").unlink(missing_ok=True)
+        self.assertEqual((tick(), sent), ([], []), "a posted reply needs no receipt")
 
     def test_reply_to_a_submitted_or_removed_item_does_not_ship(self):
         item_dir = self.root / "item-done"
@@ -619,7 +768,7 @@ class MailbusTests(unittest.TestCase):
         self.assertEqual((out["ok"], out["status"]), (False, "item_missing"))
         self.assertEqual(mailbus._default_apply_action(gone, "SKIP", "", "<m5@ex>")["status"], "item_missing")
 
-    def test_requests_a_shift_settled_are_closed_and_each_pr_is_linked_once(self):
+    def test_requests_a_shift_settled_are_closed_without_mail(self):
         dirs = {}
         for name, meta in (("shipped", {"pr_url": "https://github.com/o/r/pull/9"}), ("waiting", {"status": "preparing"}),
                            ("parked", {"status": "parked"}), ("rebuilt", {"status": "preparing"})):
@@ -637,36 +786,25 @@ class MailbusTests(unittest.TestCase):
             "P2": req("P2", "waiting"), "P5": req("P5", "parked"), "P6": req("P6", "gone"),
             "P7": req("P7", "rebuilt"), "P10": req("P10", "rebuilt")}}))
         at = dt.datetime(2026, 12, 21, 2, 0, tzinfo=dt.timezone.utc)
-        sent = []
 
         def items():
             return json.loads((self.state / "mail-pending.json").read_text())["items"]
 
-        dry = mailbus.reconcile_submitted(at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg(), dry_run=True)
+        dry = mailbus.reconcile_submitted(at=at, dry_run=True)
         self.assertEqual(dry["submitted"], [{"short_ids": ["P1", "P4"], "url": "https://github.com/o/r/pull/9"}])
         self.assertEqual({c["short_id"]: c["status"] for c in dry["closed"]},
                          {"P5": "withdrawn", "P6": "withdrawn", "P7": "superseded"})
-        self.assertEqual((sent, items()["P1"]["status"]), ([], "pending"))
-
-        def broken(cfg, msg):
-            raise OSError("smtp down")
-
-        failed = mailbus.reconcile_submitted(at=at, smtp_send=broken, cfg=make_cfg())
-        self.assertEqual(len(failed["errors"]), 1)
+        self.assertEqual(items()["P1"]["status"], "pending")
+        with patch.object(mailbus, "send_in_thread") as mailed:
+            self.assertEqual(mailbus.reconcile_submitted(at=at), dry)
+            again = mailbus.reconcile_submitted(at=at)
+        mailed.assert_not_called()
+        self.assertEqual((again["submitted"], again["closed"]), ([], []))
         state = items()
-        # The link was not delivered, so its requests stay open for the next tick; the rest close without mail.
-        self.assertEqual((state["P1"]["status"], state["P4"]["status"]), ("pending", "pending"))
-        self.assertEqual({k: state[k]["status"] for k in ("P5", "P6", "P7", "P10", "P2")},
-                         {"P5": "withdrawn", "P6": "withdrawn", "P7": "superseded", "P10": "pending", "P2": "pending"})
-
-        done = mailbus.reconcile_submitted(at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        self.assertEqual(done["errors"], [])
-        state = items()
-        self.assertEqual((state["P1"]["status"], state["P4"]["status"], state["P1"]["resolved_by"]), ("submitted", "submitted", "shift"))
-        self.assertEqual(len(sent), 1)
-        self.assertIn("[已提交 PR | #P4] https://github.com/o/r/pull/9", sent[0].get_content())
-        again = mailbus.reconcile_submitted(at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        self.assertEqual((again["submitted"], again["closed"], len(sent)), ([], [], 1))
+        self.assertEqual({k: state[k]["status"] for k in state},
+                         {"P1": "submitted", "P4": "submitted", "P3": "submitted", "P5": "withdrawn", "P6": "withdrawn", "P7": "superseded",
+                          "P10": "pending", "P2": "pending"})
+        self.assertEqual((state["P1"]["resolved_by"], state["P1"]["url"]), ("shift", "https://github.com/o/r/pull/9"))
 
     def test_gate_accepts_owner_prose_for_this_head(self):
         from factory.core import gate

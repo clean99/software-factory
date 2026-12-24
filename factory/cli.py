@@ -654,6 +654,11 @@ def cmd_notify(a):
     from factory.core import notify
 
     notify.send(a.message)
+    if not a.owner_step:
+        return 0
+    result = notify.ask_owner(a.message, a.owner_step)
+    emit(result)
+    return 0 if result["ok"] else 1
 
 
 def cmd_stop_check(a):
@@ -963,8 +968,9 @@ def main(argv=None):
 
     sub.add_parser("status", help="items and PRs by status").set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("notify", help="desktop notification")
+    s = sub.add_parser("notify", help="desktop notification; mailed to the owner only with --owner-step")
     s.add_argument("message")
+    s.add_argument("--owner-step", help="the one thing only the owner can do about it (sign, log in, approve, decide what blocks work), with its link; never a report or an optional question")
     s.set_defaults(fn=cmd_notify)
 
     sub.add_parser("stop-check", help="Claude Code Stop hook").set_defaults(fn=cmd_stop_check)

@@ -5,7 +5,9 @@ Runs under an exclusive non-blocking file lock (workspace/leases/event-loop.lock
 and performs three decoupled checks:
   1. Poll Gmail weekly thread replies via mailbus and apply verified actions.
   2. Watchdog health checks (scheduler service, OAuth expiry, consecutive shift
-     failures, stale worker leases, a silent radar) -> deduplicated email alert.
+     failures, stale worker leases, a silent radar) -> workspace/state/incidents.json,
+     which `bin/factory next` shows to the shifts. The owner gets a mail only for
+     what needs the owner: a login, or a factory at a standstill for half a day.
   3. Decoupled public snapshot refresh: when ledger/suite inputs changed since
      the last publish stamp, invoke `bin/factory public publish` under its own
      publish.lock without touching shift active.lock.
@@ -27,6 +29,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PUBLISH_TIMEOUT = 600
 # The scheduler writes radar.json after every pass, minutes apart; this much silence means nobody is watching.
 RADAR_SILENCE = dt.timedelta(minutes=45)
+# Quota pauses and restarts end by themselves within hours. After this long without any, somebody has to look.
+STANDSTILL = dt.timedelta(hours=12)
+PUBLISH_FAILED = "public-publish-failed"
+STANDSTILL_KEYS = {"scheduler-down", "consecutive-shift-failures", "radar-silent"}
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -127,13 +133,16 @@ def check_health(*, logs_dir=None, check_systemd=None, at=None):
         })
 
     summaries = recent_shift_summaries(logs_dir, limit=5)
-    for row in summaries[:2]:
+    for row in summaries:
+        if row.get("status") == "exited 0":
+            break  # a session has worked since: the login is fine again
         status_text = str(row.get("status") or "") + " " + str(row.get("reason") or "")
         if "oauth" in status_text.lower() or "failed to authenticate" in status_text.lower():
             incidents.append({
-                "key": f"oauth-expired-{row.get('run_key') or row.get('name')}",
-                "title": "Claude OAuth 会话失效",
+                "key": "oauth-expired",
+                "title": "Claude 登录失效，工厂现在开不了会话",
                 "body": f"班次 {row.get('name')} 报告认证失败：{status_text.strip()[:300]}",
+                "owner_step": "在开发机上重新登录 Claude Code。",
             })
             break
 
@@ -184,6 +193,29 @@ def check_health(*, logs_dir=None, check_systemd=None, at=None):
         })
 
     return incidents
+
+
+def note_incidents(incidents, *, checked, at):
+    """Save the open incidents with the time each was first seen, and return them so. Those of a check that did not run now
+    (not in `checked`) stay as they were."""
+    path = mailbus.state_dir() / mailbus.INCIDENTS
+    before = read_json(path, {})
+    before = before if isinstance(before, dict) else {}
+    found = {inc["key"]: {**inc, "since": (before.get(inc["key"]) or {}).get("since") or iso(at)} for inc in incidents}
+    after = {**{key: old for key, old in before.items() if not checked(key)}, **found}
+    if after != before:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, after)
+    return list(found.values())
+
+
+def owner_step(incident, at):
+    """What only the owner can do about this incident; None while the factory can still get over it."""
+    if incident.get("owner_step"):
+        return incident["owner_step"]
+    if incident["key"] in STANDSTILL_KEYS and at - parse_iso(incident["since"]) >= STANDSTILL:
+        return f"工厂从 {incident['since'][:16].replace('T', ' ')}（UTC）起没有恢复，自己好不了。请打开 Claude Code，让它检查开发机上的工厂。"
+    return None
 
 
 def compute_publish_digest(logs_dir=None):
@@ -242,7 +274,7 @@ def maybe_trigger_publish(*, logs_dir=None, dry_run=False, runner=None):
 
 
 def run_tick(*, dry_run=False, skip_publish=False, logs_dir=None,
-             mail_poller=None, alert_sender=None, check_systemd=None,
+             mail_poller=None, owner_asker=None, check_systemd=None,
              publish_runner=None):
     with exclusive_lock() as acquired:
         if not acquired:
@@ -255,48 +287,40 @@ def run_tick(*, dry_run=False, skip_publish=False, logs_dir=None,
         except Exception as error:
             result["mail"] = {"ok": False, "error": str(error)}
 
-        incidents = check_health(logs_dir=logs_dir, check_systemd=check_systemd)
+        at = now()
+        incidents = check_health(logs_dir=logs_dir, check_systemd=check_systemd, at=at)
+        if not result["mail"].get("ok"):
+            incidents.append({"key": "mail-unread", "title": "收不到本人的回信", "body": str(result["mail"].get("error") or "")[:300]})
         result["incidents"] = [inc["key"] for inc in incidents]
-        sender = alert_sender or mailbus.send_alert
-        alerts = []
-        for inc in incidents:
-            if dry_run:
-                alerts.append({"key": inc["key"], "dry_run": True})
-            else:
-                try:
-                    alerts.append(sender(inc["key"], inc["title"], inc["body"]))
-                except Exception as error:
-                    alerts.append({"key": inc["key"], "ok": False, "error": str(error)})
+        asks = []
+        if not dry_run:
+            for inc in note_incidents(incidents, checked=lambda key: key != PUBLISH_FAILED, at=at):
+                if step := owner_step(inc, at):
+                    asks.append((inc["key"], f"{inc['title']}\n{inc['body']}", step, 24))
         if prereview.is_required():
-            pending_pre = prereview.pending_items()
-            result["prereview_pending"] = len(pending_pre)
-            for item_info in pending_pre:
-                sha_short = (item_info.get("head_sha") or "draft")[:8]
-                key = f"prereview-{item_info['action']}-{item_info['slug']}-{sha_short}"
-                title = f"[待外部 Review 放行] {item_info.get('repo')} — {item_info.get('slug')}"
-                body = (
-                    f"Fallback 模型班次已完成准备，等待外部代码审查后才能提交：\n"
-                    f"- 动作：{item_info['action']}\n"
-                    f"- 仓库：{item_info.get('repo')}\n"
-                    f"- 条目：{item_info['item']}\n"
-                    f"- HEAD：{item_info.get('head_sha') or '(draft)'}\n\n"
-                    f"请在审查无误后放行：bin/factory prereview approve --item {item_info['item']} --action {item_info['action']}"
-                )
-                if not dry_run:
-                    try:
-                        alerts.append(sender(key, title, body, cooldown_hours=24))
-                    except Exception as error:
-                        alerts.append({"key": key, "ok": False, "error": str(error)})
-        result["alerts"] = alerts
+            waiting = prereview.pending_items()
+            result["prereview_pending"] = len(waiting)
+            for row in waiting:
+                sha_short = (row.get("head_sha") or "draft")[:8]
+                asks.append((f"prereview-{row['action']}-{row['slug']}-{sha_short}",
+                             f"[待外部 Review 放行] {row.get('repo')} — {row.get('slug')}\n"
+                             f"Fallback 模型班次已完成准备，外部代码审查通过后才能提交：\n- 动作：{row['action']}\n"
+                             f"- 条目：{row['item']}\n- HEAD：{row.get('head_sha') or '(draft)'}",
+                             f"审查无误后放行：bin/factory prereview approve --item {row['item']} --action {row['action']}", None))
+        sender = owner_asker or mailbus.ask_owner
+        result["asked"] = []
+        for key, what, step, hours in asks if not dry_run else ():
+            try:
+                result["asked"].append({"key": key, **sender(key, what, step, cooldown_hours=hours)})
+            except Exception as error:
+                result["asked"].append({"key": key, "ok": False, "error": str(error)})
 
         if not skip_publish:
             pub = maybe_trigger_publish(logs_dir=logs_dir, dry_run=dry_run, runner=publish_runner)
             result["publish"] = pub
-            if pub.get("ran") and not pub.get("ok") and not dry_run:
-                try:
-                    sender("public-publish-failed", "公开看板发布失败", str(pub.get("error") or "")[:500])
-                except Exception:
-                    pass
+            if pub.get("ran"):
+                failed = [] if pub.get("ok") else [{"key": PUBLISH_FAILED, "title": "公开看板发布失败", "body": str(pub.get("error") or "")[:500]}]
+                note_incidents(failed, checked=lambda key: key == PUBLISH_FAILED, at=at)
 
         return result
 

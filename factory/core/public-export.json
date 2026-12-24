@@ -158,6 +158,7 @@
     "tests/test_sync.py",
     "tests/test_watch.py",
     "factory/core/mailbus.py",
+    "factory/core/mailtext.py",
     "schedule/event-loop.py",
     "tests/test_leaks_cache.py",
     "tests/test_publish_lock.py",

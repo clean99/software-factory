@@ -1858,6 +1858,19 @@ class NextActions(unittest.TestCase):
         self.assertEqual(item.file("follow.json").read_bytes(), before)
         self.assertNotIn(item.dir, nextaction.code_items())
 
+    def test_a_shift_sees_what_the_watchdog_found_and_an_urgent_run_does_not(self):
+        state = self.root / "mail-state"
+        state.mkdir()
+        write_json(state / nextaction.mailbus.INCIDENTS, {"public-publish-failed": {"key": "public-publish-failed", "title": "公开看板发布失败",
+                                                                                     "body": "timed out", "since": "2026-12-23T09:00:00+00:00"}})
+        with patch.dict(os.environ, {"FACTORY_MAIL_STATE_DIR": str(state)}):
+            report, = self.actions("report")
+            self.assertIn("Open incident since 2026-12-23T09:00: 公开看板发布失败 (public-publish-failed)", report["why"])
+            with patch.dict(os.environ, {"FACTORY_SCOPE": "feedback"}):
+                self.assertNotIn("Open incident", " ".join(entry["why"] for entry in self.actions()))
+        with patch.dict(os.environ, {"FACTORY_MAIL_STATE_DIR": str(self.root / "none")}):
+            self.assertNotIn("Open incident", self.actions("report")[0]["why"])
+
     def test_follow_blocker_preserves_owner_only_escalation_without_duplicate_actions(self):
         item = self.item("owner-prerequisite", status="submitted", pr_url="https://github.com/o/r/pull/1")
         row = self.row(item=str(item.dir.relative_to(self.root)))
@@ -1872,7 +1885,7 @@ class NextActions(unittest.TestCase):
         self.assertNotIn("or create an owner action", report["why"])
         self.assertIn("Legal agreements, account/settings work and required owner-authored prose", report["why"])
         self.assertIn("docs/owner-actions.md", report["why"])
-        self.assertIn("notify once", report["why"])
+        self.assertIn("mail the owner once with `bin/factory notify", report["why"])
         self.assertIn("Do not duplicate owner actions or escalate ordinary environmental blockers", report["why"])
         self.clock += dt.timedelta(hours=1)
         self.event("maintainer-comment", row, key=event["key"])

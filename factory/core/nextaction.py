@@ -2269,8 +2269,13 @@ def actions(observe=True, include_release=True):
         why += (f"\nNot re-dispatched: {entry['item']} — " + "; ".join(entry["blockers"])
                 + f" Reopen when: {entry['reopen_when']} New feedback or a changed head also permits reassessment; "
                 "refreshing the same observation does not. Continue unrelated work; do not retry this action. "
-                "Legal agreements, account/settings work and required owner-authored prose go in docs/owner-actions.md; notify once. "
+                "Legal agreements, account/settings work and required owner-authored prose go in docs/owner-actions.md; mail the owner "
+                "once with `bin/factory notify \"<what>\" --owner-step \"<what only the owner can do, with its link>\"`. "
                 "Do not duplicate owner actions or escalate ordinary environmental blockers.")
+    if scope not in URGENT_SCOPES and issue is None:
+        for key, incident in (read_json(mailbus.state_dir() / mailbus.INCIDENTS, {}) or {}).items():
+            why += (f"\nOpen incident since {incident['since'][:16]}: {incident['title']} ({key}). Nobody is mailed about it: find the cause with "
+                    "docs/repairs.md, or record what you found in the shift report.")
     if issue is None:
         result.append(action("report", today.isoformat(), [sentence, blocked] if blocked else sentence, sentence, why,
                              ["Relay this sentence to the owner unchanged: " + sentence], "Acknowledge this ID after relaying the sentence."))

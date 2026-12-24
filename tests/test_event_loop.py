@@ -78,15 +78,49 @@ class EventLoopTests(unittest.TestCase):
         self.assertIn("scheduler-down", keys)
         self.assertIn("consecutive-shift-failures", keys)
         self.assertIn("stale-worker-lease", keys)
-        self.assertTrue(any(k.startswith("oauth-expired-") for k in keys))
+        self.assertIn("oauth-expired", keys)
+        worked = self.logs_dir / "auto-express" / "summary.json"
+        worked.parent.mkdir()
+        worked.write_text(json.dumps({"name": "auto-express", "status": "exited 0"}))
+        os.utime(worked, (now_dt.timestamp(), now_dt.timestamp()))
+        later = {inc["key"] for inc in EVENT_LOOP.check_health(logs_dir=self.logs_dir, check_systemd=lambda: {"checked": False}, at=now_dt)}
+        self.assertFalse(later & {"oauth-expired", "consecutive-shift-failures"}, "a session has worked since")
+
+    def test_the_owner_is_mailed_for_a_login_or_a_long_standstill_and_the_shifts_see_the_rest(self):
+        start, asked = dt.datetime(2026, 12, 15, 14, 0, tzinfo=dt.timezone.utc), []
+        saved = self.state_dir / EVENT_LOOP.mailbus.INCIDENTS
+        failed = {"key": "consecutive-shift-failures", "title": "连续 2 个班次未正常结束", "body": "x"}
+        lease = {"key": "stale-worker-lease", "title": "租约", "body": "y"}
+        login = {"key": "oauth-expired", "title": "登录失效", "body": "z", "owner_step": "重新登录。"}
+
+        def tick(hours, incidents, mail=None, publish=None):
+            asked.clear()
+            with patch.object(EVENT_LOOP, "now", return_value=start + dt.timedelta(hours=hours)), \
+                    patch.object(EVENT_LOOP, "check_health", return_value=[dict(inc) for inc in incidents]), \
+                    patch.object(EVENT_LOOP, "maybe_trigger_publish", return_value=publish or {"ran": False}):
+                EVENT_LOOP.run_tick(logs_dir=self.logs_dir, mail_poller=lambda: mail or {"ok": True},
+                                    owner_asker=lambda key, what, step, cooldown_hours: asked.append((key, step, cooldown_hours)) or {"ok": True})
+            return [key for key, *_ in asked], sorted(json.loads(saved.read_text())) if saved.exists() else []
+
+        self.assertEqual(tick(0, []), ([], []))
+        self.assertEqual(tick(0, [failed, lease], publish={"ran": True, "ok": False, "error": "timed out"}),
+                         ([], ["consecutive-shift-failures", "public-publish-failed", "stale-worker-lease"]))
+        self.assertEqual(tick(11.9, [failed, lease])[0], [])
+        self.assertEqual(tick(12, [failed, lease])[0], ["consecutive-shift-failures"], "nobody but the owner can look now")
+        self.assertIn("2026-12-15 14:00", asked[0][1])
+        self.assertEqual(asked[0][2], 24)
+        self.assertEqual(tick(13, [lease]), ([], ["public-publish-failed", "stale-worker-lease"]))
+        self.assertEqual(tick(14, [failed], publish={"ran": True, "ok": True}), ([], ["consecutive-shift-failures"]), "a new failure starts its own half day")
+        self.assertEqual(tick(15, [login]), (["oauth-expired"], ["oauth-expired"]))
+        self.assertEqual(tick(16, [], mail={"ok": False, "error": "login refused"}), ([], ["mail-unread"]))
 
     def test_unconfigured_mail_and_publish(self):
-        sent_alerts = []
+        asked = []
         published = []
         out = EVENT_LOOP.run_tick(
             skip_publish=True,
             logs_dir=self.logs_dir,
-            alert_sender=lambda k, t, b: sent_alerts.append((k, t)) or {"ok": True, "sent": False},
+            owner_asker=lambda key, what, step, cooldown_hours: asked.append(key) or {"ok": True, "sent": False},
             check_systemd=lambda: {"checked": True, "active": True, "state": "active"},
             publish_runner=lambda cmd: published.append(cmd) or {"returncode": 0},
         )

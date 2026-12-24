@@ -1,10 +1,11 @@
-"""Single-thread Gmail control bus for alerts and owner-typed prose approvals.
+"""Single-thread mail control bus for what only the owner can do. No reports, receipts or notices go out.
 
 All outbound messages within an ISO week attach to one RFC 5322 thread via
 Subject, Message-ID, In-Reply-To, and References headers so Gmail stays below
-its per-thread message split ceiling while keeping alerts and approvals in one
+its per-thread message split ceiling while keeping requests and answers in one
 conversation. Credentials live strictly outside the repository at
-~/.config/software-factory/mail.json (overridable via FACTORY_MAIL_CONFIG).
+~/.config/software-factory/mail.json (overridable via FACTORY_MAIL_CONFIG),
+which also names the mailbox the owner reads (send_to) when it is another one.
 When unconfigured, every operation degrades cleanly without failing shifts.
 """
 import contextlib
@@ -25,36 +26,41 @@ import ssl
 import subprocess
 import sys
 
-from factory.core import ledger, privacy
+from factory.core import ledger, mailtext, privacy
 from factory.util import CONFIG, GITHUB_URL, ROOT, CommandError, Item, git, iso, now, parse_iso, read_json, write_json
 
 DEFAULT_CONFIG_PATH = pathlib.Path(os.path.expanduser("~")) / ".config" / "software-factory" / "mail.json"
-DEFAULT_COOLDOWN_HOURS = 6
 MAX_REFERENCES = 12
+INCIDENTS = "incidents.json"  # in the state folder: what the watchdog in schedule/event-loop.py finds wrong with the factory
 ORIGIN_HEADER = "X-OSS-Factory-Origin"
 ORIGIN_VALUE = "outbound"
 # Folder label poll_and_apply passes to verify_sender for the account's own Sent mailbox, whatever Gmail calls it.
 SENT_LABEL = "[Gmail]/Sent Mail"
+RECEIVED_LABEL = "All Mail"
 SENT_FALLBACK_MAILBOX = f'"{SENT_LABEL}"'
 LIST_LINE_RE = re.compile(r'^\((?P<flags>[^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s+(?P<name>.+)$', re.I)
 
 SHORT_ID_RE = re.compile(r"(?:^|\s)#([PRW]\d+)\b", re.I)
 REPLY_TRIES = 8  # ticks of 15 minutes, about two hours of a GitHub outage
+# What became of the owner's reply is mailed only when it asks something of the owner again (2026-12-23).
+ASKS_AGAIN = {"unclear", "empty", "prose_refused", "reply_failed", "need_approve", "dirty_worktree"}
 LEADING_CMD_RE = re.compile(r"^\s*(APPROVE|SKIP|DROP|PAUSE|RESUME)\b(?:\s+#?([PRW]\d+))?\b", re.I)
 QUOTED_HEADER_PATTERNS = (
     re.compile(r"^\s*On\s+.+\s+wrote:\s*$", re.I),
     re.compile(r"^\s*在\s+.+\s*写道[：:]\s*$"),
-    # Gmail zh-CN attribution: "<owner@example.com> 于2026年12月18日周五 06:06写道："
-    re.compile(r"^.*<[^<>@\s]+@[^<>\s]+>\s*于\s*\d{4}年\d{1,2}月\d{1,2}日\s*(?:周|星期)[一二三四五六日天]\s*\d{1,2}:\d{2}\s*写道[：:]\s*$"),
-    re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}\s*$", re.I),
+    # A line with an address, a date and a time, such as Gmail's "<owner@example.com> 于2026年12月18日周五 06:06写道："
+    re.compile(r"^(?=.*@)(?=.*\d{4}年\d{1,2}月\d{1,2}日)(?=.*\d{1,2}:\d{2}).*写道\s*[：:]\s*$"),
+    # QQ Mail writes "------------------ 原始邮件 ------------------", its app "---Original---", its new page the bare words.
+    re.compile(r"^\s*-{2,}\s*(?:Original(?: Message)?|原始邮件|原邮件|转发邮件)\s*-{2,}\s*$", re.I),
+    re.compile(r"^\s*(?:原始邮件|原邮件)\s*[：:]?\s*$"),
     re.compile(r"^\s*From:\s+.+$", re.I),
-    re.compile(r"^\s*发件人[：:]\s+.+$"),
+    re.compile(r"^\s*(?:发件人|发件时间|发送时间|收件人)\s*[：:].*$"),
 )
 SIGNATURE_PATTERNS = (
     re.compile(r"^\s*--\s*$"),
     re.compile(r"^\s*Sent from my (?:iPhone|iPad|Android|Galaxy|Pixel|mobile)", re.I),
     re.compile(r"^\s*Get Outlook for ", re.I),
-    re.compile(r"^\s*发自我的\s*(?:iPhone|iPad|手机)"),
+    re.compile(r"^\s*(?:发自|来自)\s*(?:我的|QQ|手机|iPhone|iPad).{0,30}$"),
 )
 
 
@@ -88,7 +94,8 @@ def load_mail_config():
     owners = data.get("owner_addresses")
     if not isinstance(owners, list) or not owners:
         owners = [address]
-    owner_set = sorted({str(a).strip().lower() for a in owners if isinstance(a, str) and a.strip()})
+    send_to = str(data.get("send_to") or "").strip().lower()
+    owner_set = sorted({a.strip().lower() for a in [*owners, send_to] if isinstance(a, str) and a.strip()})
     if not owner_set:
         return None
     return {
@@ -99,6 +106,7 @@ def load_mail_config():
         "imap_host": str(data.get("imap_host") or "imap.gmail.com").strip(),
         "imap_port": int(data.get("imap_port") or 993),
         "owner_addresses": owner_set,
+        "send_to": send_to or owner_set[0],
     }
 
 
@@ -221,7 +229,7 @@ def _default_smtp_send(cfg, msg):
             client.send_message(msg)
 
 
-def send_in_thread(body, *, tag="msg", recipient=None, at=None, smtp_send=None, cfg=None):
+def send_in_thread(body, *, tag="msg", at=None, smtp_send=None, cfg=None):
     """Send a plain-text message attached to the current ISO week's single thread."""
     cfg = cfg if cfg is not None else load_mail_config()
     if not cfg:
@@ -240,7 +248,7 @@ def send_in_thread(body, *, tag="msg", recipient=None, at=None, smtp_send=None, 
         message_id = _make_message_id(tag, when)
         msg = EmailMessage()
         msg["From"] = cfg["address"]
-        msg["To"] = recipient or cfg["owner_addresses"][0]
+        msg["To"] = cfg["send_to"]
         msg["Date"] = formatdate(when.timestamp(), usegmt=True)
         msg["Message-ID"] = message_id
         msg[ORIGIN_HEADER] = ORIGIN_VALUE
@@ -279,13 +287,12 @@ def send_in_thread(body, *, tag="msg", recipient=None, at=None, smtp_send=None, 
         return {"ok": True, "configured": True, "sent": True, "week": week_key, "subject": msg["Subject"], "message_id": message_id}
 
 
-def send_alert(incident_key, title, body, *, cooldown_hours=DEFAULT_COOLDOWN_HOURS, at=None, smtp_send=None, cfg=None):
-    """Send a deduplicated alert into the weekly thread, respecting per-key cooldown."""
+def ask_owner(key, what, step, *, cooldown_hours=None, at=None, smtp_send=None, cfg=None):
+    """Mail one step that only the owner can take. The same key is mailed again only after the cooldown, or never without one."""
     cfg = cfg if cfg is not None else load_mail_config()
     if not cfg:
         return {"ok": True, "configured": False, "sent": False}
     when = at or now()
-    key = str(incident_key or title).strip() or "alert"
     with _state_lock() as folder:
         cpath = _cooldown_path(folder)
         cooldowns = read_json(cpath)
@@ -293,9 +300,9 @@ def send_alert(incident_key, title, body, *, cooldown_hours=DEFAULT_COOLDOWN_HOU
             cooldowns = {}
         raw_last = cooldowns.get(key)
         last = parse_iso(raw_last) if isinstance(raw_last, str) and raw_last else None
-        if last and (when - last) < dt.timedelta(hours=cooldown_hours):
-            return {"ok": True, "configured": True, "sent": False, "suppressed": "cooldown", "key": key}
-    text = f"[ALERT | {key}] {title}\n\n{body.strip()}"
+        if last and (cooldown_hours is None or when - last < dt.timedelta(hours=cooldown_hours)):
+            return {"ok": True, "configured": True, "sent": False, "already_asked": raw_last, "key": key}
+    text = f"[需要你处理] {what.strip()}\n\n要做的事：{step.strip()}"
     result = send_in_thread(text, tag=f"alert-{key[:24]}", at=when, smtp_send=smtp_send, cfg=cfg)
     if result.get("sent"):
         with _state_lock() as folder:
@@ -472,9 +479,10 @@ def _save_owner_reply(item, short_id, body):
 
 def asked_owner(url, since):
     """The #R of a request for the owner's words in this thread or PR that was sent after `since`, whatever came of it: a
-    request the owner skipped is an answer too, and a pending one must not be sent twice."""
+    request the owner skipped is an answer too, and a pending one must not be sent twice. Only an answer to code that had
+    changed meanwhile was not used, so the owner is asked again."""
     for short_id, entry in _read_pending(state_dir())["items"].items():
-        if entry.get("kind") == "hitl_reply" and str(entry.get("thread") or entry.get("pr_url")).lower() == url.lower() \
+        if entry.get("kind") == "hitl_reply" and entry.get("status") != "stale_sha" and str(entry.get("thread") or entry.get("pr_url")).lower() == url.lower() \
                 and parse_iso(entry["created_at"]) >= since:
             return short_id
     return None
@@ -584,6 +592,10 @@ def _request_thread_reply(item, thread, quote, notes, when, smtp_send, cfg):
     return {"ok": True, "configured": True, "sent": True, "short_id": short_id, "message_id": sent["message_id"]}
 
 
+def _not_posted(short_id, reason):
+    return f"[没有发出去 | #{short_id}] 原因：{reason[:240]}\n请改好后以 #{short_id} 开头再回一次；不想回了就回 SKIP #{short_id}。"
+
+
 def _post_thread_reply(entry, body):
     """The owner's words go into the issue thread. A finished item is watched again, so the next answer reaches the owner."""
     from factory.oss import plan, thread_reply
@@ -595,8 +607,7 @@ def _post_thread_reply(entry, body):
     except (SystemExit, Exception) as error:
         # A refusal of the text needs the owner; anything else, such as a GitHub outage, is tried again by the next ticks.
         reason = str(error) or type(error).__name__
-        return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit),
-                "reply": f"[发送回复失败 | #{short_id}] {reason[:240]}"}
+        return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit), "reply": _not_posted(short_id, reason)}
     if item.meta.get("status") in plan.INACTIVE - plan.PARKED - {"merged"}:
         # The conversation is watched again, but the question itself stays ended and takes no place in the proposal window.
         ended = item.meta.get("dropped_at") or item.meta.get("closed_at") or item.meta.get("updated_at") or iso()
@@ -657,7 +668,18 @@ def request_merge(branch, summary, *, expected_head_sha=None, suite_summary="", 
     return {"ok": True, "configured": True, "sent": True, "short_id": short_id, "message_id": sent["message_id"]}
 
 
-def strip_quoted_reply(text):
+def _drop_card(text, addresses):
+    """QQ Mail can end a mail with a card: the writer's nickname and, right below it, the address."""
+    lines = text.splitlines()
+    if not lines or lines[-1].strip(" <>").lower() not in addresses:
+        return text
+    lines.pop()
+    if len(lines) > 1 and lines[-1].strip() and not lines[-2].strip() and len(lines[-1].strip()) <= 30:
+        lines.pop()
+    return "\n".join(lines).rstrip()
+
+
+def strip_quoted_reply(text, addresses=()):
     """Extract only the owner's freshly typed top reply, stripping quoted thread text and signatures."""
     if not text:
         return ""
@@ -674,7 +696,7 @@ def strip_quoted_reply(text):
     # Trim trailing blank lines and quote-attribution lead-ins wrapped across two lines
     while kept and not kept[-1].strip():
         kept.pop()
-    return drop_signature("\n".join(kept).strip())
+    return drop_signature(_drop_card("\n".join(kept).strip(), addresses))
 
 
 SIGN_OFF = re.compile(
@@ -724,21 +746,14 @@ def drop_signature(text):
     return body if named and body else text
 
 
-def _extract_plain_body(msg):
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition") or "").lower():
-                payload = part.get_payload(decode=True)
-                if payload is not None:
-                    charset = part.get_content_charset() or "utf-8"
-                    return payload.decode(charset, errors="replace")
-        return ""
-    payload = msg.get_payload(decode=True)
-    if payload is None:
-        raw = msg.get_payload()
-        return raw if isinstance(raw, str) else ""
-    charset = msg.get_content_charset() or "utf-8"
-    return payload.decode(charset, errors="replace")
+def _vouched_for(msg, domain):
+    """Whether the receiving server found that this domain sent the mail. Only its own result counts, the topmost one: a pass
+    of another domain proves nothing about the From line, and a sender can add result headers of its own below."""
+    top = str((msg.get_all("Authentication-Results") or [""])[0]).lower()
+    top = re.sub(r"\([^()]*\)", " ", re.sub(r'"[^"]*"', '""', top))
+    own = re.escape(domain) + r"(?=\s|$)"
+    return any(re.search(rf"\bdmarc=pass\b.*\bheader\.from={own}|\bdkim=pass\b.*\bheader\.(?:i=[\w.+-]*@|d=){own}", clause, re.S)
+               for clause in top.split(";"))
 
 
 def verify_sender(msg, cfg, folder_name="INBOX"):
@@ -754,11 +769,9 @@ def verify_sender(msg, cfg, folder_name="INBOX"):
         return False, f"untrusted-sender:{sender_addr or 'empty'}"
     if "sent" in str(folder_name or "").lower():
         return True, "sent-folder"
-    auth_headers = " ".join(str(v) for v in (msg.get_all("Authentication-Results") or []))
-    auth_lower = auth_headers.lower()
-    if "dkim=pass" in auth_lower or "spf=pass" in auth_lower:
+    if _vouched_for(msg, sender_addr.rpartition("@")[2]):
         return True, "auth-results-pass"
-    return False, "missing-spf-dkim-pass"
+    return False, "sender-not-authenticated"
 
 
 def _alone(text, match):
@@ -878,14 +891,14 @@ def _decode_subject(msg):
         return str(raw)
 
 
-def _sent_mailbox(client):
-    """The quoted name of the account's Sent mailbox from its IMAP special-use flag.
+def _mailbox(client, flag, fallback):
+    """The quoted name of the account's mailbox with this IMAP special-use flag, such as \\Sent.
 
-    Gmail localizes it (zh-CN: "[Gmail]/&XfJT0ZCuTvY-"), so the English name only serves as the fallback."""
+    Gmail localizes the names (zh-CN Sent: "[Gmail]/&XfJT0ZCuTvY-"), so the English ones only serve as the fallback."""
     try:
         typ, data = client.list()
     except imaplib.IMAP4.error:
-        return SENT_FALLBACK_MAILBOX
+        return fallback
     def text(value):
         return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value or "")
 
@@ -895,25 +908,29 @@ def _sent_mailbox(client):
             if isinstance(line, tuple) and len(line) >= 2:  # name sent as an IMAP literal: (b'(...) "/" {N}', b'name')
                 line, literal = line[0], line[1]
             match = LIST_LINE_RE.match(text(line).strip())
-            if match and "\\sent" in match.group("flags").lower().split():
+            if match and flag.lower() in match.group("flags").lower().split():
                 if literal is not None:
                     return '"' + text(literal).replace("\\", "\\\\").replace('"', '\\"') + '"'
                 name = match.group("name").strip()
                 return name if name.startswith('"') else f'"{name}"'
-    return SENT_FALLBACK_MAILBOX
+    return fallback
 
 
 def _default_imap_fetch(cfg, subjects):
-    """Fetch raw RFC822 messages matching our weekly thread subjects from the Sent mailbox, then INBOX.
+    """Fetch raw RFC822 messages matching our weekly thread subjects: from Sent what the owner wrote in this account, and
+    from all received mail, archived or not, what the owner wrote from another address.
 
-    Sent comes first: a reply the owner addresses to this same account has a copy in both, and only the Sent copy
-    proves its sender, since Gmail adds no Authentication-Results to the INBOX copy of a message to oneself."""
+    A reply from this same account counts only by its Sent copy, which proves its sender: Gmail adds no
+    Authentication-Results to the received copy of a message to oneself."""
     results = []
     seen = set()
     context = ssl.create_default_context()
     with imaplib.IMAP4_SSL(cfg["imap_host"], int(cfg["imap_port"]), ssl_context=context) as client:
         client.login(cfg["address"], cfg["app_password"])
-        for label, mailbox in ((SENT_LABEL, _sent_mailbox(client)), ("INBOX", "INBOX")):
+        places = [(SENT_LABEL, _mailbox(client, "\\Sent", SENT_FALLBACK_MAILBOX), [])]
+        places += [(RECEIVED_LABEL, _mailbox(client, "\\All", "INBOX"), ["FROM", f'"{address}"'])
+                   for address in cfg["owner_addresses"] if address != cfg["address"].lower()]
+        for label, mailbox, sender in places:
             typ, _ = client.select(mailbox, readonly=True)
             if typ != "OK":
                 continue
@@ -921,7 +938,7 @@ def _default_imap_fetch(cfg, subjects):
                 criteria = _imap_subject_criteria(subj)
                 if not criteria:
                     continue
-                typ, data = client.search(None, *criteria)
+                typ, data = client.search(None, *sender, *criteria)
                 if typ != "OK" or not data or not data[0]:
                     continue
                 for num in data[0].split():
@@ -988,16 +1005,16 @@ def _seq(short_id):
     return int(digits) if digits else 0
 
 
-def reconcile_submitted(*, at=None, smtp_send=None, cfg=None, dry_run=False):
-    """Settle #P requests whose outcome a shift decided: send the PR link once, close the rest without mail.
+def reconcile_submitted(*, at=None, dry_run=False):
+    """Settle #P requests whose outcome a shift decided.
 
     A request refused in the mail path stays pending while its prose waits for the next shift. Without this it stayed
     pending after the PR opened (#P1), and requests for parked, removed or re-built items never closed, which made
-    later unnumbered replies ambiguous. A link is marked sent only after the mail went out, so a failed send retries."""
+    later unnumbered replies ambiguous."""
     from factory.oss.ship import STOPPED
 
     when = at or now()
-    links, closed = {}, []
+    submitted, closed = {}, []
     with _state_lock() as folder:
         pending = _read_pending(folder)
         open_requests = {sid: e for sid, e in pending["items"].items()
@@ -1007,43 +1024,30 @@ def reconcile_submitted(*, at=None, smtp_send=None, cfg=None, dry_run=False):
             key = e.get("item_target") or e["item_dir"]
             if _seq(sid) > _seq(newest.get(key)):
                 newest[key] = sid
-        for sid, e in open_requests.items():
+        for sid, e in sorted(open_requests.items(), key=lambda pair: _seq(pair[0])):
             meta = read_json(pathlib.Path(e["item_dir"]) / "item.json")
             newer = newest[e.get("item_target") or e["item_dir"]]
             if not isinstance(meta, dict):
                 closed.append((sid, "withdrawn", "item removed"))
             elif meta.get("pr_url"):
-                links.setdefault(meta["pr_url"], []).append(sid)
+                submitted.setdefault(meta["pr_url"], []).append(sid)
             elif meta.get("status") in STOPPED:
                 closed.append((sid, "withdrawn", f"item {meta['status']}"))
             elif newer != sid:
                 closed.append((sid, "superseded", f"newer request #{newer}"))
-        if closed and not dry_run:
+        if (closed or submitted) and not dry_run:
             for sid, status, why in closed:
                 pending["items"][sid].update(status=status, resolved_at=iso(when), resolved_by="reconcile", resolution=why)
+            for url, sids in submitted.items():
+                for sid in sids:
+                    pending["items"][sid].update(status="submitted", resolved_at=iso(when), resolved_by="shift", url=url)
             write_json(_pending_path(folder), pending)
-    out = {"submitted": [], "closed": [{"short_id": s, "status": st, "why": w} for s, st, w in closed], "errors": []}
-    for url, sids in links.items():
-        sids.sort(key=_seq)
-        out["submitted"].append({"short_ids": sids, "url": url})
-        if dry_run:
-            continue
-        try:
-            sent = send_in_thread(f"[已提交 PR | #{sids[-1]}] {url}", tag=f"ack-{sids[-1]}", at=when,
-                                  smtp_send=smtp_send, cfg=cfg)
-        except Exception as error:
-            sent = {"ok": False, "error": f"{type(error).__name__}: {error}"}
-        if not sent.get("ok", True):
-            out["errors"].append({"url": url, "error": sent.get("error") or "send failed"})
-            continue
-        with _state_lock() as folder:
-            pending = _read_pending(folder)
-            for sid in sids:
-                entry = pending["items"].get(sid)
-                if entry and entry.get("status") == "pending":
-                    entry.update(status="submitted", resolved_at=iso(when), resolved_by="shift", url=url)
-            write_json(_pending_path(folder), pending)
-    return out
+    return {"submitted": [{"short_ids": sids, "url": url} for url, sids in submitted.items()],
+            "closed": [{"short_id": s, "status": st, "why": w} for s, st, w in closed]}
+
+
+def _no_words(short_id):
+    return f"[没读到正文 | #{short_id}] 这封回信里没有读到你写的字（写在引用下面的读不到）。请把正文写在最上面，以 #{short_id} 开头再回一次。"
 
 
 def _default_apply_action(entry, verb, body, message_id):
@@ -1069,7 +1073,7 @@ def _default_apply_action(entry, verb, body, message_id):
 
     if kind == "hitl_pr":
         if not body.strip():
-            return {"ok": False, "status": "empty", "reply": f"[未提交 | #{short_id}] 回复正文为空，请直接回复 1-3 句 PR 说明。"}
+            return {"ok": False, "status": "empty", "reply": _no_words(short_id)}
         item = Item(entry["item_dir"])
         if item.meta.get("pr_url"):
             return {"ok": True, "status": "already_submitted", "url": item.meta["pr_url"],
@@ -1092,7 +1096,7 @@ def _default_apply_action(entry, verb, body, message_id):
 
     if kind == "hitl_reply":
         if not body.strip():
-            return {"ok": False, "status": "empty", "reply": f"[未发送 | #{short_id}] 回复正文为空。"}
+            return {"ok": False, "status": "empty", "reply": _no_words(short_id)}
         if entry.get("thread"):
             return _post_thread_reply(entry, body)
         item = Item(entry["item_dir"])
@@ -1115,8 +1119,7 @@ def _default_apply_action(entry, verb, body, message_id):
                 url = thread_reply.run(item, reply_file.name, body.strip(), int(comment_id))
         except (SystemExit, Exception) as error:
             reason = str(error) or type(error).__name__
-            return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit),
-                    "reply": f"[发送回复失败 | #{short_id}] {reason[:240]}"}
+            return {"ok": False, "status": "reply_failed", "reason": reason, "retry": not isinstance(error, SystemExit), "reply": _not_posted(short_id, reason)}
         return {"ok": True, "status": "replied", "url": url, "reply": f"[已回复维护者 | #{short_id}] {url}"}
 
     if kind == "weekly_merge":
@@ -1133,7 +1136,7 @@ def _default_apply_action(entry, verb, body, message_id):
             }
         dirty = git(root, "status", "--porcelain", "--untracked-files=no", check=False).strip()
         if dirty:
-            return {"ok": False, "status": "dirty_worktree", "reply": f"[工作区非干净，暂缓合入 | #{short_id}] 请先清理未提交修改。"}
+            return {"ok": False, "status": "dirty_worktree", "reply": f"[没有合入 | #{short_id}] 工厂目录里有没提交的改动。请稍后再回一次 APPROVE #{short_id}。"}
         git(root, "merge", "--no-edit", branch)
         return {"ok": True, "status": "merged", "reply": f"[已合入主干 | #{short_id}] 分支 {branch} ({live_head[:12]}) 已合入 main。"}
 
@@ -1155,7 +1158,7 @@ def _sent_at(msg):
 
 
 def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, smtp_send=None, apply_action=None, cfg=None):
-    """Poll weekly Gmail threads for verified owner replies and apply whitelisted actions once."""
+    """Poll the weekly threads for verified owner replies and apply whitelisted actions once."""
     cfg = cfg if cfg is not None else load_mail_config()
     if not cfg:
         return {"ok": True, "configured": False, "processed": [], "rejected": []}
@@ -1182,13 +1185,17 @@ def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, smtp_send=None, a
                 rejected.append({"message_id": mid, "reason": sender_reason})
             continue
 
-        clean_text = strip_quoted_reply(_extract_plain_body(msg))
-        if not clean_text:
-            continue
-
+        clean_text = strip_quoted_reply(mailtext.body(msg), cfg["owner_addresses"])
         with _state_lock() as folder:
             pending = _read_pending(folder)
+        if clean_text:
             status, payload = resolve_target(msg.get("In-Reply-To"), clean_text, pending["items"], _sent_at(msg))
+        else:
+            # An answer without a word we can read is told to its writer; anything else empty says nothing.
+            asked = next((e for e in pending["items"].values() if e.get("status") == "pending" and e.get("message_id") == (msg.get("In-Reply-To") or "").strip()), None)
+            if not asked:
+                continue
+            status, payload = "matched", (asked, "", "PROSE")
 
         if status == "global":
             verb, reason = payload
@@ -1196,7 +1203,6 @@ def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, smtp_send=None, a
                 set_paused(verb == "PAUSE", reason=reason, source="email")
                 with _state_lock() as folder:
                     _record_processed(folder, mid, f"global:{verb}")
-                send_in_thread(f"[工厂状态更新] 已执行 {verb}。", tag=f"cmd-{verb.lower()}", at=when, smtp_send=smtp_send, cfg=cfg)
             processed.append({"message_id": mid, "action": verb, "dry_run": dry_run})
             continue
 
@@ -1248,11 +1254,11 @@ def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, smtp_send=None, a
                     write_json(_pending_path(folder), pending)
             _record_processed(folder, mid, outcome.get("status") or "done", target=short_id)
 
-        if outcome.get("reply"):
+        if outcome.get("reply") and outcome.get("status") in ASKS_AGAIN:
             send_in_thread(outcome["reply"], tag=f"ack-{short_id}", at=when, smtp_send=smtp_send, cfg=cfg)
         processed.append({"message_id": mid, "short_id": short_id, "verb": verb, **outcome})
 
-    reconciled = reconcile_submitted(at=when, smtp_send=smtp_send, cfg=cfg, dry_run=dry_run)
+    reconciled = reconcile_submitted(at=when, dry_run=dry_run)
     return {"ok": True, "configured": True, "processed": processed, "rejected": rejected, "reconciled": reconciled}
 
 
@@ -1311,7 +1317,7 @@ def cmd_mail(args):
         print(json.dumps(status_snapshot(), indent=2, ensure_ascii=False))
         return 0
     if action == "test":
-        res = send_in_thread("[连通性测试] Gmail 单线程控制总线已就绪，告警与待审请求将统一归入本周线程。", tag="test")
+        res = send_in_thread("[连通性测试] 能收到这封信就说明邮件通道是通的，不用处理。", tag="test")
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     if action == "poll":
@@ -1331,20 +1337,18 @@ def cmd_mail(args):
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     if action == "weekly-digest":
-        digest = format_weekly_digest()
-        res = send_in_thread(digest, tag="weekly-digest")
-        print(json.dumps({**res, "preview": digest}, indent=2, ensure_ascii=False))
-        return 0 if res.get("ok") else 1
+        print(format_weekly_digest())
+        return 0
     raise CommandError(f"unknown mail action: {action}")
 
 
 def register(sub):
-    p = sub.add_parser("mail", help="single-thread Gmail control bus for alerts and owner-typed prose approvals")
+    p = sub.add_parser("mail", help="mail what only the owner can do and apply the replies")
     ms = p.add_subparsers(dest="mail_action", required=True)
     ms.add_parser("status", help="show mailbus configuration, current weekly thread, and pending queue")
     ms.add_parser("test", help="send a connectivity test message into the current weekly thread")
-    s = ms.add_parser("poll", help="poll weekly Gmail threads and apply verified owner replies")
-    s.add_argument("--dry-run", action="store_true", help="parse and route replies without executing or sending confirmations")
+    s = ms.add_parser("poll", help="poll the weekly threads and apply verified owner replies")
+    s.add_argument("--dry-run", action="store_true", help="parse and route replies without executing or mailing anything")
     s = ms.add_parser("request-pr", help="push fork branch and request owner-typed PR prose in the weekly thread")
     s.add_argument("--item", required=True, help="path to item directory under runs/")
     s.add_argument("--no-push", action="store_true", help="skip pushing fork branch (use when already pushed)")
@@ -1358,5 +1362,5 @@ def register(sub):
     s.add_argument("--branch", required=True)
     s.add_argument("--summary", required=True)
     s.add_argument("--suite", default="", help="test suite verification summary")
-    ms.add_parser("weekly-digest", help="send a plain-text weekly Ops summary into the weekly thread")
+    ms.add_parser("weekly-digest", help="print a plain-text weekly Ops summary; it is not mailed")
     p.set_defaults(fn=cmd_mail)
