@@ -81,14 +81,15 @@ def publish_result(path, result):
 def changed(item, base, head, declared=True):
     """The non-test paths the branch changes: revertable source as (status, path) pairs, and documentation paths.
 
-    declared=False ignores item.json test_files, so only TEST_PATH decides what is a test."""
+    declared=False ignores item.json test_files, so only TEST_PATH decides what is a test. Code or config under a
+    docs directory is not documentation: it stays revertable source so its test proves red→green."""
     tests = set(item.meta.get("test_files", [])) if declared else set()
     changes, docs = [], []
     for line in git(item.clone, "diff", "--name-status", "--no-renames", f"{base}..{head}").splitlines():
         status, path = line.split("\t", 1)
         if path in tests or TEST_PATH.search(path):
             continue
-        if DOC_PATH.search(path):
+        if DOC_PATH.search(path) and not (DOC_DIR.search(path) and not documentation(path)):
             docs.append(path)
         else:
             changes.append((status, path))

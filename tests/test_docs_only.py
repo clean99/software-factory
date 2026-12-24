@@ -138,6 +138,18 @@ class DocsOnly(Fixture):
         self.assertEqual(redgreen.run(self.item, timeout=60)["kind"], "docs-only")
         self.assertTrue(self.gate_row()["ok"])
 
+    def test_code_under_a_docs_directory_keeps_normal_red_to_green(self):
+        head = self.commit(**{"README.md": "# Library\n\nUsage.\n", "apps/docs/lib/check.py": "VALUE = 'fixed'\n"})
+        code = "import pathlib; assert pathlib.Path('apps/docs/lib/check.py').read_text() == \"VALUE = 'fixed'\\n\""
+        self.meta["test_cmd"] = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+        self.save()
+        result = redgreen.run(self.item, timeout=60)
+        self.assertNotIn("kind", result)
+        self.assertEqual((result["ok"], result["red_exit"], result["green_exit"], result["head_sha"]), (True, 1, 0, head))
+        row = self.gate_row()
+        self.assertTrue(row["ok"], row)
+        self.assertIn("red_exit=1 green_exit=0", row["detail"])
+
     def test_a_source_file_declared_as_a_test_does_not_make_a_change_docs_only(self):
         head = self.commit(**{"README.md": "# Library\n\nUsage.\n", "src/lib.py": "VALUE = 'fixed'\n"})
         self.meta["test_files"] = ["src/lib.py"]
