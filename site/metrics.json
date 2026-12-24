@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-23T23:53:23+00:00",
+  "generated_at": "2026-12-24T00:08:57+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-23T21:55:38+00:00",
@@ -287,24 +287,24 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.58,
+      "value": 0.573,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 231,
-        "total": 231
+        "covered": 234,
+        "total": 234
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
       "numerator": 134,
-      "denominator": 231,
+      "denominator": 234,
       "interval": [
-        0.5156,
-        0.6419
+        0.5086,
+        0.6344
       ],
-      "open": 82,
+      "open": 85,
       "closed": 15
     },
     "merged_no_rework_share": {
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 278,
-        "total": 278
+        "covered": 279,
+        "total": 279
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -986,24 +986,24 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-23",
-    "since": "2026-11-23",
-    "opened": 171,
-    "merged": 48,
-    "merged_no_rework": 35,
+    "as_of": "2026-12-24",
+    "since": "2026-11-24",
+    "opened": 157,
+    "merged": 45,
+    "merged_no_rework": 33,
     "closed": 9,
-    "open": 114,
-    "decided_merge_rate": 0.8421,
+    "open": 103,
+    "decided_merge_rate": 0.8333,
     "matured_window_days": 45,
-    "matured_since": "2026-11-08",
-    "matured_cutoff": "2026-12-09",
-    "matured_n": 107,
-    "matured_merged": 34,
-    "matured_no_rework": 28,
+    "matured_since": "2026-11-09",
+    "matured_cutoff": "2026-12-10",
+    "matured_n": 109,
+    "matured_merged": 33,
+    "matured_no_rework": 27,
     "matured_closed": 4,
-    "matured_open": 69,
-    "matured_merge_rate": 0.3178,
-    "matured_no_rework_rate": 0.8235
+    "matured_open": 72,
+    "matured_merge_rate": 0.3028,
+    "matured_no_rework_rate": 0.8182
   },
   "milestones": [
     {
@@ -1025,19 +1025,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-23",
-    "cutoff": "2026-12-09",
-    "n": 231,
+    "as_of": "2026-12-24",
+    "cutoff": "2026-12-10",
+    "n": 234,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-08",
+    "last_opened": "2026-12-10",
     "merged": 134,
     "merged_no_rework": 98,
     "merged_reworked": 36,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 22,
     "closed": 15,
-    "open": 82,
-    "excluded_recent": 73,
+    "open": 85,
+    "excluded_recent": 70,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1147,12 +1147,12 @@
     },
     {
       "repository": "other",
-      "repositories": 68,
-      "opened": 111,
+      "repositories": 69,
+      "opened": 114,
       "merged": 37,
       "merged_no_rework": 27,
       "closed": 9,
-      "open": 65
+      "open": 68
     }
   ],
   "pull_requests": [
@@ -4017,7 +4017,7 @@
       "repository": "node-saml/node-saml",
       "number": 530,
       "opened": "2026-12-10",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4029,7 +4029,7 @@
       "repository": "node-saml/node-saml",
       "number": 531,
       "opened": "2026-12-10",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4041,7 +4041,7 @@
       "repository": "TypeStrong/fork-ts-checker-webpack-plugin",
       "number": 922,
       "opened": "2026-12-10",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -5038,7 +5038,7 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 74,
+        "n": 76,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/autonumeric/autonumeric/pull/839",
@@ -5062,6 +5062,8 @@
           "https://github.com/langgenius/dify/pull/44921",
           "https://github.com/mantinedev/mantine/pull/9387",
           "https://github.com/mysqljs/mysql/pull/2593",
+          "https://github.com/node-saml/node-saml/pull/530",
+          "https://github.com/node-saml/node-saml/pull/531",
           "https://github.com/npkgz/cli-progress/pull/166",
           "https://github.com/npkgz/cli-progress/pull/167",
           "https://github.com/npkgz/cli-progress/pull/168",
@@ -5118,7 +5120,7 @@
       },
       {
         "key": "in-review",
-        "n": 8,
+        "n": 9,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
           "https://github.com/csstree/stylelint-validator/pull/65",
@@ -5127,6 +5129,7 @@
           "https://github.com/msgspec/msgspec/pull/1411",
           "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/tanstack/virtual/pull/1360",
+          "https://github.com/typestrong/fork-ts-checker-webpack-plugin/pull/922",
           "https://github.com/wojtekmaj/react-date-picker/pull/743"
         ]
       }
@@ -5278,7 +5281,7 @@
     "shift_summaries": 365,
     "projects": 103,
     "merged_projects": 40,
-    "command_receipts": 23677
+    "command_receipts": 23710
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

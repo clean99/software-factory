@@ -11,7 +11,7 @@ import re
 from factory.oss import community, records
 from factory.util import CONFIG, ROOT, CommandError, gh_json, iso, parse_iso, read_json, write_json
 
-VERSION = 14
+VERSION = 15
 
 FILES = [
     "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst",
@@ -90,6 +90,11 @@ AI_RESTRICTION = re.compile(
     rf"|\b(?:discourage\w*|restrict\w*|prior approval|explicit permission|human review)[^.\n]{{0,140}}{AI}"
     rf"|{AI}[^.\n]{{0,100}}\b(?:requires?|needs?)[^.\n]{{0,40}}\b(?:approval|permission)\b", re.I)
 FORMAT = re.compile(r"last line|final line|checkbox|section|following format|exact(?:ly)? (?:text|wording)|trailer|footer|`|\b(?:models?|versions?|prompts?|tools?|extent|scope|reasoning effort)\b", re.I)
+# Cues that prescribe how to write the disclosure. A clause that only names "tools" asks for content,
+# not a format: a PR template's AI section collects it, so it is not an unsupported format by itself.
+FORMAT_CUES = re.compile(r"<[^>]+>|\{[^}]+\}|\b(?:models?|versions?|prompts?|extent|scope|reasoning effort)\b"
+                         r"|last line|final line|checkbox|section|following format|exact(?:ly)? (?:text|wording)"
+                         r"|trailer|footer|`|[\"“]", re.I)
 MODEL_FIELDS = {"model": r"\bmodels?\b", "version": r"\bversions?\b", "effort": r"\breasoning effort\b"}
 MODEL_EXTRA_FORMAT = re.compile(
     r"<[^>]+>|\{[^}]+\}|[`\"“]|\b(?:last line|final line|checkbox|section|format|exact(?:ly)? (?:text|wording)"
@@ -181,7 +186,7 @@ def automation_rules(texts):
     Generic declarations and recorded model details are renderable. A heading or
     checkbox never satisfies a separate instruction to supply other details.
     """
-    flags, formats = {}, []
+    flags, formats, generic_tool_rules = {}, [], []
     for path, text in texts.items():
         heading = ""
         for match in re.finditer(r"(?m)^#{1,6} [^\n]*|^[ \t]*[-*] \[[ xX]\][^\n]*|"
@@ -225,7 +230,9 @@ def automation_rules(texts):
                 if fields and not MODEL_EXTRA_FORMAT.search(clause):
                     formats.append({"kind": "models", "text": clause, "source": source, "rule": rule, "fields": fields})
                     continue
-                if re.search(r"<[^>]+>|\{[^}]+\}|\b(?:model|version|prompts?|tool)\b", clause, re.I):
+                if re.search(r"<[^>]+>|\{[^}]+\}|\b(?:models?|versions?|prompts?|tools?)\b", clause, re.I):
+                    if re.search(r"\btools?\b", clause, re.I) and not FORMAT_CUES.search(clause):
+                        generic_tool_rules.append(rule)
                     continue
                 for literal in re.findall(r"`([^`\n]+)`|[\"“]([^\"”\n]+)[\"”]", clause):
                     value = next(v for v in literal if v)
@@ -240,6 +247,13 @@ def automation_rules(texts):
         if key in unique and FORM_SOURCE.search(row["source"]) and not FORM_SOURCE.search(unique[key]["source"]):
             continue
         unique[key] = row
+    if generic_tool_rules:
+        section = next((row for row in unique.values() if row["kind"] == "section"
+                        and not FORM_SOURCE.search(row.get("source", ""))), None)
+        if section is not None:
+            section["rule"] = generic_tool_rules[0]
+            if len(generic_tool_rules) > 1:
+                section["rules"] = generic_tool_rules[1:]
     return flags, list(unique.values())
 
 

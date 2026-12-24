@@ -270,6 +270,26 @@ class Body(unittest.TestCase):
             with self.subTest(template=template), self.assertRaisesRegex(ValueError, "unsupported disclosure format"):
                 self.render(source=template, path=".github/PULL_REQUEST_TEMPLATE.md")
 
+    def test_free_form_tools_request_binds_the_template_section(self):
+        # assistant-ui/assistant-ui CONTRIBUTING.md:122 with its PR template's "## AI use" section.
+        rule = "- State in the pull request which tools wrote or changed code and how you verified the result."
+        flags, formats = policy.automation_rules({
+            "CONTRIBUTING.md": "#### AI-assisted contributions\n\n" + rule + "\n",
+            ".github/pull_request_template.md": "## AI use\n\n<!-- Which tools wrote or changed code and how you verified their output, or None. -->\n",
+        })
+        self.assertEqual(flags["ai_disclosure_format"], ["CONTRIBUTING.md:3: " + rule])
+        self.assertEqual(len(formats), 1)
+        self.assertEqual((formats[0]["kind"], formats[0]["text"]), ("section", "## AI use"))
+        self.assertEqual(formats[0]["rule"], flags["ai_disclosure_format"][0])
+        body = disclosure.new_pr_body("Fixes #7\n\n## AI use\n\nDescribe here.\n",
+                                      {"flags": flags, "disclosure_formats": formats}, at=DATE)
+        self.assertIn(disclosure.default_line(), body)
+        # Without a template section the request stays an unsupported format.
+        flags, formats = policy.automation_rules({"CONTRIBUTING.md": "#### AI-assisted contributions\n\n" + rule + "\n"})
+        self.assertEqual(formats, [])
+        with self.assertRaisesRegex(ValueError, "unsupported disclosure format"):
+            disclosure.new_pr_body("Fixes #7\n", {"flags": flags, "disclosure_formats": formats}, at=DATE)
+
     def test_unknown_checkbox_assertions_never_become_claims(self):
         templates = (
             "Check the tool you used\n\n- [ ] I used Claude to prepare this contribution.\n"

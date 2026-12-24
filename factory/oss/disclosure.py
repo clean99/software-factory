@@ -191,7 +191,8 @@ def new_pr_body(body, rules, *, at=None, provenance=None):
     if blocked:
         raise ValueError("automation policy blocks submission: " + "; ".join(blocked))
     flags = rules.get("flags", {})
-    resolved = {spec.get("rule") for spec in rules.get("disclosure_formats", [])}
+    resolved = {rule for spec in rules.get("disclosure_formats", [])
+                for rule in ([spec["rule"]] if spec.get("rule") else []) + list(spec.get("rules", []))}
     unresolved = [rule for rule in flags.get("ai_disclosure_format", []) if rule not in resolved]
     if unresolved:
         raise ValueError("unsupported disclosure format; read the quoted rule: " + "; ".join(unresolved))
