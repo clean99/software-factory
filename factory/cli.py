@@ -47,7 +47,7 @@ def cmd_doctor(a):
 
 
 def cmd_health(a):
-    from factory.oss import health
+    from factory.oss import health, plan
 
     if a.backtest:
         from factory.core import ledger
@@ -56,17 +56,18 @@ def cmd_health(a):
         return 0
     if not a.repos:
         raise SystemExit("give at least one owner/repo, or --backtest")
-    idle = False
+    any_closed = False
     for repo in a.repos:
         if a.merge_recency:
             record = health.merge_recency(repo, refresh=a.refresh)
-            idle = idle or bool(record.get("idle"))
-            emit(record)
+            closed = plan.idle_reason(repo, plan.repo_rows(repo), record)
+            any_closed = any_closed or bool(closed)
+            emit({**record, "closed_to_us": closed})
         elif a.responsiveness:
             emit(health.responsiveness(repo, refresh=a.refresh))
         else:
             emit(health.run(repo, a.days, CONFIG["github_user"]))
-    return 1 if idle else 0
+    return 1 if any_closed else 0
 
 
 def cmd_retro(a):
@@ -119,7 +120,7 @@ def cmd_qualify(a):
         raise SystemExit(f"expected owner/repo#number, an issue URL, or owner/repo with --keyword; got {a.ref!r}")
     target = repo if "#" in normalize_ref(a.ref) else a.ref
     rules = policy.current(target)
-    blocked = policy.blockers(rules) + qualify.standing(target, result)
+    blocked = policy.blockers(rules) + qualify.standing(target, result, chosen=bool(a.item))
     if blocked:
         result["verdict"] = "skip"
         result.setdefault("skip", []).extend(blocked)
@@ -177,12 +178,14 @@ def cmd_new(a):
         git(clone, "branch", branch, f"origin/{base}")
 
     day = dt.date.today().isoformat()
+    seen = radar.fresh_entry(repo, num) if num else {}
     item_dir = path_from_config("runs_dir") / day / "-".join(str(x) for x in (repo.split("/")[1], num, a.slug) if x is not None)
     item_dir.mkdir(parents=True, exist_ok=True)
     meta = {
         "line": "oss", "repo": repo, "issue": num, "slug": a.slug, "branch": branch, "base": base,
         "clone": str(clone), "kind": a.kind, "lane": a.lane, "implementer": a.implementer, "status": "preparing",
-        "created_at": iso(), "discovered_at": (num and radar.discovered_at(repo, num)) or iso(), "test_cmd": None, "test_cwd": ".", "test_files": [], "keywords": [],
+        "created_at": iso(), "discovered_at": seen.get("seen_at") or iso(), "found_by": "radar" if seen.get("status") == "go" else "scout",
+        "test_cmd": None, "test_cwd": ".", "test_files": [], "keywords": [],
         "no_test_reason": None, "comment_justification": None, "allow_lockfile": False, "title_pattern": None,
         "ai_disclosure": None, "ai_disclosure_lines": [], "precondition_met": None,
         "target": target, "schema": 2, "required_checks": [], "tags": [],
@@ -656,7 +659,9 @@ def cmd_notify(a):
     notify.send(a.message)
     if not a.owner_step:
         return 0
-    result = notify.ask_owner(a.message, a.owner_step)
+    result = notify.ask_owner(a.message, a.owner_step, a.another_step)
+    if result.get("already_asked"):
+        print("Not queued: the owner was asked about this link already (see `earlier`). For a different step there, run it again with --another-step.")
     emit(result)
     return 0 if result["ok"] else 1
 
@@ -968,9 +973,10 @@ def main(argv=None):
 
     sub.add_parser("status", help="items and PRs by status").set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("notify", help="desktop notification; mailed to the owner only with --owner-step")
+    s = sub.add_parser("notify", help="desktop notification; with --owner-step also a line in the next mail to the owner")
     s.add_argument("message")
     s.add_argument("--owner-step", help="the one thing only the owner can do about it (sign, log in, approve, decide what blocks work), with its link; never a report or an optional question")
+    s.add_argument("--another-step", action="store_true", help="this step differs from the one the owner was asked for under the same link")
     s.set_defaults(fn=cmd_notify)
 
     sub.add_parser("stop-check", help="Claude Code Stop hook").set_defaults(fn=cmd_stop_check)

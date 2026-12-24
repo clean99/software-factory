@@ -1866,6 +1866,11 @@ class NextActions(unittest.TestCase):
         with patch.dict(os.environ, {"FACTORY_MAIL_STATE_DIR": str(state)}):
             report, = self.actions("report")
             self.assertIn("Open incident since 2026-12-23T09:00: 公开看板发布失败 (public-publish-failed)", report["why"])
+            nextaction.acknowledge(report["id"], "Relayed")
+            self.assertEqual(self.actions("report"), [], "the same incident does not bring the report back")
+            incident = {"key": "mail-unread", "title": "收不到本人的回信", "body": "x", "since": "2026-12-23T10:00:00+00:00"}
+            write_json(state / nextaction.mailbus.INCIDENTS, {"mail-unread": incident})
+            self.assertEqual(len(self.actions("report")), 1, "a new one does")
             with patch.dict(os.environ, {"FACTORY_SCOPE": "feedback"}):
                 self.assertNotIn("Open incident", " ".join(entry["why"] for entry in self.actions()))
         with patch.dict(os.environ, {"FACTORY_MAIL_STATE_DIR": str(self.root / "none")}):
@@ -1885,7 +1890,7 @@ class NextActions(unittest.TestCase):
         self.assertNotIn("or create an owner action", report["why"])
         self.assertIn("Legal agreements, account/settings work and required owner-authored prose", report["why"])
         self.assertIn("docs/owner-actions.md", report["why"])
-        self.assertIn("mail the owner once with `bin/factory notify", report["why"])
+        self.assertIn("put the step into the owner's next mail once with `bin/factory notify", report["why"])
         self.assertIn("Do not duplicate owner actions or escalate ordinary environmental blockers", report["why"])
         self.clock += dt.timedelta(hours=1)
         self.event("maintainer-comment", row, key=event["key"])

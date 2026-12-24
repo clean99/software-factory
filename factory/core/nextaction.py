@@ -811,8 +811,8 @@ def proposal_action(url, replies, target, source=""):
     if maintainer and target and wants_person(url, replies):
         title = "Ask the owner to answer this maintainer in person"
         cmds = owner_reply_commands(url, "--item", where, "--thread", url)
-        done = ("The request is recorded as sent. The mail tick posts the owner's reply, except in a discussion, where the owner "
-                "answers on the web page; a later message there asks again.")
+        done = ("The request waits for the next half-day mail to the owner. The mail tick posts the reply, except in a discussion, where the "
+                "owner answers on the web page; a later message there asks again.")
     entry = action("proposal-reply" if maintainer else "proposal-comment", url, replies[-1]["key"], title,
                    (source + " " if source else "") + f"Replies on {url} since our latest comment there:\n" + quotes, cmds, done)
     if target:
@@ -1760,7 +1760,8 @@ def actions(observe=True, include_release=True):
             if url not in owner_text:
                 result.append(action("owner-action", url, event["key"], "Record the owner's CLA action", source + " " + data.get("text", ""),
                                      [f"Add {url} and the concrete owner-only step to docs/owner-actions.md with this step: {data.get('owner_action', 'Resolve the CLA check.')}",
-                                      "Notify the owner once, then continue other work; do not sign on their behalf."], "docs/owner-actions.md names this PR URL."))
+                                      command("notify", f"{url} waits for a signature", "--owner-step", "<what to sign, with its link>") + ", once; then continue other work and do not sign on the owner's behalf."],
+                                     "docs/owner-actions.md names this PR URL."))
         elif kind in {"ci-failing", "pre-existing-failures"}:
             ci.setdefault((url, event_head(event)), []).append(event)
         elif kind in {"stale-pr-head", "stale-head", "issue-taken"}:
@@ -1883,7 +1884,7 @@ def actions(observe=True, include_release=True):
                      if (reason := plan.proposals_full(repo, asked.get(repo, []), at))}
     active = {lane: lanes.order(lane) for lane in ("depth", "explore")}
     depth = {canonical(repo).lower() for repo in active["depth"]}
-    # The exploration budget counts, per Asia/Singapore ISO week, every item created and every empty scout acknowledged
+    # The exploration budget counts, per Asia/Singapore ISO week, every item a scout found and every empty scout acknowledged
     # in a repository outside the active Core Pool and the owner's own repositories (2026-12-15).
     week, inside = at.astimezone(ZONE).isocalendar()[:2], depth | own_repositories()
     explored = sum(1 for key, ack in acks.items() if key.startswith("scout-") and ack.get("repo")
@@ -1914,7 +1915,8 @@ def actions(observe=True, include_release=True):
                         last_scout[repo] = created
                     if created >= start:
                         hunted.add(repo)
-                    if repo not in inside and created.astimezone(ZONE).isocalendar()[:2] == week:
+                    this_week = created.astimezone(ZONE).isocalendar()[:2] == week
+                    if this_week and repo not in inside and item.meta.get("found_by") != "radar":
                         explored += 1
             waits = holds_question or (entries.get(target, (None,))[0] == "ship_ready" and bool(no_room(item)))
             if unfinished_item and repo not in unobserved_repos and not waits:
@@ -2027,10 +2029,9 @@ def actions(observe=True, include_release=True):
                 if key not in started and entry["key"] not in acks and not entry.get("taken")]
 
     if scope in {"express", "all"} and not day_full and not drain:
-        # A lane may have stopped, filled its window or used up the exploration budget since the issue was found.
-        usable = [(lane, entry) for lane, entry in unscouted(own_fresh) if lane in standing and not standing[lane]["reasons"]]
-        explore = [entry for lane, entry in usable if lane not in depth][:explore_left]
-        tasks += [fresh_task(entry) for lane, entry in usable if lane in depth or entry in explore]
+        # A lane may have stopped since the issue was found. The weekly exploration budget is for searches: an issue that the
+        # radar chose has its two hours in every lane (2026-12-24).
+        tasks += [fresh_task(entry) for lane, entry in unscouted(own_fresh) if lane in standing and not standing[lane]["reasons"]]
     in_use = {local_path(task["item"]) for task in tasks if task.get("item")}  # by any run: their checkouts are not idle
     tasks = [task for task in tasks if task_in_scope(task, scope, has_pr, is_express)]
     if issue is not None:
@@ -2219,7 +2220,7 @@ def actions(observe=True, include_release=True):
                     result.append(action(
                         "mail-request", target, head_sha,
                         f"Request owner-typed PR prose for {target}",
-                        "Repository uses prose_mode email-hitl; push fork diff and request owner prose in weekly thread.",
+                        "Repository uses prose_mode email-hitl; push the fork diff and ask for the owner's words in the next half-day mail.",
                         [command("mail", "request-pr", "--item", target)],
                         "Owner prose request email is recorded in workspace/state/mail-pending.json.",
                     ))
@@ -2269,15 +2270,20 @@ def actions(observe=True, include_release=True):
         why += (f"\nNot re-dispatched: {entry['item']} — " + "; ".join(entry["blockers"])
                 + f" Reopen when: {entry['reopen_when']} New feedback or a changed head also permits reassessment; "
                 "refreshing the same observation does not. Continue unrelated work; do not retry this action. "
-                "Legal agreements, account/settings work and required owner-authored prose go in docs/owner-actions.md; mail the owner "
-                "once with `bin/factory notify \"<what>\" --owner-step \"<what only the owner can do, with its link>\"`. "
+                "Legal agreements, account/settings work and required owner-authored prose go in docs/owner-actions.md; put the step into the "
+                "owner's next mail once with `bin/factory notify \"<what>\" --owner-step \"<what only the owner can do, with its link>\"`. "
                 "Do not duplicate owner actions or escalate ordinary environmental blockers.")
+    incidents = {}
     if scope not in URGENT_SCOPES and issue is None:
-        for key, incident in (read_json(mailbus.state_dir() / mailbus.INCIDENTS, {}) or {}).items():
-            why += (f"\nOpen incident since {incident['since'][:16]}: {incident['title']} ({key}). Nobody is mailed about it: find the cause with "
-                    "docs/repairs.md, or record what you found in the shift report.")
+        incidents = mailbus.open_incidents()
+        for key, incident in incidents.items():
+            why += (f"\nOpen incident since {incident['since'][:16]}: {incident['title']} ({key}). Find the cause and repair it (docs/repairs.md, "
+                    "Open incidents), or record what you found in the shift report. The owner hears of it only when a login is needed or the factory stands still for half a day.")
     if issue is None:
-        result.append(action("report", today.isoformat(), [sentence, blocked] if blocked else sentence, sentence, why,
+        # A new incident is new work: an acknowledged report comes back for it.
+        since = sorted([key, incident["since"]] for key, incident in incidents.items())
+        about = [part for part in (sentence, blocked, since) if part]
+        result.append(action("report", today.isoformat(), about if len(about) > 1 else sentence, sentence, why,
                              ["Relay this sentence to the owner unchanged: " + sentence], "Acknowledge this ID after relaying the sentence."))
     def acknowledged(entry):
         ack = acks.get(entry["id"])

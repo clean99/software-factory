@@ -55,6 +55,6 @@
     "proposal_window_max": 2,
     "proposal_window_timeout_days": 3,
     "first_contact_probation_days": 21,
-    "min_stars": 1000
+    "min_stars": 10000
   }
 }

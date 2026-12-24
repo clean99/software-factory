@@ -32,7 +32,10 @@ RADAR_SILENCE = dt.timedelta(minutes=45)
 # Quota pauses and restarts end by themselves within hours. After this long without any, somebody has to look.
 STANDSTILL = dt.timedelta(hours=12)
 PUBLISH_FAILED = "public-publish-failed"
-STANDSTILL_KEYS = {"scheduler-down", "consecutive-shift-failures", "radar-silent"}
+MAIL_UNSENT = "mail-unsent"
+SCHEDULER_DOWN = "scheduler-down"
+STANDSTILL_KEYS = {SCHEDULER_DOWN, "consecutive-shift-failures", "radar-silent", "mail-unread"}
+REMIND_HOURS = 72
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -127,7 +130,7 @@ def check_health(*, logs_dir=None, check_systemd=None, at=None):
     svc = (check_systemd or check_systemd_unit)()
     if svc.get("checked") and not svc.get("active"):
         incidents.append({
-            "key": "scheduler-down",
+            "key": SCHEDULER_DOWN,
             "title": "software-factory-scheduler.service 未运行",
             "body": f"检测到调度守护进程状态为 `{svc.get('state', 'unknown')}`，请检查 devbox。",
         })
@@ -199,9 +202,8 @@ def note_incidents(incidents, *, checked, at):
     """Save the open incidents with the time each was first seen, and return them so. Those of a check that did not run now
     (not in `checked`) stay as they were."""
     path = mailbus.state_dir() / mailbus.INCIDENTS
-    before = read_json(path, {})
-    before = before if isinstance(before, dict) else {}
-    found = {inc["key"]: {**inc, "since": (before.get(inc["key"]) or {}).get("since") or iso(at)} for inc in incidents}
+    before = mailbus.open_incidents()
+    found = {inc["key"]: {**inc, "since": before.get(inc["key"], {}).get("since") or iso(at)} for inc in incidents}
     after = {**{key: old for key, old in before.items() if not checked(key)}, **found}
     if after != before:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -209,13 +211,32 @@ def note_incidents(incidents, *, checked, at):
     return list(found.values())
 
 
-def owner_step(incident, at):
-    """What only the owner can do about this incident; None while the factory can still get over it."""
-    if incident.get("owner_step"):
-        return incident["owner_step"]
-    if incident["key"] in STANDSTILL_KEYS and at - parse_iso(incident["since"]) >= STANDSTILL:
-        return f"工厂从 {incident['since'][:16].replace('T', ' ')}（UTC）起没有恢复，自己好不了。请打开 Claude Code，让它检查开发机上的工厂。"
-    return None
+def owner_steps(incidents, at):
+    """{key: (what, step)} for what only the owner can do about the open incidents. A login explains the other failures; else
+    a factory that stands still for half a day is one step, however many signs it shows."""
+    steps = {f"incident:{inc['key']}:{inc['since']}": (inc["title"], inc["owner_step"]) for inc in incidents if inc.get("owner_step")}
+    still = [inc for inc in incidents if inc["key"] in STANDSTILL_KEYS and at - parse_iso(inc["since"]) >= STANDSTILL]
+    if steps or not still:
+        return steps
+    since = min(inc["since"] for inc in still)
+    return {f"incident:standstill:{since}": (
+        "；".join(inc["title"] for inc in still),
+        f"工厂从 {since[:16].replace('T', ' ')}（UTC）起没有恢复，自己好不了。请打开 Claude Code，让它检查开发机上的工厂。")}
+
+
+def ask_for_steps(incidents, at):
+    """Put the steps that only the owner can take into the next mail, and take back those that are no longer needed."""
+    steps, kinds = owner_steps(incidents, at), ["incident:"]
+    try:
+        for row in prereview.pending_items() if prereview.is_required() else []:
+            steps[f"prereview-{row['action']}-{row['slug']}-{(row.get('head_sha') or 'draft')[:8]}"] = (
+                f"请审查后放行：{row.get('repo')} — {row.get('slug')}（{row['action']}，{row['item']}，{(row.get('head_sha') or 'draft')[:8]}）",
+                f"审查无误后运行 bin/factory prereview approve --item {row['item']} --action {row['action']}")
+        kinds.append("prereview-")
+    finally:  # an unreadable item must not keep the login back
+        for key, (what, step) in steps.items():
+            mailbus.ask_owner(key, what, step, remind_hours=REMIND_HOURS, at=at)
+        mailbus.withdraw_steps(tuple(kinds), steps)
 
 
 def compute_publish_digest(logs_dir=None):
@@ -274,7 +295,7 @@ def maybe_trigger_publish(*, logs_dir=None, dry_run=False, runner=None):
 
 
 def run_tick(*, dry_run=False, skip_publish=False, logs_dir=None,
-             mail_poller=None, owner_asker=None, check_systemd=None,
+             mail_poller=None, check_systemd=None,
              publish_runner=None):
     with exclusive_lock() as acquired:
         if not acquired:
@@ -288,32 +309,27 @@ def run_tick(*, dry_run=False, skip_publish=False, logs_dir=None,
             result["mail"] = {"ok": False, "error": str(error)}
 
         at = now()
-        incidents = check_health(logs_dir=logs_dir, check_systemd=check_systemd, at=at)
+        service = (check_systemd or check_systemd_unit)()
+        incidents = check_health(logs_dir=logs_dir, check_systemd=lambda: service, at=at)
         if not result["mail"].get("ok"):
             incidents.append({"key": "mail-unread", "title": "收不到本人的回信", "body": str(result["mail"].get("error") or "")[:300]})
         result["incidents"] = [inc["key"] for inc in incidents]
-        asks = []
+        unseen = {PUBLISH_FAILED, MAIL_UNSENT} | (set() if service.get("checked") else {SCHEDULER_DOWN})
+        unsent = []
         if not dry_run:
-            for inc in note_incidents(incidents, checked=lambda key: key != PUBLISH_FAILED, at=at):
-                if step := owner_step(inc, at):
-                    asks.append((inc["key"], f"{inc['title']}\n{inc['body']}", step, 24))
-        if prereview.is_required():
-            waiting = prereview.pending_items()
-            result["prereview_pending"] = len(waiting)
-            for row in waiting:
-                sha_short = (row.get("head_sha") or "draft")[:8]
-                asks.append((f"prereview-{row['action']}-{row['slug']}-{sha_short}",
-                             f"[待外部 Review 放行] {row.get('repo')} — {row.get('slug')}\n"
-                             f"Fallback 模型班次已完成准备，外部代码审查通过后才能提交：\n- 动作：{row['action']}\n"
-                             f"- 条目：{row['item']}\n- HEAD：{row.get('head_sha') or '(draft)'}",
-                             f"审查无误后放行：bin/factory prereview approve --item {row['item']} --action {row['action']}", None))
-        sender = owner_asker or mailbus.ask_owner
-        result["asked"] = []
-        for key, what, step, hours in asks if not dry_run else ():
             try:
-                result["asked"].append({"key": key, **sender(key, what, step, cooldown_hours=hours)})
+                ask_for_steps(note_incidents(incidents, checked=lambda key: key not in unseen, at=at), at)
             except Exception as error:
-                result["asked"].append({"key": key, "ok": False, "error": str(error)})
+                unsent.append(f"{type(error).__name__}: {error}")
+        try:
+            result["digest"] = mailbus.send_digest(at=at, dry_run=dry_run)
+        except Exception as error:
+            unsent.append(f"{type(error).__name__}: {error}")
+            result["digest"] = {"ok": False, "error": unsent[-1]}
+        if not dry_run:
+            failed = [{"key": MAIL_UNSENT, "title": "给本人的邮件没有发出或不完整", "body": "; ".join(unsent)[:500]}] if unsent else []
+            note_incidents(failed, checked=lambda key: key == MAIL_UNSENT, at=at)
+            result["incidents"] += [inc["key"] for inc in failed]
 
         if not skip_publish:
             pub = maybe_trigger_publish(logs_dir=logs_dir, dry_run=dry_run, runner=publish_runner)

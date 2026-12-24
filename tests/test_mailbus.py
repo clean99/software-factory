@@ -23,12 +23,24 @@ def make_cfg():
         "smtp_port": 465,
         "imap_host": "imap.gmail.com",
         "imap_port": 993,
-        "owner_addresses": ["10001@qq.example", "owner@example.com"],
-        "send_to": "10001@qq.example",
+        "owner_addresses": ["owner@example.com"],
     }
 
 
 ALIGNED = "mx.google.com; dkim=pass header.i=@{0} header.s=s1 header.b=pWg9AeUn; spf=pass (google.com: domain of x@{0} designates 192.0.2.1 as permitted sender) smtp.mailfrom=x@{0}; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from={0}"
+
+
+MORNING = dt.datetime(2026, 12, 24, 1, 5, tzinfo=dt.timezone.utc)  # just after the mail time of 01:00 UTC
+EARLIER = MORNING - dt.timedelta(hours=3)
+
+
+def gmail_reply(typed, *, message_id="<g@mail.example.com>", in_reply_to="<oss-factory-digest-1@x>", plain="broken\nlines"):
+    """A reply as Gmail writes it: the typed lines, then the mail that is answered in a box of its own."""
+    msg = make_inbound(message_id=message_id, in_reply_to=in_reply_to, body=plain)
+    msg.add_alternative(f'<div dir="ltr">{typed}</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">'
+                        f'&lt;<a href="mailto:owner@example.com">owner@example.com</a>&gt; 于2026年12月24日周四 09:05写道：<br></div>'
+                        f'<blockquote class="gmail_quote">有 2 件事要你处理。{mailbus.VERBATIM}<br>#P7 x<br></blockquote></div>', subtype="html")
+    return msg
 
 
 def make_inbound(*, sender="owner@example.com", subject="[OSS Factory] Ops Thread — 2026-W51",
@@ -96,46 +108,34 @@ class MailbusTests(unittest.TestCase):
         self.assertIsNone(sent[2]["In-Reply-To"])
         self.assertEqual(r3["week"], "2026-W52")
 
-    def test_mail_goes_to_the_mailbox_the_owner_reads_and_answers_from_it_count(self):
-        settings = {"address": "Owner@example.com", "app_password": "x", "owner_addresses": ["owner@example.com"], "send_to": "10001@QQ.example"}
-        self.cfg_file.write_text(json.dumps(settings))
-        cfg = mailbus.load_mail_config()
-        self.assertEqual((cfg["send_to"], cfg["owner_addresses"]), ("10001@qq.example", ["10001@qq.example", "owner@example.com"]))
-        sent = []
-        mailbus.send_in_thread("x", smtp_send=lambda c, m: sent.append(m), cfg=cfg)
-        self.assertEqual((sent[0]["To"], sent[0]["Cc"], sent[0]["Bcc"]), ("10001@qq.example", None, None))
-        settings.pop("send_to")
-        self.cfg_file.write_text(json.dumps(settings))
-        self.assertEqual(mailbus.load_mail_config()["send_to"], "owner@example.com")
-
-    def test_a_notice_is_never_mailed_and_a_step_for_the_owner_once(self):
+    def test_a_notice_is_never_mailed_and_a_step_waits_for_the_next_mail_once(self):
         from factory.core import notify
-        self.cfg_file.write_text(json.dumps({"address": "owner@example.com", "app_password": "x", "send_to": "10001@qq.example"}))
-        sent = []
-        with patch.object(mailbus, "_default_smtp_send", lambda c, m: sent.append(m)), patch.object(notify.subprocess, "run"), \
-                patch("sys.stdout", new_callable=io.StringIO):
+        self.cfg_file.write_text(json.dumps({"address": "owner@example.com", "app_password": "x"}))
+        with patch.object(notify.subprocess, "run"), patch("sys.stdout", new_callable=io.StringIO) as shown:
             for text in ("shift auto-daily-2026-12-23: exited 0", "今日合入 1 个、今日提交 3 个"):
                 cli.main(["notify", text])
-            self.assertEqual(sent, [])
+            self.assertEqual(self.requests(), {})
             step = "Sign the CLA at https://cla.example/o/r?pr=1"
-            for words in (step, "Please sign https://cla.example/o/r?pr=1", "Sign the CLA at https://cla.example/o/other"):
+            for words in (step, "Please sign https://cla.example/o/r?pr=1.", "签 CLA：https://cla.example/o/r?pr=1（请今天完成）", "Sign the CLA at https://cla.example/o/other"):
                 self.assertIn(cli.main(["notify", "o/r #1 waits for a CLA", "--owner-step", words]), (0, None))
-        self.assertEqual(len(sent), 2, "the same link is the same step")
-        self.assertEqual(sent[0].get_content().strip(), "[需要你处理] o/r #1 waits for a CLA\n\n要做的事：" + step)
+            self.assertEqual(shown.getvalue().count("Not queued"), 2, "the same link is the same step")
+            self.assertIn(step, shown.getvalue().split("Not queued")[1], "the shift sees what was asked")
+            cli.main(["notify", "o/r #1 needs an answer", "--owner-step", "Answer in your words at https://cla.example/o/r?pr=1", "--another-step"])
+        self.assertEqual([entry["kind"] for entry in self.requests().values()], ["step"] * 3)
+        self.assertEqual((self.requests()["S1"]["title"], self.requests()["S1"]["text"]), ("o/r #1 waits for a CLA", "要做的事：" + step))
 
-    def test_alert_cooldown_deduplicates(self):
-        sent = []
-        t0 = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.timezone.utc)
-        t1 = t0 + dt.timedelta(hours=2)
-        t2 = t0 + dt.timedelta(hours=7)
-        r0 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t0, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        r1 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t1, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        r2 = mailbus.ask_owner("oauth", "Expired", "Log in again.", cooldown_hours=6, at=t2, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg())
-        self.assertTrue(r0["sent"])
-        self.assertFalse(r1["sent"])
-        self.assertEqual(r1["already_asked"], t0.isoformat())
-        self.assertTrue(r2["sent"])
-        self.assertEqual(len(sent), 2)
+    def test_a_step_is_asked_again_only_after_its_time_or_when_it_was_taken_back(self):
+        def ask(hours, **more):
+            return mailbus.ask_owner("incident:login", "Expired", "Log in again.", remind_hours=6, at=EARLIER + dt.timedelta(hours=hours), cfg=make_cfg())["queued"]
+        self.assertEqual((ask(0), ask(1), ask(7)), (True, False, False), "one that still waits is not asked twice")
+        mailbus.withdraw_steps("incident:", {"incident:login"})
+        self.assertEqual(self.requests()["S1"]["status"], "pending")
+        mailbus.withdraw_steps("incident:", set())
+        self.assertEqual(self.requests()["S1"]["status"], "withdrawn")
+        self.assertEqual(self.digest(), [], "nothing is left to say")
+        self.assertTrue(ask(1), "the trouble came back before any mail")
+        self.assertEqual(len(self.digest()), 1)
+        self.assertEqual((ask(6.5), ask(7.5)), (False, True))
 
     def test_strip_quoted_reply_removes_quotes_and_mobile_signatures(self):
         raw = (
@@ -157,95 +157,358 @@ class MailbusTests(unittest.TestCase):
                       "兼容 <react@18.2.0> 于2026年12月18日引入的行为，changelog 写道：\n- 保持原有签名"):
             self.assertEqual(mailbus.strip_quoted_reply(prose), prose)
 
-    def qq(self, *, plain=None, html=None, charset="utf-8", **fields):
-        """A reply as QQ Mail sends it: subject and text encoded, an X-QQ header, a plain part only sometimes."""
-        msg = EmailMessage()
-        for name, value in {"From": '"nick" <10001@qq.example>', "Subject": "回复： " + mailbus.week_subject("2026-W52"), "Message-ID": "<tencent_1@qq.example>",
-                            "In-Reply-To": "<p7@ex>", "X-QQ-mid": "webmail1", "Authentication-Results": ALIGNED.format("qq.example"), **fields}.items():
-            if value is not None:
-                msg[name] = value
-        if plain is not None:
-            msg.set_content(plain, charset=charset, cte="base64")
-        if html is not None:
-            (msg.add_alternative if plain is not None else msg.set_content)(html, subtype="html", charset=charset, cte="base64")
-        return email.message_from_bytes(msg.as_bytes())
+    def requests(self):
+        path = self.state / "mail-pending.json"
+        return json.loads(path.read_text())["items"] if path.exists() else {}
 
-    def test_a_reply_from_qq_mail_reads_as_the_owner_typed_it(self):
-        words = "When a script runs `svgo --config <path>`, Knip reports the config as unused.\n\nThis PR reads `--config`, so A && B are kept."
-        escaped = words.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        web_quote = ("\n\n\n\n\n------------------&nbsp;原始邮件&nbsp;------------------\n发件人: &nbsp; &nbsp;\"owner\" <owner@example.com&gt;;\n"
-                     "发送时间:&nbsp;2026年12月23日(星期三) 下午5:37\n收件人:&nbsp;\"nick\"<10001@qq.example&gt;;\n\n主题:&nbsp;Re: x\n\n\n\n[待手写 PR 描述 | #P7]")
-        lines = "".join(f"<div>{line or '<br>'}</div>" for line in escaped.split("\n"))
-        card = "<div><includetail><div style='x'><br></div><div><a>nick</a></div><div>10001@qq.example</div></includetail></div>"
-        original = ("<div><div style='font-size: 12px'>------------------&nbsp;原始邮件&nbsp;------------------</div><div><div><b>发件人:</b>&nbsp;\"owner\"</div></div></div>"
-                    "<div>[待手写 PR 描述 | #P7]</div>")
-        for name, mail in (
-                ("web, plain part", self.qq(plain=escaped + web_quote)),
-                ("card above the quote", self.qq(plain=escaped + "\n\n\n\nnick\n10001@qq.example" + web_quote)),
-                ("gb18030", self.qq(plain=escaped + web_quote.replace("&nbsp;", " "), charset="gb18030")),
-                ("app", self.qq(plain=escaped + "\n\n\n---Original---\nFrom: \"owner\"<owner@example.com&gt;\nDate: Wed, Dec 23, 2026 17:37 PM\n")),
-                ("English page", self.qq(plain=escaped + "\n\n------------------&nbsp;Original&nbsp;------------------\nFrom: x")),
-                ("new page", self.qq(plain=escaped + "\n\n\n原始邮件\n\n发件人：owner <owner@example.com>\n发件时间：2026年12月23日 17:37\n")),
-                ("phone", self.qq(plain=escaped + "\n\n发自我的iPhone" + web_quote)),
-                ("HTML only", self.qq(html="<html><head><style>div{color:red}</style></head><body>" + lines + card + original + "</body></html>")),
-                ("HTML with an empty plain part", self.qq(plain="\n", html=lines + "<div><br></div><blockquote>[待手写 PR 描述 | #P7]</blockquote>")),
-                ("Apple Mail", self.qq(plain=words + "\n\n> 2026年12月23日 17:37，owner@example.com 写道：\n> \n> x", **{"X-QQ-mid": None, "X-Mailer": "iPhone Mail"})),
-                ("Outlook-like line", self.qq(plain=escaped + "\n\n2026年12月23日 17:37，owner <owner@example.com&gt; 写道：\nx"))):
-            with self.subTest(name=name):
-                self.assertEqual(mailbus.strip_quoted_reply(mailtext.body(mail), make_cfg()["owner_addresses"]), words)
-
-    def test_the_words_around_a_card_or_a_time_are_kept(self):
-        addresses = make_cfg()["owner_addresses"]
-        for text, kept in (("Fixes it.\n\nCloses #12\n\n10001@qq.example", "Fixes it.\n\nCloses #12"), ("Fixes it.\nCloses #12\n10001@qq.example", "Fixes it.\nCloses #12"),
-                           ("10001@qq.example", ""), ("Mail 10001@qq.example for help.", "Mail 10001@qq.example for help."),
-                           ("The log says 17:37 and the changelog wrote it down.", "The log says 17:37 and the changelog wrote it down.")):
-            with self.subTest(text=text):
-                self.assertEqual(mailbus.strip_quoted_reply(text, addresses), kept)
-        self.assertEqual(mailtext.from_html("<p>One <b>two</b>\n three</p><p>Four</p><ul><li>a</li><li>b</li></ul><pre>x\n  y</pre>z<br>&lt;T&gt;&nbsp;v"),
-                         "One two three\n\nFour\n\n- a\n- b\nx\n  y\nz\n<T> v")
-        self.assertEqual(mailtext.body(self.qq(plain="a &amp;&nbsp;b", **{"X-QQ-mid": None})), "a &amp;&nbsp;b\n", "only QQ Mail escapes its plain part")
-        odd = email.message_from_bytes(b"Content-Type: text/plain; charset=unknown-8bit\n\nplain words")
-        self.assertEqual(mailtext.body(odd), "plain words")
-
-    def poll(self, mail, outcome=None, entry=None):
-        """What one tick does with this mail: (applied actions, mailed texts, the request afterwards)."""
-        request = {"short_id": "P7", "kind": "hitl_pr", "status": "pending", "message_id": "<p7@ex>", "item_dir": str(self.root), "item_target": "runs/x",
-                   "expected_head_sha": "a" * 40, **(entry or {})}
-        (self.root / "item.json").write_text(json.dumps({"repo": "o/r", "status": "preparing"}))
+    def waiting(self, **entries):
+        """Save open requests, each {kind, ...}; those with queued_at wait for a mail, the others were in the mail <oss-factory-digest-1@x>."""
         self.state.mkdir(parents=True, exist_ok=True)
-        (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 7, "R": 0, "W": 0}, "items": {"P7": request}}))
         (self.state / "processed-emails.jsonl").unlink(missing_ok=True)
-        applied, sent = [], []
+        folder = self.root / "item"
+        folder.mkdir(exist_ok=True)
+        (folder / "item.json").write_text(json.dumps({"repo": "o/r", "status": "ready"}))
+        items = {sid: {"short_id": sid, "status": "pending", "title": f"请求 {sid}", "text": "x", "item_dir": str(folder), "created_at": EARLIER.isoformat(),
+                       **({} if "queued_at" in entry else {"message_ids": ["<oss-factory-digest-1@x>"]}), **entry} for sid, entry in entries.items()}
+        if len(items) == 1 and "message_ids" in items[next(iter(items))]:
+            items[next(iter(items))].setdefault("message_id", "<oss-factory-digest-1@x>")  # alone in its mail
+        (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 9, "R": 9, "W": 9, "S": 9}, "items": items}))
 
+    def digest(self, at=MORNING, **more):
+        sent = []
+        mailbus.send_digest(at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg(), **more)
+        return sent
+
+    def poll(self, *mails, outcome=None, at=MORNING):
+        """(what was carried out, what the poll says) with a fixed outcome, or one by request number."""
+        done = []
         def apply(entry, verb, body, mid):
-            applied.append((verb, body))
-            return dict(outcome) if outcome else mailbus._default_apply_action(entry, verb, body, mid)
-        for _ in range(2):
-            mailbus.poll_and_apply(at=dt.datetime(2026, 12, 23, 12, tzinfo=dt.timezone.utc), cfg=make_cfg(), imap_fetch=lambda c, s: [(mailbus.RECEIVED_LABEL, mail)],
-                                   smtp_send=lambda c, m: sent.append(m.get_content()), apply_action=apply)
-        return applied, sent, json.loads((self.state / "mail-pending.json").read_text())["items"]["P7"]["status"]
+            done.append((entry["short_id"], verb, body))
+            result = outcome.get(entry["short_id"]) if isinstance(outcome, dict) and "status" not in outcome else outcome
+            return result or {"ok": True, "status": "submitted"}
+        return done, mailbus.poll_and_apply(at=at, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", mail) for mail in mails], apply_action=apply)
 
-    def test_the_owner_hears_back_only_when_something_is_asked_again(self):
-        mail = self.qq(plain="Reads `--config`.")
-        for status, ok, mailed in (("submitted", True, 0), ("skipped", True, 0), ("replied", True, 0), ("already_submitted", True, 0), ("merged", True, 0),
-                                   ("submit_failed", False, 0), ("stale_sha", False, 0), ("item_missing", False, 0), ("unclear", False, 1), ("empty", False, 1),
-                                   ("prose_refused", False, 1), ("reply_failed", False, 1), ("need_approve", False, 1), ("dirty_worktree", False, 1)):
-            with self.subTest(status=status):
-                applied, sent, _ = self.poll(mail, {"ok": ok, "status": status, "reply": "text"})
-                self.assertEqual((applied, len(sent)), ([("PROSE", "Reads `--config`.")], mailed))
-        _, sent, status = self.poll(self.qq(plain="SKIP #P7"))
-        self.assertEqual((sent, status), ([], "skipped"))
-        for word in ("PAUSE", "RESUME"):
-            self.assertEqual(self.poll(self.qq(plain=word))[1], [])
-        self.assertFalse(mailbus.is_paused())
-
-    def test_an_answer_without_readable_words_is_told_once(self):
-        below = "------------------ 原始邮件 ------------------\n发件人: x\n\nMy words below the quote."
-        applied, sent, status = self.poll(self.qq(plain=below))
-        self.assertEqual((applied, status), ([("PROSE", "")], "pending"))
+    def test_everything_of_half_a_day_goes_out_in_one_mail(self):
+        def ask(name, at):
+            return mailbus.ask_owner(name, name, "Do it.", at=at, cfg=make_cfg())
+        ask("early", MORNING - dt.timedelta(hours=3))
+        ask("later", MORNING - dt.timedelta(minutes=30))
+        self.assertEqual(self.digest(at=MORNING - dt.timedelta(minutes=10)), [], "before the mail time nothing goes out")
+        ask("last minute", MORNING - dt.timedelta(minutes=1))
+        sent = self.digest()
         self.assertEqual(len(sent), 1)
-        self.assertIn("#P7", sent[0])
-        self.assertEqual(self.poll(self.qq(plain=below, **{"In-Reply-To": "<other@ex>"}))[:2], ([], []), "not an answer to a request")
+        for name in ("early", "later", "last minute"):
+            self.assertIn(name, sent[0].get_content())
+        self.assertNotIn("SKIP", sent[0].get_content(), "steps need no answer")
+        self.assertIn("办完就行，不用回信", sent[0].get_content())
+        self.assertEqual(self.poll(gmail_reply("Done, I signed it.", in_reply_to=sent[0]["Message-ID"]))[0], [])
+        self.assertEqual({entry["status"] for entry in self.requests().values()}, {"asked"})
+        ask("afternoon", MORNING + dt.timedelta(hours=2))
+        self.assertEqual([len(self.digest(at=MORNING + dt.timedelta(hours=hours))) for hours in (0.25, 3, 11, 12, 12.5)], [0, 0, 0, 1, 0])
+        self.assertEqual(self.digest(at=MORNING + dt.timedelta(days=3)), [], "no news, no mail")
+
+    def test_the_mail_says_how_to_answer_and_what_is_still_open(self):
+        queued = {"queued_at": EARLIER.isoformat()}
+        self.waiting(P1={"kind": "hitl_pr", **queued})
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            one = self.digest()[0].get_content()
+            self.assertIn("直接回复这封信就行", one)
+            self.assertIn(mailbus.VERBATIM, one)
+            self.waiting(P1={"kind": "hitl_pr"}, P2={"kind": "hitl_pr", "answered_at": EARLIER.isoformat()}, R3={"kind": "hitl_reply", **queued, "note": "没有发出去"})
+            preview = mailbus.send_digest(at=MORNING, cfg=make_cfg(), dry_run=True)["text"]
+            both = self.digest()[0].get_content()
+        self.assertEqual(preview.split(), both.split())
+        self.assertIn("以编号开头写", both)
+        self.assertIn("#R3 请求 R3\n上次没有办成：没有发出去", both.replace("\r\n", "\n"))
+        self.assertIn("之前的信里还等你回的，也可以在这封里以编号开头写：#P1 请求 P1", both)
+        self.assertNotIn("P2", both, "the owner answered it; a shift goes on from there")
+        # A step in the same mail: "Done" could be meant for it, so an answer without a number goes nowhere.
+        for others in ({"S4": {"kind": "step", "key": "cla", **queued}}, {"R5": {"kind": "hitl_reply"}}):
+            self.waiting(R3={"kind": "hitl_reply", **queued}, **others)
+            with patch.object(mailbus, "_pr_over", return_value=False):
+                mail, = self.digest()
+            self.assertNotIn("不用写编号", mail.get_content())
+            done, said = self.poll(gmail_reply("Done, I signed the CLA.", in_reply_to=mail["Message-ID"]))
+            self.assertEqual((done, said["processed"][0]["candidates"]), ([], ["R3"]))
+            self.assertEqual(self.poll(gmail_reply("#R3 Thanks!", in_reply_to=mail["Message-ID"], message_id="<2@x>"))[0], [("R3", "PROSE", "Thanks!")])
+        # A step alone does not turn the old request into one that takes any answer.
+        self.waiting(R5={"kind": "hitl_reply", "message_id": "<oss-factory-R5@x>"}, S4={"kind": "step", "key": "cla", **queued})
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            mail, = self.digest()
+        self.assertEqual(self.poll(gmail_reply("Done, I signed the CLA.", in_reply_to=mail["Message-ID"]))[0], [])
+
+    def test_a_request_from_before_the_half_day_mail_can_be_asked_again(self):
+        self.waiting(P1={"kind": "hitl_pr", "repo": "o/r", "diff_url": "https://github.com/o/r/compare/main...me:x", "message_id": "<oss-factory-P1@x>"})
+        saved = json.loads((self.state / "mail-pending.json").read_text())
+        for field in ("title", "text", "message_ids"):
+            del saved["items"]["P1"][field]
+        (self.state / "mail-pending.json").write_text(json.dumps(saved))
+        done, _ = self.poll(gmail_reply("Drop the flag.", in_reply_to="<oss-factory-P1@x>"), outcome={"ok": False, "status": "unclear", "ask_again": "分不清"})
+        self.assertEqual(done, [("P1", "UNCLEAR", "Drop the flag.")])
+        text = self.digest(at=MORNING + dt.timedelta(hours=12))[0].get_content()
+        self.assertIn("#P1 请写 PR 描述：o/r", text)
+        self.assertIn("https://github.com/o/r/compare/main...me:x", text)
+
+    def test_what_comes_in_while_the_mail_goes_out_is_not_lost_and_a_failed_mail_is_sent_again(self):
+        item = Mock(dir=self.root / "runs" / "x", meta={"repo": "o/r", "pr_url": "https://github.com/o/r/pull/5"})
+        item.head_sha.return_value = "abc"
+        def ask(quote, at=EARLIER):
+            with patch.object(mailbus, "Item", return_value=item):
+                return mailbus.request_reply("x", quote, at=at, cfg=make_cfg())["short_id"]
+        ask("First.")
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            with self.assertRaises(OSError):
+                mailbus.send_digest(at=MORNING, cfg=make_cfg(), smtp_send=Mock(side_effect=OSError("smtp down")))
+            self.assertEqual(self.requests()["R1"]["queued_at"], mailbus.iso(EARLIER), "it waits for the next tick")
+            real, during = mailbus.send_in_thread, []
+            def slow(*args, **kwargs):
+                during.append(ask("Second.", MORNING))
+                return real(*args, **kwargs)
+            with patch.object(mailbus, "send_in_thread", side_effect=slow):
+                mail, = self.digest()
+            self.assertEqual((during, "Second." in mail.get_content()), (["R2"], False))
+            self.assertIn("Second.", self.digest(at=MORNING + dt.timedelta(hours=12))[0].get_content())
+
+    def test_a_request_for_a_pr_description_shows_the_change_and_the_words_of_last_time(self):
+        folder = self.root / "item-pr"
+        folder.mkdir()
+        (folder / "pr.md").write_text("# fix(core): reset the state\n\nThe state stayed.\n")
+        item = Mock(dir=folder, clone=self.root / "clone", meta={"repo": "o/r", "branch": "fix"})
+        item.file.side_effect = lambda name: folder / name
+        item.head_sha.return_value, item.merge_base.return_value = "b" * 40, "a" * 40
+        with patch.object(mailbus, "Item", return_value=item), patch.object(mailbus, "git", return_value=" 2 files changed") as git:
+            def ask():
+                return mailbus.request_pr("x", pusher=lambda item, head: "me/r", at=EARLIER, cfg=make_cfg())
+            first, again = ask(), ask()
+            self.assertEqual((first["short_id"], again["already_pending"]), ("P1", "P1"))
+            self.assertEqual(git.call_args.args[-2:], ("a" * 40, "b" * 40), "counted from where the branch began, not from a stale main")
+            (folder / "owner-prose.md").write_text("My words.\n")
+            item.head_sha.return_value = "c" * 40
+            ask()
+        one, two = (self.requests()[sid]["text"] for sid in ("P1", "P2"))
+        self.assertEqual(one, "fix(core): reset the state\nThe state stayed.\n改动：2 files changed, https://github.com/o/r/compare/main...me:fix")
+        self.assertEqual(two, one + "\n代码后来又改过，你上次写的没有用上。还合适就原样再发一次：\nMy words.")
+
+    def test_nobody_is_asked_to_answer_on_a_pr_that_is_merged(self):
+        # knip #2681, 2026-12-23: four mails asked for replies, the PR was merged meanwhile, and all four answers were refused.
+        from factory.oss import thread_reply
+        url = "https://github.com/o/r/pull/5"
+        def setup(**more):
+            self.waiting(R1={"kind": "hitl_reply", "pr_url": url, "expected_head_sha": "abc", **more})
+        for state, mails, status in (("MERGED", 0, "withdrawn"), ("CLOSED", 0, "withdrawn"), ("OPEN", 1, "pending"), (SystemExit("502"), 1, "pending")):
+            setup(queued_at=EARLIER.isoformat())
+            answer = {"side_effect": state} if isinstance(state, SystemExit) else {"return_value": {"state": state}}
+            with self.subTest(state=state), patch.object(thread_reply, "live_pr", **answer):
+                self.assertEqual((len(self.digest()), self.requests()["R1"]["status"]), (mails, status))
+        setup()
+        with patch.object(mailbus.ledger, "load", return_value=[{"url": url, "status": "merged"}]):
+            mailbus.reconcile_submitted(at=MORNING)
+        self.assertEqual(self.requests()["R1"]["status"], "withdrawn", "as soon as the ledger knows")
+        setup()
+        with patch.object(thread_reply, "live_pr", return_value={"state": "MERGED"}), patch.object(thread_reply, "comment") as posted:
+            mailbus.poll_and_apply(at=MORNING, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", gmail_reply("Thanks, done."))])
+        posted.assert_not_called()
+        self.assertEqual((self.requests()["R1"]["status"], self.digest(at=MORNING + dt.timedelta(hours=13))), ("withdrawn", []))
+
+    def test_all_comments_on_one_pr_are_one_request_with_one_answer(self):
+        item = Mock(dir=self.root / "runs" / "x", meta={"repo": "o/r", "pr_url": "https://github.com/o/r/pull/5"})
+        item.head_sha.return_value = "abc"
+        def ask(quote, comment, at=EARLIER):
+            with patch.object(mailbus, "Item", return_value=item):
+                return mailbus.request_reply("x", quote, notes="fixed in abc", comment_id=comment, at=at, cfg=make_cfg())["short_id"]
+        self.assertEqual(ask("Please fold the cases.", 11), "R1")
+        self.assertEqual(self.requests()["R1"]["comment_id"], 11, "a single comment is answered in its thread")
+        self.assertEqual([ask("Drop the scan.", 12), ask("Drop the scan.", 12), ask("Why?", None, EARLIER + dt.timedelta(hours=1))], ["R1"] * 3)
+        entry = self.requests()["R1"]
+        self.assertEqual(([said["quote"] for said in entry["quotes"]], entry["comment_id"]), (["Please fold the cases.", "Drop the scan.", "Why?"], None))
+        self.assertEqual(mailbus.asked_owner("https://github.com/o/r/pull/5", EARLIER + dt.timedelta(minutes=50)), "R1")
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            text = self.digest()[0].get_content()
+        self.assertEqual((text.count("#R1"), text.count("https://github.com/o/r/pull/5")), (1, 1))
+        for part in ("1. 维护者：Please fold the cases.", "3. 维护者：Why?", "已做：fixed in abc", "直接回复这封信就行"):
+            self.assertIn(part, text)
+        self.assertEqual(ask("One more thing.", 13), "R2", "what comes after the mail waits for the next one")
+
+    def test_one_answer_can_hold_the_words_for_several_requests(self):
+        def setup():
+            self.waiting(P1={"kind": "hitl_pr"}, R2={"kind": "hitl_reply", "pr_url": "u"}, R3={"kind": "hitl_reply", "pr_url": "v"})
+        skip = lambda *names: [(name, "SKIP", "") for name in names]
+        for typed, expected, again in (
+                ("#P1 Reads `--config`.<br><br>Follow-up to #12.<br><br>#R2<br>Done, thanks.<br>SKIP #R3",
+                 [("P1", "PROSE", "Reads `--config`.\n\nFollow-up to #12."), ("R2", "PROSE", "Done, thanks."), *skip("R3")], []),
+                ("SKIP", skip("P1", "R2", "R3"), []), ("skip.", skip("P1", "R2", "R3"), []),
+                ("SKIP #R2, R3<br>#P1 Text.", [*skip("R2", "R3"), ("P1", "PROSE", "Text.")], []),
+                ("SKIP #R2 and #R3!", skip("R2", "R3"), []), ("SKIP: #R2, #R3", skip("R2", "R3"), []), ("SKIP R2<br>#P1 Text.", [*skip("R2"), ("P1", "PROSE", "Text.")], []),
+                ("SKIP R2, not needed", [("R2", "SKIP", "not needed")], []),
+                ("- #P1 One.<br>- **#R2** Two.<br><b>#R3</b> Three.", [("P1", "PROSE", "One."), ("R2", "PROSE", "Two."), ("R3", "PROSE", "Three.")], []),
+                ("你好，<br>#R2 已经改好了。", [("R2", "PROSE", "已经改好了。")], []), ("Hi,<br><br>#R2 Done.", [("R2", "PROSE", "Done.")], []),
+                ("Thanks, skip R2.<br><br>#P1 Text.", [("P1", "PROSE", "Text.")], ["R2", "R3"]), ("Hi, I fixed R2 too.<br>#P1 Text.", [("P1", "PROSE", "Text.")], ["R2", "R3"]),
+                ("#R2 First half.<br>#R2 Second half.", [("R2", "PROSE", "First half.\n\nSecond half.")], []),
+                # Words without a number are never guessed to belong to a request.
+                ("Fixes the loader.<br>#R2 Done.", [("R2", "PROSE", "Done.")], ["P1", "R3"]), ("Fixes the loader.<br>SKIP #R2", skip("R2"), ["P1", "R3"]),
+                ("Fixes the parser, see #R3 for context.<br><br>#P1 Adds tests.", [("P1", "PROSE", "Adds tests.")], ["R2", "R3"]),
+                ("About #R2: I fixed the parser.", [], ["P1", "R2", "R3"]), ("Which one is this for?", [], ["P1", "R2", "R3"]),
+                ("#R2 Only this one.", [("R2", "PROSE", "Only this one.")], []), ("#R9 For a closed one.", [], [])):
+            with self.subTest(typed=typed):
+                setup()
+                done, said = self.poll(gmail_reply(typed))
+                self.assertEqual(done, expected)
+                self.assertEqual([sid for row in said["processed"] if row["status"] == "ambiguous" for sid in row["candidates"]], again)
+                self.assertEqual(self.poll(gmail_reply(typed))[0], [], "each answer counts once")
+        setup()
+        self.poll(gmail_reply("Which one is this for?"))
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            text = self.digest(at=MORNING + dt.timedelta(hours=12))[0].get_content()
+        self.assertEqual(text.count("「Which one is this for?」"), 1)
+
+    def test_an_answer_that_waits_for_github_does_not_undo_or_hold_up_the_others(self):
+        self.waiting(R1={"kind": "hitl_reply"}, R2={"kind": "hitl_reply"})
+        mail = gmail_reply("#R1 First.<br>#R2 Second.")
+        down = {"R1": {"ok": False, "status": "reply_failed", "retry": True, "reason": "502"}, "R2": {"ok": True, "status": "replied"}}
+        self.assertEqual([name for name, *_ in self.poll(mail, outcome=down)[0]], ["R1", "R2"])
+        self.assertEqual(self.poll(mail, outcome=down)[0], [("R1", "PROSE", "First.")])
+        self.assertEqual({sid: entry["status"] for sid, entry in self.requests().items()}, {"R1": "pending", "R2": "replied"})
+        for _ in range(mailbus.REPLY_TRIES):
+            self.poll(mail, outcome=down)
+        self.assertEqual(self.poll(mail, outcome=down)[0], [], "the owner is asked instead")
+        # A greeting above the numbers never takes the place of an answer that has to wait.
+        self.waiting(P1={"kind": "hitl_pr"}, P2={"kind": "hitl_pr"})
+        full = {"P1": {"ok": False, "status": "submit_failed", "reason": "window full"}}
+        self.assertEqual([body for _, _, body in self.poll(gmail_reply("Hi there,<br><br>#P1<br>My description.<br><br>#P2<br>Second."), outcome=full)[0]], ["My description.", "Second."])
+        self.waiting(R1={"kind": "hitl_reply"}, R2={"kind": "hitl_reply"})
+        for _ in range(mailbus.REPLY_TRIES):
+            self.poll(mail, outcome=down)
+        self.assertIn("请原样再回一次", self.requests()["R1"]["note"])
+        # What a shift goes on with stays open; it is not started again while the other part waits.
+        self.waiting(R1={"kind": "hitl_reply"}, P2={"kind": "hitl_pr"})
+        mail, down["P2"] = gmail_reply("#R1 First.<br>#P2 Second."), {"ok": False, "status": "submit_failed", "reason": "gate"}
+        self.assertEqual([[name for name, *_ in self.poll(mail, outcome=down)[0]] for _ in range(2)], [["R1", "P2"], ["R1"]])
+        self.assertEqual(mailbus.asked_in(self.requests(), "<oss-factory-digest-1@x>"), ["R1"])
+
+        def crash(*args):
+            raise RuntimeError("no such checkout")
+        mail = gmail_reply("#R1 First.<br>#R2 Second.")
+        self.waiting(R1={"kind": "hitl_reply"}, R2={"kind": "hitl_reply"})
+        out = mailbus.poll_and_apply(at=MORNING, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", mail)], apply_action=crash)
+        self.assertEqual([(row["short_id"], row["status"], row["retry"]) for row in out["processed"]], [("R1", "failed", True), ("R2", "failed", True)])
+
+    def test_a_gmail_reply_is_read_with_the_lines_the_owner_typed(self):
+        for typed, text in (
+                ("Good call!<br><br>- Plugins with patterns now resolve the shared config so Vitest uses its `test.include`.<br>- One <b>more</b><b></b>",
+                 "Good call!\n\n- Plugins with patterns now resolve the shared config so Vitest uses its `test.include`.\n- One **more**"),
+                ('See [the review](<a href="https://x.example/r">https://x.example/r</a>) and <a href="http://foo.md">foo.md</a>, <a href="https://x.example/doc">the docs</a>.',
+                 "See [the review](https://x.example/r) and foo.md, [the docs](https://x.example/doc)."),
+                ("<div>Adds `Map&lt;T&gt;` &amp;&amp; more</div><div><br></div><div>&gt; Existing behavior: skip.</div><div><br></div><div>From: the benchmark, p99 fell.</div>",
+                 "Adds `Map<T>` && more\n\n> Existing behavior: skip.\n\nFrom: the benchmark, p99 fell."),
+                ("<ol><li>one</li><li>two</li></ol><blockquote class='gmail_quote'>said<br>before</blockquote>Yes.", "1. one\n1. two\n> said\n> before\nYes."),
+                ("```<br>if a:<br>&nbsp; &nbsp; b<br>--<br>```<br><br>After.", "```\nif a:\n    b\n--\n```\n\nAfter."),
+                ("Text.<div class='gmail_signature'>Owner<br>Example Ltd</div>", "Text.")):
+            with self.subTest(typed=typed):
+                self.assertEqual(mailtext.typed(gmail_reply(typed)), (text, True, ""))
+        plain = make_inbound(body="Only plain.")
+        self.assertEqual(mailtext.typed(plain), ("Only plain.\n", False, ""))
+        for signature in ('<div class="gmail_signature_prefix">-- </div><div class="gmail_signature">Owner</div>', "<div>Sent from my iPhone</div>", "<div>-- </div><div>Owner</div>"):
+            self.waiting(P7={"kind": "hitl_pr"})
+            self.assertEqual(self.poll(gmail_reply("Text." + signature))[0], [("P7", "PROSE", "Text.")])
+
+    def test_an_answer_between_the_lines_of_our_mail_is_asked_for_again(self):
+        def between(text):
+            msg = make_inbound(message_id="<b@x>", in_reply_to="<oss-factory-digest-1@x>", body="x")
+            msg.add_alternative(f'<div dir="ltr">Hi,</div><br><div class="gmail_quote"><div class="gmail_attr">On Thu, Dec 24, 2026 at 9:05 AM factory wrote:<br></div>'
+                                f'<blockquote class="gmail_quote"><div>有 1 件事要你处理。</div></blockquote>{text}<blockquote class="gmail_quote">#P7 x</blockquote></div>', subtype="html")
+            return msg
+        for text, answered, status in (("<div>Reads the config.</div>", [], "empty"), ("<div><br></div>", [("P7", "PROSE", "Hi,")], "submitted")):
+            self.waiting(P7={"kind": "hitl_pr"})
+            done, said = self.poll(between(text))
+            self.assertEqual((done, said["processed"][0]["status"]), (answered, status))
+        old = make_inbound(message_id="<o@x>", in_reply_to="<oss-factory-digest-1@x>", body="x")
+        old.add_alternative('<div>Text.</div><div class="gmail_quote">On Thu, Dec 24, 2026 at 9:05 AM factory &lt;a@example.com&gt; wrote:<br><blockquote class="gmail_quote">x</blockquote></div>', subtype="html")
+        self.waiting(P7={"kind": "hitl_pr"})
+        self.assertEqual(self.poll(old)[0], [("P7", "PROSE", "Text.")], "the attribution is not an answer")
+        both = make_inbound(message_id="<i@x>", in_reply_to="<oss-factory-digest-1@x>", body="x")
+        both.add_alternative('<div>Hi,</div><div class="gmail_quote">On Thu, Dec 24, 2026 at 9:05 AM factory &lt;a@example.com&gt; wrote:<br><blockquote>q1</blockquote>'
+                             '<div>Reads the config.</div><blockquote>q2</blockquote></div>', subtype="html")
+        self.waiting(P7={"kind": "hitl_pr"})
+        done, said = self.poll(both)
+        self.assertEqual((done, said["processed"][0]["status"]), ([], "empty"))
+
+    def test_a_reply_from_another_mail_program_is_read_too(self):
+        def html(body):
+            msg = make_inbound(message_id="<h@x>", in_reply_to="<oss-factory-digest-1@x>", body="x")
+            msg.add_alternative(body, subtype="html")
+            return msg
+        for body, text in (
+                ("<div>My answer.</div><hr><div><b>From:</b> factory<br><b>Sent:</b> Thursday<br><b>To:</b> x<br><b>Subject:</b> y</div><div>#P7 old mail</div>", "My answer."),
+                ('<div>My answer.</div><blockquote><a href="https://github.com/o/r/issues/1">the old comment</a> says this</blockquote>', "My answer."),
+                ("<div>Adds an example:</div><pre>```text\nFrom: parser\nTo: renderer\n```</pre><div>Done.</div>", "Adds an example:\n```text\nFrom: parser\nTo: renderer\n```\nDone.")):
+            with self.subTest(body=body):
+                self.waiting(P7={"kind": "hitl_pr"})
+                self.assertEqual(self.poll(html(body))[0], [("P7", "PROSE", text)])
+
+    def test_a_quote_or_a_header_word_among_the_owners_own_lines_is_kept(self):
+        keep = "Fix.\n\n> Existing: skip.\n\nFrom: the benchmark, p99 fell.\n\n```\n--\na\n```\n\nOn 2 of 3 machines it was slow."
+        for quote in ("", "\n\nOn Dec 23, 2026, at 17:37, factory <owner@example.com>\nwrote:\n\n> x\n> y", "\n\n> x\n>\n> y",
+                      "\n\nFrom: factory <owner@example.com>\nSent: Wednesday\nTo: x\nSubject: y\n\nold text",
+                      "\n\n<owner@example.com> 于2026年12月18日周五 06:06写道：\n> x", "\n\nSent from my iPhone"):
+            with self.subTest(quote=quote):
+                self.assertEqual(mailbus.strip_quoted_reply(keep + quote), keep)
+
+    def test_the_owner_is_asked_again_only_in_the_next_mail_and_only_when_needed(self):
+        for outcome, status, waits in (
+                ({"ok": True, "status": "submitted"}, "submitted", False), ({"ok": True, "status": "skipped"}, "skipped", False),
+                ({"ok": False, "status": "submit_failed", "reason": "gate"}, "pending", False), ({"ok": False, "status": "item_missing"}, "item_missing", False),
+                ({"ok": False, "status": "stale_sha", "unused": "words"}, "stale_sha", False),
+                ({"ok": False, "status": "unclear", "ask_again": "分不清"}, "pending", True)):
+            with self.subTest(outcome=outcome):
+                self.waiting(P7={"kind": "hitl_pr"})
+                done, _ = self.poll(gmail_reply("Reads `--config`."), outcome=outcome)
+                self.assertEqual(done, [("P7", "PROSE", "Reads `--config`.")])
+                entry = self.requests()["P7"]
+                self.assertEqual((entry["status"], "queued_at" in entry), (status, waits))
+                self.assertEqual(len(self.digest(at=MORNING + dt.timedelta(minutes=30))), 0)
+                self.assertEqual(len(self.digest(at=MORNING + dt.timedelta(hours=12))), int(waits))
+
+    def test_an_answer_without_readable_words_is_asked_again(self):
+        for typed in ("", f"{mailbus.VERBATIM}<br>#P7 mixed with the old mail"):
+            self.waiting(P7={"kind": "hitl_pr"})
+            done, said = self.poll(gmail_reply(typed))
+            self.assertEqual((done, said["processed"][0]["status"], self.requests()["P7"]["note"]), ([], "empty", mailbus.NO_WORDS))
+        self.waiting(P7={"kind": "hitl_pr"})
+        self.assertEqual(self.poll(gmail_reply("", in_reply_to="<other@x>"))[1]["processed"], [], "not an answer to a request")
+
+    def test_words_for_a_request_that_a_newer_one_replaced_are_quoted_in_the_newer_one(self):
+        folder = self.root / "item"
+        item = Mock(dir=folder, meta={"repo": "o/r"})
+        item.file.side_effect = lambda name: folder / name
+        item.head_sha.return_value = "new"
+        def answer(typed, newer, becomes="stale_sha"):
+            self.waiting(P1={"kind": "hitl_pr", "item_target": "runs/x", "expected_head_sha": "old", "message_id": "<oss-factory-digest-1@x>"},
+                         P2={"kind": "hitl_pr", "item_target": "runs/x", "expected_head_sha": "new", **newer})
+            (folder / "owner-prose.md").write_text("Newer words.\n")
+            (folder / "owner-prose.json").write_text('{"head_sha": "new"}')
+            with patch.object(mailbus, "Item", return_value=item), patch.object(mailbus, "ship_owner_prose") as shipped:
+                mailbus.poll_and_apply(at=MORNING, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", gmail_reply(typed))])
+            shipped.assert_not_called()
+            self.assertEqual((self.requests()["P1"]["status"], self.requests()["P1"]["superseded_by"]), (becomes, "P2"))
+            self.assertEqual((folder / "owner-prose.md").read_text(), "Newer words.\n", "what is bound to the new code stays")
+            return self.requests()["P2"]
+        for typed in ("Reads `--config`.", "#P1 Reads `--config`."):
+            for newer in ({"queued_at": EARLIER.isoformat()}, {"message_ids": ["<oss-factory-digest-2@x>"]}):
+                with self.subTest(typed=typed, newer=newer):
+                    entry = answer(typed, newer)
+                    self.assertTrue(entry["text"].endswith("还合适就原样再发一次：\nReads `--config`."))
+                    self.assertIn("queued_at", entry, "one that was mailed already is mailed again")
+        self.assertNotIn("queued_at", answer("Late.", {"message_ids": [], "answered_at": EARLIER.isoformat()}), "the owner answered the newer one")
+        self.assertEqual(self.poll(gmail_reply("Anything.", message_id="<later@x>"))[0], [], "once settled it takes no more answers")
+        # An answer to the old mail that cannot be used is asked for again under the number that counts now.
+        for typed in ("Drop the flag.", ""):
+            entry = answer(typed, {"message_ids": ["<oss-factory-digest-2@x>"]}, "superseded")
+            self.assertTrue(entry["note"] and entry["queued_at"])
+
+    def test_a_request_answered_before_comes_back_when_the_next_answer_is_unclear(self):
+        self.waiting(P7={"kind": "hitl_pr", "answered_at": EARLIER.isoformat()})
+        self.poll(gmail_reply("A new text."), outcome={"ok": False, "status": "prose_refused", "ask_again": "请重写一版"})
+        self.assertIn("请重写一版", self.digest(at=MORNING + dt.timedelta(hours=12))[0].get_content())
 
     def test_an_answer_to_code_that_changed_meanwhile_is_asked_for_again(self):
         self.state.mkdir(parents=True, exist_ok=True)
@@ -277,16 +540,19 @@ class MailbusTests(unittest.TestCase):
                 ("mx.google.com; dkim=pass header.i=@example.com.evil.example", False), ("mx.google.com; dkim=pass header.i=@myexample.com.test", False), ("mx.google.com; dkim=pass header.i=@not{}".format("example.com"), False),
                 ('mx.google.com; dkim=pass header.i="a@example.com b"@evil.example', False),
                 ("mx.google.com; dkim=pass (header.i=@example.com ) header.i=@evil.example", False),
+                ("mx.google.com; spf=pass (google.com: domain of a)dkim=pass header.i=@example.com (b@evil.example designates 192.0.2.1) smtp.mailfrom=x", False),
                 ("mx.google.com; dkim=fail header.i=@example.com; spf=pass smtp.mailfrom=x@evil.example", False)):
             with self.subTest(results=results):
                 self.assertEqual(mailbus.verify_sender(make_inbound(sender="Owner <owner@example.com>", auth_results=results), cfg, "INBOX")[0], accepted)
         forged = make_inbound(auth_results=ALIGNED.format("evil.example"))
         forged["Authentication-Results"] = ALIGNED.format("example.com")
         self.assertFalse(mailbus.verify_sender(forged, cfg, "INBOX")[0], "a header below the server's own is the sender's")
+        away = make_inbound(body="I am away.")
+        away["Auto-Submitted"] = "auto-replied"
+        self.assertEqual(mailbus.verify_sender(away, cfg, "INBOX"), (False, "automatic-reply"))
 
     def test_demux_precedence_ambiguity_and_idempotency(self):
         cfg = make_cfg()
-        sent = []
         when = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc)
         self.state.mkdir(parents=True, exist_ok=True)
         pending = {
@@ -309,19 +575,17 @@ class MailbusTests(unittest.TestCase):
         res1 = mailbus.poll_and_apply(
             at=when, cfg=cfg,
             imap_fetch=lambda c, s: [("INBOX", amb)],
-            smtp_send=lambda c, m: sent.append(m),
             apply_action=lambda e, v, b, mid: applied.append((e["short_id"], v, b)) or {"ok": True, "status": "submitted"},
         )
         self.assertEqual(applied, [])
-        self.assertEqual(res1["processed"][0]["action"], "ambiguous")
-        self.assertIn("#P1", sent[-1].get_content())
+        self.assertEqual((res1["processed"][0]["status"], res1["processed"][0]["candidates"]), ("ambiguous", ["P1", "P2"]))
+        self.assertIn("Looks good, fix cache.", self.requests()["P1"]["note"])
 
         # Explicit #P2 routes cleanly even without In-Reply-To
         tagged = make_inbound(message_id="<m-p2@ex>", body="#P2 Handle nested extends cleanly.")
         res2 = mailbus.poll_and_apply(
             at=when, cfg=cfg,
             imap_fetch=lambda c, s: [("INBOX", tagged)],
-            smtp_send=lambda c, m: sent.append(m),
             apply_action=lambda e, v, b, mid: applied.append((e["short_id"], v, b)) or {"ok": True, "status": "submitted", "reply": "ok"},
         )
         self.assertEqual(applied, [("P2", "PROSE", "Handle nested extends cleanly.")])
@@ -331,7 +595,6 @@ class MailbusTests(unittest.TestCase):
         res3 = mailbus.poll_and_apply(
             at=when, cfg=cfg,
             imap_fetch=lambda c, s: [("INBOX", tagged)],
-            smtp_send=lambda c, m: sent.append(m),
             apply_action=lambda e, v, b, mid: applied.append(("DUPLICATE",)) or {"ok": True},
         )
         self.assertEqual(res3["processed"], [])
@@ -414,13 +677,17 @@ class MailbusTests(unittest.TestCase):
             def fetch(self, num, spec):
                 return "OK", [(b"1 (RFC822)", boxes[self.box][int(num) - 1].as_bytes())]
 
-        cfg = make_cfg()
+        cfg = {**make_cfg(), "owner_addresses": ["10001@qq.example", "owner@example.com"]}
         with patch.object(mailbus.imaplib, "IMAP4_SSL", FakeIMAP):
             fetched = mailbus._default_imap_fetch(cfg, [subject])
         self.assertEqual([(label, m["Message-ID"]) for label, m in fetched],
                          [(mailbus.SENT_LABEL, "<own@mail.example.com>"), (mailbus.RECEIVED_LABEL, "<tencent_1@qq.example>"),
                           (mailbus.RECEIVED_LABEL, "<spoof@evil>")])
         self.assertEqual([mailbus.verify_sender(m, cfg, label)[0] for label, m in fetched], [True, True, False])
+
+        boxes.pop('"[Gmail]/&YkBnCZCuTvY-"')
+        with patch.object(mailbus.imaplib, "IMAP4_SSL", FakeIMAP), self.assertRaisesRegex(mailbus.CommandError, "All Mail cannot be opened"):
+            mailbus._default_imap_fetch(cfg, [subject])
 
         class NoSpecialUse(FakeIMAP):
             def list(self):
@@ -433,38 +700,14 @@ class MailbusTests(unittest.TestCase):
                 return "OK", [(b'(\\HasNoChildren \\Sent) "/" {11}', b'Sent "Box"')]
         self.assertEqual(mailbus._mailbox(LiteralName(), "\\Sent", "INBOX"), '"Sent \\"Box\\""')
 
-    def test_single_pending_fallback_ignores_reply_written_before_the_request(self):
-        pending = {"P1": {"short_id": "P1", "kind": "hitl_pr", "status": "pending",
-                          "message_id": "<oss-factory-P1@software-factory.invalid>",
-                          "created_at": "2026-12-19T00:47:40+00:00"}}
-        earlier = make_inbound(body="可以推进")
-        earlier["Date"] = "Fri, 18 Dec 2026 10:04:46 +0800"
-        self.assertEqual(mailbus.resolve_target(None, "可以推进", pending, mailbus._sent_at(earlier)),
-                         ("none", "reply-predates-request:P1"))
-        self.assertEqual(mailbus.resolve_target("<oss-factory-alert-x@software-factory.invalid>", "可以推进", pending,
-                                                mailbus._sent_at(earlier))[0], "none")
-        later = dt.datetime(2026, 12, 19, 1, 0, tzinfo=dt.timezone.utc)
-        status, (entry, body, verb) = mailbus.resolve_target(None, "Owner prose.", pending, later)
-        self.assertEqual((status, entry["short_id"], body, verb), ("matched", "P1", "Owner prose.", "PROSE"))
-        # Without a Date the fallback keeps its previous behaviour; an In-Reply-To match is never time-filtered.
-        self.assertEqual(mailbus.resolve_target(None, "x", pending)[0], "matched")
-        self.assertEqual(mailbus.resolve_target("<oss-factory-P1@software-factory.invalid>", "x", pending,
-                                                dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))[0], "matched")
-        self.assertIsNone(mailbus._sent_at(make_inbound()))
-        for raw in (b"Date: \xff\xfe\n\nx", b"Date: Fri, 18 Dec 2026 10:04:46 +99999999999999999999\n\nx"):
-            self.assertIsNone(mailbus._sent_at(email.message_from_bytes(raw)))
-        # A later reply to an alert is not prose for P1; a reply to P1's own ack still is.
-        self.assertEqual(mailbus.resolve_target("<oss-factory-alert-OSS-factory-20261220T050028Z-5270a966@x.invalid>",
-                                                "可以推进", pending, later),
-                         ("none", "reply-to-other-message:P1"))
-        self.assertEqual(mailbus.resolve_target("<oss-factory-ack-P1-20261220T140102Z-ab12cd34@x.invalid>",
-                                                "New prose.", pending, later)[0], "matched")
-        self.assertEqual(mailbus.resolve_target("<CAPe_owner-earlier@mail.example.com>", "x", pending, later)[0],
-                         "matched")
-        naive = {"P1": dict(pending["P1"], created_at="2026-12-19T00:47:40")}
-        self.assertEqual(mailbus.resolve_target(None, "x", naive, dt.datetime(2026, 12, 18))[0], "none")
-        corrupt = {"P1": dict(pending["P1"], created_at="2026-12-19T00:47:40 UTC")}
-        self.assertEqual(mailbus.resolve_target(None, "x", corrupt, later)[0], "matched")
+    def test_words_that_answer_no_request_go_nowhere(self):
+        mail = "<oss-factory-digest-1@x>"
+        pending = {"P1": {"short_id": "P1", "kind": "hitl_pr", "status": "pending", "message_id": mail}}
+        self.assertEqual(mailbus.route("Owner prose.", mail, pending), ([(pending["P1"], "PROSE", "Owner prose.")], []))
+        # An answer to a mail without a request, such as an old alert (2026-12-18), and a new mail that names none.
+        self.assertEqual(mailbus.route("可以推进", "<oss-factory-alert-1@x>", pending), ([], []))
+        self.assertEqual(mailbus.route("Owner prose.", "", pending), ([], ["P1"]))
+        self.assertEqual(mailbus.route("#P1 Owner prose.", "", pending)[0], [(pending["P1"], "PROSE", "Owner prose.")])
 
     def test_imap_subject_criteria_splits_unicode_em_dash(self):
         subj = mailbus.week_subject("2026-W51")
@@ -512,10 +755,10 @@ class MailbusTests(unittest.TestCase):
 
         item, runner = Mock(dir=self.root / "item", meta={"repo": "o/r"}), Mock()
         with patch.object(plan, "repo_rows", return_value=[]), patch.object(plan, "window_full", return_value="window full"):
-            out = mailbus.ship_owner_prose(item, "P2", runner=runner)
+            out = mailbus.ship_owner_prose(item, runner=runner)
         runner.assert_not_called()
         self.assertEqual((out["ok"], out["status"], out["step"]), (False, "submit_failed", "window"))
-        self.assertIn("[已保存，等待提交 | #P2]", out["reply"])
+        self.assertNotIn("ask_again", out)
 
     def test_owner_prose_ships_through_the_ship_procedure_and_names_the_stopping_step(self):
         from factory.oss import plan
@@ -532,40 +775,44 @@ class MailbusTests(unittest.TestCase):
                 {"name": "item", "ok": True, "detail": "runs/x"},
                 {"name": "preconditions", "ok": False, "detail": "3 new PRs today reach the day cap of 3"}]}
 
-        out = mailbus.ship_owner_prose(item, "P2", runner=stopped)
+        out = mailbus.ship_owner_prose(item, runner=stopped)
         self.assertEqual(calls, [str(self.root / "item")])
         self.assertEqual((out["ok"], out["status"], out["step"]), (False, "submit_failed", "preconditions"))
-        self.assertIn("停在 preconditions：3 new PRs today reach the day cap of 3", out["reply"])
-        self.assertIn("之后的贡献班次", out["reply"])
+        self.assertEqual((out["reason"], "ask_again" in out), ("3 new PRs today reach the day cap of 3", False))
 
-        shipped = mailbus.ship_owner_prose(item, "P2", runner=lambda ref: {
+        shipped = mailbus.ship_owner_prose(item, runner=lambda ref: {
             "ok": True, "pr_url": "https://github.com/o/r/pull/7", "warnings": [], "steps": []})
         self.assertEqual((shipped["ok"], shipped["status"]), (True, "submitted"))
-        self.assertEqual(shipped["reply"], "[已提交 PR | #P2] https://github.com/o/r/pull/7")
 
-        # The PR opened but a later step failed: it is submitted, and the warning travels to the owner.
-        opened = mailbus.ship_owner_prose(item, "P2", runner=lambda ref: {
+        # The PR opened but a later step failed: it is submitted, and the warning stays in the log.
+        opened = mailbus.ship_owner_prose(item, runner=lambda ref: {
             "ok": False, "pr_url": "https://github.com/o/r/pull/8", "warnings": ["verify failed after the PR was opened"],
             "steps": [{"name": "verify", "ok": False, "detail": "gh timed out"}]})
         self.assertEqual(opened["status"], "submitted")
-        self.assertIn("verify failed after the PR was opened", opened["reply"])
+        self.assertEqual(opened["warnings"], ["verify failed after the PR was opened"])
 
-        empty = mailbus.ship_owner_prose(item, "P2", runner=lambda ref: {"ok": True, "pr_url": None, "steps": []})
+        empty = mailbus.ship_owner_prose(item, runner=lambda ref: {"ok": True, "pr_url": None, "steps": []})
         self.assertEqual(empty["status"], "submit_failed")
 
         def crashes(ref):
             raise TypeError("unexpected None")
 
-        crashed = mailbus.ship_owner_prose(item, "P2", runner=crashes)
+        crashed = mailbus.ship_owner_prose(item, runner=crashes)
         self.assertEqual((crashed["status"], crashed["step"]), ("submit_failed", "ship"))
-        self.assertIn("TypeError: unexpected None", crashed["reply"])
+        self.assertIn("TypeError: unexpected None", crashed["reason"])
 
-        # Text the publication scan refuses never ships by itself: the owner is asked to rewrite, findings stay local.
-        refused = mailbus.ship_owner_prose(item, "P2", runner=lambda ref: {"ok": False, "pr_url": None, "steps": [
+        # Text the publication scan refuses never ships: it goes, the owner is asked to rewrite, findings stay local.
+        folder = self.root / "item"
+        folder.mkdir()
+        item.file.side_effect = lambda name: folder / name
+        for name in ("owner-prose.md", "owner-prose.json"):
+            (folder / name).write_text("{}")
+        refused = mailbus.ship_owner_prose(item, runner=lambda ref: {"ok": False, "pr_url": None, "steps": [
             {"name": "submit", "ok": False, "detail": "PR body scan failed; PR body: private term #3 'Secret Corp'"}]})
         self.assertEqual(refused["status"], "prose_refused")
-        self.assertIn("请回复 #P2 重写", refused["reply"])
-        self.assertNotIn("Secret Corp", refused["reply"])
+        self.assertIn("请重写一版", refused["ask_again"])
+        self.assertNotIn("Secret Corp", refused["ask_again"])
+        self.assertEqual(list(folder.iterdir()), [], "no shift offers the refused text again")
 
     def test_prose_reply_saves_the_text_then_ships(self):
         item_dir = self.root / "item-ship"
@@ -579,7 +826,7 @@ class MailbusTests(unittest.TestCase):
                 patch.object(mailbus, "ship_owner_prose", return_value={"ok": True, "status": "submitted"}) as shipped:
             out = mailbus._default_apply_action(entry, "PROSE", "Owner text.", "<m2@ex>")
         self.assertEqual(out["status"], "submitted")
-        shipped.assert_called_once_with(fake_item, "P2")
+        shipped.assert_called_once_with(fake_item)
         self.assertEqual((item_dir / "owner-prose.md").read_text(encoding="utf-8"), "Owner text.\n")
         self.assertEqual(json.loads((item_dir / "owner-prose.json").read_text())["head_sha"], "abc123abc123")
 
@@ -596,17 +843,19 @@ class MailbusTests(unittest.TestCase):
         entry = {"short_id": "R1", "kind": "hitl_reply", "item_dir": str(item_dir), "expected_head_sha": "abc123abc123",
                  "comment_id": 42, "pr_url": "https://github.com/o/r/pull/5"}
         url = "https://github.com/o/r/pull/5#discussion_r7"
+        still_open = patch.object(mailbus, "_pr_over", return_value=False)
+        still_open.start()
+        self.addCleanup(still_open.stop)
         with patch.object(mailbus, "Item", return_value=fake_item), \
                 patch.object(thread_reply, "run", return_value=url) as posted:
             out = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m6@ex>")
         posted.assert_called_once_with(fake_item, "owner-reply-r1.md", "Owner text.", 42)
         self.assertEqual((out["ok"], out["status"], out["url"]), (True, "replied", url))
-        self.assertIn(url, out["reply"])
         with patch.object(mailbus, "Item", return_value=fake_item), \
                 patch.object(thread_reply, "run", side_effect=SystemExit("thread reply refused: PR is CLOSED")):
             refused = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m7@ex>")
-        self.assertEqual((refused["ok"], refused["status"]), (False, "reply_failed"))
-        self.assertIn("PR is CLOSED", refused["reply"])
+        self.assertEqual((refused["ok"], refused["status"], "retry" in refused), (False, "reply_failed", False))
+        self.assertIn("PR is CLOSED", refused["ask_again"])
 
     def test_owner_reply_in_the_conversation_uses_the_reply_path_not_the_refused_generic_command(self):
         from factory.oss import thread_reply
@@ -619,13 +868,16 @@ class MailbusTests(unittest.TestCase):
         entry = {"short_id": "R4", "kind": "hitl_reply", "item_dir": str(item_dir), "expected_head_sha": "abc123abc123",
                  "pr_url": "https://github.com/o/r/pull/5"}
         url = "https://github.com/o/r/pull/5#issuecomment-7"
+        still_open = patch.object(mailbus, "_pr_over", return_value=False)
+        still_open.start()
+        self.addCleanup(still_open.stop)
         with patch.object(mailbus, "Item", return_value=fake_item), patch.object(thread_reply, "comment", return_value=url) as posted:
             out = mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>")
         posted.assert_called_once_with(fake_item, "owner-reply-r4.md", "Owner text.")
         self.assertEqual((out["ok"], out["status"], out["url"]), (True, "replied", url))
         for error, retry in ((SystemExit("refused"), False), (OSError("502"), True)):
             with patch.object(mailbus, "Item", return_value=fake_item), patch.object(thread_reply, "comment", side_effect=error):
-                self.assertEqual(mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>")["retry"], retry)
+                self.assertEqual(mailbus._default_apply_action(entry, "REPLY", "Owner text.", "<m8@ex>").get("retry", False), retry)
 
     def test_a_thread_request_quotes_every_message_in_full_and_posts_the_owner_text_there(self):
         from factory.oss import thread_reply
@@ -642,8 +894,9 @@ class MailbusTests(unittest.TestCase):
         long = "I am drowning in AI PRs. " + "word " * 200 + "END"
         events.write_text("\n".join([said(3, "2026-12-22T16:15:00+00:00", "answered already"), said(5, "2026-12-22T18:17:00+00:00", "Write it yourself."),
                                      said(4, "2026-12-22T18:16:00+00:00", long), said(6, "2026-12-22T19:00:00+00:00", "elsewhere", where=url + "0")]) + "\n")
-        sent, at = [], dt.datetime(2026, 12, 23, 2, 0, tzinfo=dt.timezone.utc)
-        ask = lambda **extra: mailbus.request_reply(folder, thread=url, at=at, smtp_send=lambda c, m: sent.append(m), cfg=make_cfg(), **extra)
+        at = dt.datetime(2026, 12, 23, 2, 0, tzinfo=dt.timezone.utc)
+        def ask(**extra):
+            return mailbus.request_reply(folder, thread=url, at=at, cfg=make_cfg(), **extra)
         with patch.object(mailbus.ledger, "events_path", return_value=events):
             first, again = ask(), ask()
             for spelled in (url + "/", url + "#issuecomment-5"):
@@ -652,13 +905,24 @@ class MailbusTests(unittest.TestCase):
             self.assertFalse(mailbus.request_reply(folder, thread=url + "9", at=at, cfg=make_cfg())["ok"])
             self.assertEqual(mailbus.asked_owner(url, dt.datetime(2026, 12, 22, 18, 17, tzinfo=dt.timezone.utc)), "R1")
             self.assertIsNone(mailbus.asked_owner(url, at + dt.timedelta(hours=1)), "a later message asks again")
-        self.assertEqual((first["short_id"], again["sent"], again["already_asked"], len(sent)), ("R1", False, "R1", 1))
-        text = sent[0].get_content()
+        self.assertEqual((first["short_id"], again["queued"], again["already_asked"]), ("R1", False, "R1"))
+        text = self.digest()[0].get_content()
         self.assertIn(long, text.replace("\r\n", "\n"))
         self.assertLess(text.index("drowning"), text.index("Write it yourself."))
         self.assertNotIn("answered already", text)
         self.assertNotIn("elsewhere", text)
         entry = json.loads((self.state / "mail-pending.json").read_text())["items"]["R1"]
+        # They write again: before the mail it is the same request, after it a new one that quotes both.
+        with patch.object(mailbus.ledger, "events_path", return_value=events):
+            for at, number, expected in ((MORNING, 7, "R2"), (MORNING + dt.timedelta(hours=1), 8, "R2"), (MORNING + dt.timedelta(hours=13), 9, "R3")):
+                with events.open("a") as more:
+                    more.write(said(number, (at - dt.timedelta(minutes=5)).isoformat(), f"Message {number}.") + "\n")
+                self.assertEqual(ask()["short_id"], expected)
+                if number == 8:
+                    text = self.digest(at=MORNING + dt.timedelta(hours=12))[0].get_content()
+                    self.assertTrue(all(part in text for part in ("drowning", "Message 7.", "Message 8.")))
+                    self.assertNotIn("#R1", text, "it is part of the newer request")
+        self.assertEqual({sid: e["status"] for sid, e in self.requests().items()}, {"R1": "superseded", "R2": "superseded", "R3": "pending"})
         self.assertEqual(mailbus._default_apply_action(entry, "SKIP", "", "<t1@ex>")["status"], "skipped")
         self.assertEqual(read_json(folder / "item.json")["status"], "dropped")
         with patch.object(thread_reply, "gh_paginate", return_value=[]), \
@@ -675,7 +939,7 @@ class MailbusTests(unittest.TestCase):
         # A refusal of the text is final; an outage is not.
         for error, retry in ((SystemExit("reply not posted: private term"), False), (OSError("502"), True)):
             with patch.object(thread_reply, "on_issue", side_effect=error):
-                self.assertEqual(mailbus._default_apply_action(entry, "PROSE", "Text.", "<t3@ex>")["retry"], retry)
+                self.assertEqual(mailbus._default_apply_action(entry, "PROSE", "Text.", "<t3@ex>").get("retry", False), retry)
 
     def test_a_quoted_request_is_sent_once_while_it_waits(self):
         from factory.util import write_json
@@ -684,25 +948,62 @@ class MailbusTests(unittest.TestCase):
         write_json(folder / "item.json", {"repo": "o/r", "status": "parked", "proposal_url": url + "#issuecomment-1"})
         (self.root / "none.jsonl").write_text("")
         at = dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc)
-        ask = lambda: mailbus.request_reply(folder, "Please reply yourself.", thread=url, at=at, smtp_send=lambda c, m: None, cfg=make_cfg())
+        ask = lambda: mailbus.request_reply(folder, "Please reply yourself.", thread=url, at=at, cfg=make_cfg())
         with patch.object(mailbus.ledger, "events_path", return_value=self.root / "none.jsonl"):
-            self.assertTrue(ask()["sent"])
+            self.assertTrue(ask()["queued"])
             self.assertEqual(ask().get("already_asked"), "R1")
+            for status in ("skipped", "replied"):
+                saved = json.loads((self.state / "mail-pending.json").read_text())
+                saved["items"]["R1"]["status"] = status
+                (self.state / "mail-pending.json").write_text(json.dumps(saved))
+                self.assertEqual(ask().get("already_asked"), "R1", "the same words are not asked about twice")
+
+    def test_the_same_comment_and_the_same_branch_are_asked_about_once(self):
+        item = Mock(dir=self.root / "runs" / "x", meta={"repo": "o/r", "pr_url": "https://github.com/o/r/pull/5"})
+        item.head_sha.return_value = "abc"
+        def ask(quote):
+            with patch.object(mailbus, "Item", return_value=item):
+                return mailbus.request_reply("x", quote, at=EARLIER, cfg=make_cfg())
+        self.assertEqual(ask("Please fold the cases.")["short_id"], "R1")
+        with patch.object(mailbus, "_pr_over", return_value=False):
+            self.digest()
+        self.assertEqual((ask("Please fold the cases.")["already_asked"], ask("One more thing.")["short_id"]), ("R1", "R2"))
+        merge = lambda head: mailbus.request_merge("self-improve/x", f"Change {head}", expected_head_sha=head, at=EARLIER, cfg=make_cfg(), repo_root=self.root)
+        self.assertEqual((merge("a")["short_id"], merge("b")["short_id"]), ("W1", "W2"))
+        self.assertEqual((self.requests()["W1"]["status"], self.requests()["W1"]["superseded_by"]), ("superseded", "W2"))
+
+    def test_in_a_discussion_the_owner_gets_a_step_since_nothing_can_be_posted_there(self):
+        from factory.util import write_json
+        folder, url = self.root / "item-talk", "https://github.com/o/r/discussions/7"
+        folder.mkdir()
+        write_json(folder / "item.json", {"repo": "o/r", "status": "parked", "proposal_url": url + "#discussioncomment-1"})
+        (self.root / "none.jsonl").write_text("")
+        with patch.object(mailbus.ledger, "events_path", return_value=self.root / "none.jsonl"):
+            self.assertEqual(mailbus.request_reply(folder, "Write it yourself.", thread=url, at=EARLIER, cfg=make_cfg())["short_id"], "S1")
+        mail, = self.digest()
+        self.assertIn("请直接在网页上回复", mail.get_content())
+        with patch.object(mailbus.ledger, "events_path", return_value=self.root / "none.jsonl"):
+            self.assertEqual(mailbus.request_reply(folder, "Write it yourself.", thread=url, at=MORNING, cfg=make_cfg())["already_asked"], "S1")
+        self.assertNotIn(mailbus.VERBATIM, mail.get_content())
+        self.assertEqual(mailbus.asked_owner(url, EARLIER - dt.timedelta(hours=1)), "S1")
+        self.assertEqual(self.poll(gmail_reply("Sorry!", in_reply_to=mail["Message-ID"]))[0], [])
 
     def test_what_the_owner_means_with_a_command_word_or_with_chinese(self):
         def request(name, kind):
             return {"short_id": name, "kind": kind, "status": "pending", "message_id": f"<{name.lower()}@ex>"}
         active = {"P1": request("P1", "hitl_pr"), "R2": request("R2", "hitl_reply"), "R5": request("R5", "hitl_reply")}
         for to, text, name, verb in (
-                ("P1", "SKIP P1, not needed anymore.", "P1", "SKIP"), ("P1", "SKIP, not needed anymore, thanks", "P1", "SKIP"),
-                ("P1", "#P1 SKIP not needed", "P1", "SKIP"), ("", "SKIP R2 not now", "R2", "SKIP"), ("P1", "DROP #R2 because", "R2", "DROP"),
+                ("P1", "SKIP P1, not needed anymore.", "P1", "SKIP"), ("P1", "SKIP, not needed anymore, thanks", "P1", "SKIP"), ("P1", "SKIP - not needed", "P1", "SKIP"),
+                ("P1", "#P1 SKIP not needed", "P1", "SKIP"), ("", "SKIP #R2 not now", "R2", "SKIP"), ("P1", "DROP #R2 because", "R2", "DROP"),
                 ("P1", "SKIP not needed anymore for now", "P1", "UNCLEAR"), ("P1", "Drop the flag.", "P1", "UNCLEAR"), ("R5", "Drop R2 support", "R5", "UNCLEAR"),
                 ("P1", "跳过这个", "P1", "UNCLEAR"), ("R5", "不用回了", "R5", "UNCLEAR"), ("P1", "#P1 修复空值", "P1", "PROSE"),
                 ("P1", "#P1 Drop the flag.", "P1", "PROSE"), ("P1", "Skip the workaround and fix the cause", "P1", "PROSE"),
+                ("P1", "Drop-in replacement for the old parser.", "P1", "PROSE"), ("P1", "#P1 Drop-in replacement", "P1", "PROSE"), ("P1", "Skip-list parsing fix.", "P1", "PROSE"),
+                ("P1", "#P1 Drop (optional) the flag.", "P1", "PROSE"), ("P1", "Drop: support for Node 18 ends", "P1", "PROSE"),
                 ("R5", "Drop R2 support from the build matrix", "R5", "PROSE"), ("P1", "Shows `标签` in the list.", "P1", "PROSE")):
             with self.subTest(text=text, to=to):
-                status, value = mailbus.resolve_target(f"<{to.lower()}@ex>" if to else "", text, active)
-                self.assertEqual((status, value[0]["short_id"], value[2]), ("matched", name, verb))
+                (entry, said, _), = mailbus.route(text, f"<{to.lower()}@ex>" if to else "", active)[0]
+                self.assertEqual((entry["short_id"], said), (name, verb))
 
     def test_an_unclear_answer_does_nothing_and_asks_the_owner(self):
         folder = self.root / "item-unclear"
@@ -711,47 +1012,39 @@ class MailbusTests(unittest.TestCase):
         entry = {"short_id": "P1", "kind": "hitl_pr", "item_dir": str(folder), "expected_head_sha": "abc"}
         out = mailbus._default_apply_action(entry, "UNCLEAR", "Drop the flag.", "<u@ex>")
         self.assertEqual((out["ok"], out["status"]), (False, "unclear"))
-        self.assertIn("SKIP #P1", out["reply"])
+        self.assertIn("SKIP #P1", out["ask_again"])
         self.assertEqual(json.loads((folder / "item.json").read_text())["status"], "ready")
 
     def test_a_sentence_that_starts_like_a_command_is_the_owners_answer(self):
         request = {"short_id": "R1", "kind": "hitl_reply", "status": "pending", "message_id": "<r1@ex>", "thread": "https://github.com/o/r/issues/7"}
-        pending = {"R1": request}
+        def read(text):
+            (entry, verb, words), = mailbus.route(text, "<r1@ex>", {"R1": request})[0]
+            return verb, words
         for text in ("Skip the workaround and fix the root cause.", "Approve the direction, but here is my concern.",
-                     "Pause and think about the tradeoff first.", "Drop support for Node 18\n\nIt reached its end of life."):
+                     "Drop support for Node 18\n\nIt reached its end of life."):
             with self.subTest(text=text):
-                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending), ("matched", (request, text, "PROSE")))
-                self.assertEqual(mailbus.resolve_target(None, "#R1 " + text, pending)[1][2], "PROSE")
+                self.assertEqual((read(text), read("#R1 " + text)), (("PROSE", text), ("PROSE", text)))
         # Too short to tell: nothing is posted and nothing is parked until the owner says which it is.
-        for text in ("Drop the flag.", "Skip it", "Approve the fix.", "Pause the timer."):
+        for text in ("Drop the flag.", "Skip it", "Approve the fix."):
             with self.subTest(text=text):
-                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending)[1][1:], (text, "UNCLEAR"))
-                self.assertEqual(mailbus.resolve_target("<r1@ex>", "#R1 " + text, pending)[1][1:], (text, "PROSE"), "named first, it is the answer")
-        self.assertEqual(mailbus.resolve_target("<r1@ex>", "SKIP 这个不用回了", pending)[1][2], "UNCLEAR")
-        self.assertEqual(mailbus.resolve_target("<r1@ex>", "#R1 SKIP 这个不用回了", pending)[1][1:], ("这个不用回了", "SKIP"))
-        self.assertEqual(mailbus.resolve_target("<r1@ex>", "Drop R2 support, please.", pending)[1][2], "UNCLEAR", "R2 is no request here")
+                self.assertEqual((read(text), read("#R1 " + text)), (("UNCLEAR", text), ("PROSE", text)), "with the number in front it is the answer")
+        self.assertEqual(read("SKIP 这个不用回了")[0], "UNCLEAR")
+        self.assertEqual(read("#R1 SKIP 这个不用回了"), ("SKIP", "这个不用回了"))
+        self.assertEqual(read("Drop R2 support, please.")[0], "UNCLEAR", "R2 is no request here")
         for text in ("SKIP", "skip.", "SKIP #R1", "#R1 skip", "SKIP\n\nSent from my new phone today"):
             with self.subTest(text=text):
-                self.assertEqual(mailbus.resolve_target("<r1@ex>", text, pending)[1][2], "SKIP")
-        self.assertEqual(mailbus.resolve_target("<r1@ex>", "PAUSE", pending)[0], "global")
-        self.assertEqual(mailbus.resolve_target(None, "PAUSE until I am back on Monday", pending)[0], "global")
-        # A new mail that names no request never goes public in somebody's issue.
-        self.assertEqual(mailbus.resolve_target(None, "This was meant for another thread.", pending), ("ambiguous", ["R1"]))
+                self.assertEqual(read(text)[0], "SKIP")
+        self.assertEqual(mailbus.route("#R2 For another one.", "<r1@ex>", {"R1": request}), ([], []))
 
     def test_an_owner_reply_survives_a_github_outage(self):
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "mail-pending.json").write_text(json.dumps({"seq": {"P": 0, "R": 1, "W": 0}, "items": {
             "R1": {"short_id": "R1", "kind": "hitl_reply", "status": "pending", "message_id": "<r1@ex>", "thread": "https://github.com/o/r/issues/7"}}}))
-        mail, sent, outcomes = make_inbound(message_id="<m@ex>", body="#R1 My answer."), [], []
+        mail, outcomes = make_inbound(message_id="<m@ex>", body="#R1 My answer."), []
         def tick():
-            return mailbus.poll_and_apply(at=dt.datetime(2026, 12, 23, tzinfo=dt.timezone.utc), cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", mail)],
-                                          smtp_send=lambda c, m: sent.append(m), apply_action=lambda *a: outcomes.pop(0))["processed"]
-        down = {"ok": False, "status": "reply_failed", "retry": True, "reply": "failed"}
-        outcomes += [down, {"ok": True, "status": "replied", "reply": "posted"}]
-        tick()
-        self.assertEqual(sent, [], "the next tick tries again before the owner hears of it")
-        self.assertEqual(tick()[0]["status"], "replied")
-        self.assertEqual((tick(), sent), ([], []), "a posted reply needs no receipt")
+            return mailbus.poll_and_apply(at=MORNING, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", mail)], apply_action=lambda *a: outcomes.pop(0))["processed"]
+        outcomes += [{"ok": False, "status": "reply_failed", "retry": True, "reason": "502"}, {"ok": True, "status": "replied"}]
+        self.assertEqual([tick()[0]["status"], self.requests()["R1"].get("note"), tick()[0]["status"], tick()], ["reply_failed", None, "replied", []])
 
     def test_reply_to_a_submitted_or_removed_item_does_not_ship(self):
         item_dir = self.root / "item-done"
@@ -805,6 +1098,7 @@ class MailbusTests(unittest.TestCase):
                          {"P1": "submitted", "P4": "submitted", "P3": "submitted", "P5": "withdrawn", "P6": "withdrawn", "P7": "superseded",
                           "P10": "pending", "P2": "pending"})
         self.assertEqual((state["P1"]["resolved_by"], state["P1"]["url"]), ("shift", "https://github.com/o/r/pull/9"))
+        self.assertEqual(state["P7"]["superseded_by"], "P10")
 
     def test_gate_accepts_owner_prose_for_this_head(self):
         from factory.core import gate

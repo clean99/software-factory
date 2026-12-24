@@ -67,7 +67,7 @@ def prose_mode(repo):
 
 
 def reconcile(*, apply=False, at=None, rows=None, data=None):
-    """Evaluate active Core Pool depth lanes and demote unresponsive, probation-expired or idle repos to dormant."""
+    """Evaluate active Core Pool depth lanes and demote unresponsive, probation-expired, idle or too small repos to dormant."""
     from factory.core import ledger
     from factory.oss import health, plan
 
@@ -91,9 +91,13 @@ def reconcile(*, apply=False, at=None, rows=None, data=None):
         probation = plan.first_contact_probation_expired(group, at=when)
         if probation:
             reasons.append(probation)
-        idle = plan.idle_reason(repo, group, health.saved_recency(repo), at=when)
+        record = health.saved_recency(repo)
+        idle = plan.idle_reason(repo, group, record, at=when)
         if idle:
             reasons.append(idle)
+        too_small = plan.min_stars_reason(repo, record)
+        if too_small:
+            reasons.append(too_small)
         if reasons:
             demote.append({"repo": repo, "reasons": reasons})
             moved = {

@@ -86,41 +86,87 @@ class EventLoopTests(unittest.TestCase):
         later = {inc["key"] for inc in EVENT_LOOP.check_health(logs_dir=self.logs_dir, check_systemd=lambda: {"checked": False}, at=now_dt)}
         self.assertFalse(later & {"oauth-expired", "consecutive-shift-failures"}, "a session has worked since")
 
-    def test_the_owner_is_mailed_for_a_login_or_a_long_standstill_and_the_shifts_see_the_rest(self):
-        start, asked = dt.datetime(2026, 12, 15, 14, 0, tzinfo=dt.timezone.utc), []
-        saved = self.state_dir / EVENT_LOOP.mailbus.INCIDENTS
+    def test_the_owner_is_asked_for_a_login_or_a_long_standstill_and_the_shifts_see_the_rest(self):
+        start, mails = dt.datetime(2026, 12, 15, 14, 0, tzinfo=dt.timezone.utc), []
+        mailbus, saved = EVENT_LOOP.mailbus, self.state_dir / EVENT_LOOP.mailbus.INCIDENTS
         failed = {"key": "consecutive-shift-failures", "title": "连续 2 个班次未正常结束", "body": "x"}
+        radar = {"key": "radar-silent", "title": "雷达没有在扫描", "body": "x"}
         lease = {"key": "stale-worker-lease", "title": "租约", "body": "y"}
         login = {"key": "oauth-expired", "title": "登录失效", "body": "z", "owner_step": "重新登录。"}
+        pathlib.Path(os.environ["FACTORY_MAIL_CONFIG"]).write_text(json.dumps({"address": "owner@example.com", "app_password": "x"}))
 
-        def tick(hours, incidents, mail=None, publish=None):
-            asked.clear()
-            with patch.object(EVENT_LOOP, "now", return_value=start + dt.timedelta(hours=hours)), \
+        def tick(hours, incidents, mail=None, publish=None, checked=True):
+            before = set(steps())
+            with patch.object(EVENT_LOOP, "now", return_value=start + dt.timedelta(hours=hours)), patch.object(mailbus, "_default_smtp_send", lambda c, m: mails.append(m.get_content())), \
                     patch.object(EVENT_LOOP, "check_health", return_value=[dict(inc) for inc in incidents]), \
                     patch.object(EVENT_LOOP, "maybe_trigger_publish", return_value=publish or {"ran": False}):
-                EVENT_LOOP.run_tick(logs_dir=self.logs_dir, mail_poller=lambda: mail or {"ok": True},
-                                    owner_asker=lambda key, what, step, cooldown_hours: asked.append((key, step, cooldown_hours)) or {"ok": True})
-            return [key for key, *_ in asked], sorted(json.loads(saved.read_text())) if saved.exists() else []
+                EVENT_LOOP.run_tick(logs_dir=self.logs_dir, mail_poller=lambda: mail or {"ok": True}, check_systemd=lambda: {"checked": checked, "active": True})
+            return [steps()[key]["title"] for key in steps() if key not in before], sorted(json.loads(saved.read_text())) if saved.exists() else []
+
+        def steps():
+            path = self.state_dir / "mail-pending.json"
+            return json.loads(path.read_text())["items"] if path.exists() else {}
 
         self.assertEqual(tick(0, []), ([], []))
         self.assertEqual(tick(0, [failed, lease], publish={"ran": True, "ok": False, "error": "timed out"}),
                          ([], ["consecutive-shift-failures", "public-publish-failed", "stale-worker-lease"]))
-        self.assertEqual(tick(11.9, [failed, lease])[0], [])
-        self.assertEqual(tick(12, [failed, lease])[0], ["consecutive-shift-failures"], "nobody but the owner can look now")
-        self.assertIn("2026-12-15 14:00", asked[0][1])
-        self.assertEqual(asked[0][2], 24)
-        self.assertEqual(tick(13, [lease]), ([], ["public-publish-failed", "stale-worker-lease"]))
-        self.assertEqual(tick(14, [failed], publish={"ran": True, "ok": True}), ([], ["consecutive-shift-failures"]), "a new failure starts its own half day")
-        self.assertEqual(tick(15, [login]), (["oauth-expired"], ["oauth-expired"]))
-        self.assertEqual(tick(16, [], mail={"ok": False, "error": "login refused"}), ([], ["mail-unread"]))
+        self.assertEqual(tick(11.9, [failed, radar, lease])[0], [])
+        self.assertEqual(tick(12, [failed, radar, lease])[0], ["连续 2 个班次未正常结束"], "nobody but the owner can look now")
+        self.assertIn("2026-12-15 14:00", steps()["S1"]["text"])
+        self.assertEqual(tick(13, [failed, radar, lease])[0], [], "said once")
+        self.assertEqual(tick(14, [lease]), ([], ["public-publish-failed", "stale-worker-lease"]))
+        self.assertEqual(steps()["S1"]["status"], "withdrawn", "it runs again before any mail went out")
+        self.assertEqual(tick(15, [failed], publish={"ran": True, "ok": True}), ([], ["consecutive-shift-failures"]), "a new failure starts its own half day")
+        self.assertEqual(tick(16, [login, failed]), (["登录失效"], ["consecutive-shift-failures", "oauth-expired"]))
+        self.assertEqual(mails, [])
+        tick(23, [login, failed])  # 13:00 UTC
+        self.assertEqual(len(mails), 1)
+        self.assertIn("要做的事：重新登录。", mails[0])
+        self.assertEqual((tick(35, [login, failed])[0], len(mails)), ([], 1))
+        self.assertEqual(tick(36, [], mail={"ok": False, "error": "login refused"}), ([], ["mail-unread"]))
+        # A check that could not run says nothing about the scheduler, so its clock goes on.
+        down = {"key": "scheduler-down", "title": "调度停了", "body": "x"}
+        tick(40, [down])
+        self.assertEqual(tick(45, [], checked=False)[1], ["scheduler-down"])
+        self.assertEqual(tick(52, [down])[0], ["调度停了"])
+        self.assertEqual(tick(53, [])[1], [])
+
+    def test_an_item_to_review_is_asked_while_it_waits_and_never_keeps_the_mail_back(self):
+        mailbus, mails, rows = EVENT_LOOP.mailbus, [], [{"action": "submit", "slug": "x", "repo": "o/r", "item": "runs/x", "head_sha": "a" * 40}]
+        pathlib.Path(os.environ["FACTORY_MAIL_CONFIG"]).write_text(json.dumps({"address": "owner@example.com", "app_password": "x"}))
+
+        def tick(clock, found):
+            hour, minute = clock
+            with patch.object(EVENT_LOOP, "now", return_value=dt.datetime(2026, 12, 15, hour, minute, tzinfo=dt.timezone.utc)), \
+                    patch.object(mailbus, "_default_smtp_send", lambda c, m: mails.append(m.get_content())), patch.object(EVENT_LOOP, "check_health", return_value=[]), \
+                    patch.object(EVENT_LOOP.prereview, "is_required", return_value=True), patch.object(EVENT_LOOP.prereview, "pending_items", side_effect=[found]):
+                out = EVENT_LOOP.run_tick(skip_publish=True, logs_dir=self.logs_dir, mail_poller=lambda: {"ok": True}, check_systemd=lambda: {"checked": True, "active": True})
+            items = json.loads((self.state_dir / "mail-pending.json").read_text())["items"]
+            return [(sid, entry["status"]) for sid, entry in items.items()], out["incidents"]
+
+        self.assertEqual(tick((9, 0), rows), ([("S1", "pending")], []))
+        rows = [{**rows[0], "head_sha": "b" * 40}]
+        self.assertEqual(tick((9, 15), rows), ([("S1", "withdrawn"), ("S2", "pending")], []), "a new head replaces the old question")
+        self.assertEqual(tick((13, 0), ValueError("review.json is broken")), ([("S1", "withdrawn"), ("S2", "asked")], ["mail-unsent"]))
+        self.assertEqual(len(mails), 1, "the mail goes out all the same")
+        self.assertEqual(tick((13, 15), []), ([("S1", "withdrawn"), ("S2", "asked")], []))
+        self.assertEqual(mailbus.open_incidents(), {})
+
+    def test_an_odd_incident_file_stops_nothing(self):
+        saved = self.state_dir / EVENT_LOOP.mailbus.INCIDENTS
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("", "[1]", '{"a": 1}', '{"a": {"since": 5, "title": "x"}}', '{"a": {"since": "soon", "title": "x"}}', '{"a": {"title": "x"}}'):
+            with self.subTest(text=text):
+                saved.write_text(text)
+                self.assertEqual(EVENT_LOOP.mailbus.open_incidents(), {})
+                lease = {"key": "stale-worker-lease", "title": "租约", "body": "y"}
+                self.assertEqual([inc["key"] for inc in EVENT_LOOP.note_incidents([lease], checked=lambda key: True, at=EVENT_LOOP.now())], ["stale-worker-lease"])
 
     def test_unconfigured_mail_and_publish(self):
-        asked = []
         published = []
         out = EVENT_LOOP.run_tick(
             skip_publish=True,
             logs_dir=self.logs_dir,
-            owner_asker=lambda key, what, step, cooldown_hours: asked.append(key) or {"ok": True, "sent": False},
             check_systemd=lambda: {"checked": True, "active": True, "state": "active"},
             publish_runner=lambda cmd: published.append(cmd) or {"returncode": 0},
         )

@@ -11,6 +11,7 @@ import statistics
 
 from factory.core import clones, gate, ledger, review as protocol, verdicts
 from factory.core.repos import canonical
+from factory.oss import records
 from factory.util import CONFIG, ROOT, CommandError, GH_READ_TIMEOUT, Item, gh_json, iso, now, parse_iso, path_from_config, read_json
 
 PARKED = {"parked", "blocked"}
@@ -512,8 +513,10 @@ def first_contact_probation_expired(rows, at=None):
 def idle_reason(repo, rows, record, at=None):
     """Why a merge-recency record (health.merge_recency) rules out a new PR here; None when it does not.
 
-    The record counts outside contributors other than us. A PR of ours merged within the same window shows the
-    maintainers are merging, so it clears the repository unless it is archived."""
+    The record counts outside contributors other than us. A PR of ours merged within the same window shows that the
+    maintainers are merging, and an answer of theirs to a question of ours that somebody there reads us, so either clears the
+    repository unless it is archived. On SecureForge #64 a maintainer accepted our proposal and assigned us, and the work was
+    refused because GitHub no longer shows the last outside PR they had merged (2026-12-23)."""
     if not isinstance(record, dict) or not record.get("idle"):
         return None
     days = CONFIG["limits"].get("merge_recency_days", 90)
@@ -522,6 +525,10 @@ def idle_reason(repo, rows, record, at=None):
         return f"{canonical(repo)} is archived; a new PR here cannot be merged. Park the item"
     if any(r.get("status") == "merged" and r.get("merged_at") and (at - parse_iso(r["merged_at"])).days < days for r in rows):
         return None
+    for url, times in maintainer_replies().items():
+        where = "/".join(url.split("/")[3:5])  # under the name the repository had then
+        if (canonical(where) or "").lower() == (canonical(repo) or "").lower() and (at - times[-1]).days < days:
+            return None
     if record.get("last_outside_merge"):
         waited = (at - parse_iso(record["last_outside_merge"])).days
         last = f"last: #{record.get('last_outside_pr')} on {parse_iso(record['last_outside_merge']).date().isoformat()}"
@@ -539,24 +546,19 @@ def repo_rows(repo, rows=None):
 
 
 
-def min_stars_reason(repo, rows, record):
-    """Why a repository falls below limits.min_stars for new external work; None when allowed (2026-12-17)."""
+def min_stars_reason(repo, record):
+    """Why no new work is chosen in this repository; None when it has enough stars, is our own, or nobody has read them yet.
+    `record` is its merge-recency record; the policy scan holds the stars too. Merged work there or a place in the Core Pool
+    makes no difference, and work that was chosen already is not asked again (owner, 2026-12-24)."""
     floor = CONFIG["limits"].get("min_stars")
-    if not floor or not isinstance(record, dict):
-        return None
-    stars = record.get("stars")
-    if not isinstance(stars, int) or stars >= floor:
-        return None
-    key = (canonical(repo) or "").lower()
     own = {canonical(name).lower() for name in CONFIG.get("own_repositories", []) if isinstance(name, str)}
-    if key in own:
+    if not floor or (canonical(repo) or "").lower() in own:
         return None
-    if any(r.get("status") == "merged" for r in rows):
-        return None
-    from factory.oss import lanes
-    if any(canonical(name).lower() == key for name in lanes.order("depth")):
-        return None
-    return f"{canonical(repo)} has {stars} stars (below min_stars {floor}); skip low-visibility repositories"
+    for known in (record, records.load(repo, "policy")):
+        stars = (known or {}).get("stars")
+        if isinstance(stars, int):
+            return f"{canonical(repo)} has {stars} stars; new work is chosen only from {floor}" if stars < floor else None
+    return None
 
 
 def lane_standing(repo, rows):
@@ -568,7 +570,7 @@ def lane_standing(repo, rows):
     record = health.saved_recency(repo)
     reasons = [reason for reason in (
         idle_reason(repo, rows, record),
-        min_stars_reason(repo, rows, record),
+        min_stars_reason(repo, record),
     ) if reason]
     return {"reasons": reasons, "own_held": (first_contact(rows) or window_full(rows)) if rows else None,
             "merged": sum(1 for r in rows if r.get("status") == "merged"),

@@ -16,11 +16,13 @@ def send(message, title="OSS factory"):
     print(f"[notify] {title}: {message}")
 
 
-def ask_owner(what, step):
-    """Mail the owner one step that nobody else can take, such as a signature or a login. The same step, known by the link in
-    it or else by its words, is mailed once a month at most."""
+def ask_owner(what, step, another=False):
+    """Put a step that nobody but the owner can take, such as a signature or a login, into the next mail. The same step, known by
+    the link in it or else by its words, is asked once a month at most; `another` says that this one differs from the earlier
+    step under the same link."""
     from factory.core import mailbus
 
-    link = re.search(r"https?://[^\s)>\]]+", step)
-    key = "step-" + hashlib.sha256((link[0] if link else " ".join(step.split())).encode()).hexdigest()[:12]
-    return mailbus.ask_owner(key, what, step, cooldown_hours=30 * 24)
+    link = re.search(r"https?://[\w./?=&%#~:+@-]+", step, re.ASCII)
+    words = " ".join(step.split())
+    known_by = link[0].rstrip(".,:?") + (" " + words if another else "") if link else words
+    return mailbus.ask_owner("step-" + hashlib.sha256(known_by.encode()).hexdigest()[:12], what, step, remind_hours=30 * 24)

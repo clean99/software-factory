@@ -86,13 +86,24 @@ An issue a maintainer assigned to us together with themself is ours in part: rea
 
 ### A maintainer wants a person
 
-A maintainer who asks for our own words, or says that AI-written work is a burden, is answered by the owner. For an issue thread `next` prints “Ask the owner to answer this maintainer in person”: run its `bin/factory mail request-reply --item <item> --thread <issue URL>`. The mail (#R) quotes everything said there after our last comment; the mail tick posts the owner's reply word for word, and a later message in the thread asks again. `SKIP`, alone on its line, means no answer; a reason after a comma may follow it. A short sentence that begins with such a word (“Drop the flag.”) or an answer in Chinese could be meant for the factory or for the thread, so the factory does nothing and asks the owner; with `#R<n>` in front the text goes out as it is. For a pull request pass `--quote '<their words>'` instead of `--thread`. Post nothing else there, not even an apology: the approval and posting commands refuse agent text in such a thread and on every email-hitl lane, and submit refuses a PR whose text the owner did not write; where the owner wrote one, it is what goes out, on every lane. A reply that GitHub does not take because of an outage is sent again by the next mail ticks. In a discussion the owner answers on the web page and closes the request with `SKIP #R<n>`.
+A maintainer who asks for our own words, or says that AI-written work is a burden, is answered by the owner. For an issue thread `next` prints “Ask the owner to answer this maintainer in person”: run its `bin/factory mail request-reply --item <item> --thread <issue URL>`. The owner's next half-day mail (#R) quotes everything said there after our last comment; the mail tick posts the owner's reply word for word, and a later message in the thread asks again. `SKIP`, alone on its line, means no answer; a reason after a comma may follow it. A short sentence that begins with such a word (“Drop the flag.”) or an answer in Chinese could be meant for the factory or for the thread, so the factory does nothing and asks again in the next mail; with `#R<n>` in front the text goes out as it is. A mail with several requests needs the number at the beginning of each answer; words without one are never guessed to belong to a request, and the next mail asks again. For a pull request pass `--quote '<their words>'` instead of `--thread`, once for each comment with its `--comment-id`: comments that come up before the next mail become one request, whose answer goes into the conversation of the PR. Once the PR is merged or closed the request lapses. Post nothing else there, not even an apology: the approval and posting commands refuse agent text in such a thread and on every email-hitl lane, and submit refuses a PR whose text the owner did not write; where the owner wrote one, it is what goes out, on every lane. A reply that GitHub does not take because of an outage is sent again by the next mail ticks. In a discussion the factory cannot post, so the mail asks the owner to answer on the web page, and nothing has to be closed.
 
 Then set `prose_mode` to `email-hitl` for the repository in `lines/oss/lanes.json`, with the maintainer's words and the link in `reason`, and set `state` to `stopped` when they asked for fewer contributions. Park its waiting items unless the maintainer invited that change. The check reads for phrases such as “your own words” or “AI PRs”; where a message means the same in other words, do the same.
 
 An issue closed after our proposal, or a later PR from someone else that references it, prints ISSUE TAKEN even for a parked item; handle it as in [Waiting issues](#waiting-issues).
 
 A failed issue read prints “Repair the failed observation” and cannot be acked. It leaves the queue when a later refresh reads the same issue, or when its item is parked, blocked, dropped or otherwise finished. Saved events are not edited.
+
+## Open incidents
+
+The 15-minute event loop writes what it finds wrong with the factory to `workspace/state/incidents.json`, and the shift report in `next` lists it until it is over. Repair it like any other work:
+
+- `stale-worker-lease`: the holder is gone; `bin/factory lease status` names it. Release it only when no worker of that run is alive.
+- `public-publish-failed`: run `bin/factory public publish` as the event loop log (`event-loop.log` in the shift logs) shows it and fix what it reports.
+- `mail-unsent`: a mail to the owner failed or a step for it could not be read; the event loop log names the error, and the queue is kept.
+- `mail-unread`: the replies of the owner cannot be read; `bin/factory mail poll --dry-run` shows the error. Never print the mail settings.
+- `scheduler-down`, `radar-silent`, `consecutive-shift-failures`: read the last lines of the scheduler's log. The owner is asked only after half a day without recovery.
+- `oauth-expired`: only the owner can log in; the next mail asks for it.
 
 ## Open PR updates
 

@@ -181,13 +181,14 @@ def responsiveness(repo, at=None, refresh=False):
 
 
 MERGED_SAMPLE = 100
-MERGED_QUERY = """query($owner:String!,$name:String!){repository(owner:$owner,name:$name){isArchived
+MERGED_QUERY = """query($owner:String!,$name:String!){repository(owner:$owner,name:$name){isArchived stargazerCount
 pullRequests(states:MERGED,first:%d,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
 number mergedAt authorAssociation author{login __typename} mergedBy{login}}}}}""" % MERGED_SAMPLE
 
 
 def recency_settings():
-    return {"days": CONFIG["limits"].get("merge_recency_days", 90), "sample": MERGED_SAMPLE}
+    """What a saved record must have been made with. Version 2 (2026-12-24) holds the stars, which min_stars_reason needs."""
+    return {"days": CONFIG["limits"].get("merge_recency_days", 90), "sample": MERGED_SAMPLE, "version": 2}
 
 
 def saved_recency(repo, at=None):
@@ -265,7 +266,8 @@ def merge_recency(repo, at=None, refresh=False):
     if archived:
         reason = "the repository is archived; " + reason
     result = {
-        "repo": repo, "at": iso(at), "settings": settings, "window_days": days, "sampled_merged": len(nodes),
+        "repo": repo, "at": iso(at), "settings": settings, "stars": repository["stargazerCount"],
+        "window_days": days, "sampled_merged": len(nodes),
         "sample_span_days": span, "coverage": "full" if covered else "partial",
         "last_outside_merge": last["mergedAt"] if last else None, "last_outside_pr": last["number"] if last else None,
         "days_since": days_since, "outside_merges_in_window": len(recent), "archived": archived,

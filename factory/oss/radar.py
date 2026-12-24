@@ -467,11 +467,12 @@ def express_issues(at=None, late=False):
             if entry.get("status") == "go" and (at - parse_iso(entry["seen_at"]) >= dt.timedelta(hours=EXPRESS_HOURS)) == late}
 
 
-def discovered_at(repo, number):
-    """When the radar first saw this issue, or None: an item made from it counts its two hours from then."""
+def fresh_entry(repo, number):
+    """What the radar holds about this issue, or {}. An item made from it counts its two hours from `seen_at`; only one
+    with the status "go" was chosen by the radar."""
     wanted = (canonical(repo).lower(), number)
-    return next((entry["seen_at"] for entry in load_state().get("fresh") or []
-                 if (canonical(entry["repo"]).lower(), entry["number"]) == wanted), None)
+    return next((entry for entry in load_state().get("fresh") or []
+                 if (canonical(entry["repo"]).lower(), entry["number"]) == wanted), {})
 
 
 def owed(at):

@@ -27,7 +27,7 @@ class CommunityDefaults(unittest.TestCase):
         self.calls.append(endpoint)
         repo, separator, path = endpoint.removeprefix("repos/").partition("/contents/")
         if not separator:
-            return {"default_branch": "main", "stargazers_count": 1, "archived": False,
+            return {"default_branch": "main", "stargazers_count": 20000, "archived": False,
                     "private": self.private if repo.endswith("/.github") else False}
         files = self.files[repo]
         if path in files:
