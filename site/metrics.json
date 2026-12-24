@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-24T10:19:15+00:00",
+  "generated_at": "2026-12-24T10:20:16+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-24T10:10:24+00:00",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 398
+        "total": 399
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 12435.1,
+      "value": 12453.9,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 361,
-        "total": 398
+        "covered": 362,
+        "total": 399
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 35907,
+      "value": 36078,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 361,
-        "total": 398
+        "covered": 362,
+        "total": 399
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -685,13 +685,13 @@
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 398,
-        "total": 398
+        "covered": 399,
+        "total": 399
       },
       "reason": null,
       "note": null,
-      "numerator": 292,
-      "denominator": 398,
+      "numerator": 293,
+      "denominator": 399,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -965,7 +965,7 @@
         "large_or_proposal_count": 1,
         "weekly_merge_share": 0.2955,
         "weekly_no_rework_share": 0.4615,
-        "weekly_shift_completion_share": 0.9197,
+        "weekly_shift_completion_share": 0.92,
         "median_lead_hours": 1.828,
         "lead_time_samples": 44,
         "review_fix_hours": 0.899,
@@ -5367,10 +5367,10 @@
   "population": {
     "prs": 311,
     "items": 715,
-    "shift_summaries": 398,
+    "shift_summaries": 399,
     "projects": 103,
     "merged_projects": 40,
-    "command_receipts": 24558
+    "command_receipts": 24559
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
