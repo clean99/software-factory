@@ -4,6 +4,7 @@ import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from support import setup_module
 from factory import cli
 from factory.oss import qualify
+from factory.util import read_json, write_json
 
 
 def setUpModule():
@@ -47,7 +49,7 @@ class QualifyCommand(unittest.TestCase):
         with patch.object(qualify, "run_keywords", return_value=result) as keywords:
             code, text = self.call("o/r", "--keyword", "ExactSymbol", "--keyword", "other phrase")
         self.assertEqual(code, 0)
-        keywords.assert_called_once_with("o/r", ["ExactSymbol", "other phrase"])
+        keywords.assert_called_once_with("o/r", ["ExactSymbol", "other phrase"], {})
         self.assertEqual(json.loads(text)["target"], "none")
 
     def test_repository_collision_exits_two(self):
@@ -67,6 +69,32 @@ class QualifyCommand(unittest.TestCase):
             code, _ = self.call("o/r#7", "--keyword", "phrase")
         self.assertEqual(code, 0)
         run.assert_called_once_with("o/r", 7, ["phrase"], "issue")
+
+    def test_an_open_pr_read_as_other_work_no_longer_stops_the_item_until_it_changes(self):
+        """mongoose #16512 matched two loose keywords and held a finished repair of another function (2026-12-25)."""
+        why = "it adds a hook option to findOneAndUpdate() and leaves castUpdate alone"
+        pr = {"number": 512, "title": "Add a hook option", "author": {"login": "someone"}, "url": "https://github.com/o/r/pull/512",
+              "body": "", "createdAt": "2026-09-01T00:00:00Z", "headRefOid": "a" * 40}
+
+        def lookup(*args):
+            return [pr] if args[0] == "pr" and "open" in args else []
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(qualify, "gh_json", side_effect=lookup), \
+                patch.object(qualify, "standing", return_value=[]):
+            item = pathlib.Path(folder)
+            write_json(item / "item.json", {"repo": "o/r", "keywords": ["castUpdate"]})
+            command = ("o/r", "--keyword", "castUpdate", "--item", folder)
+            code, text = self.call(*command)
+            self.assertEqual(code, 2)
+            self.assertIn("--read 512=", " ".join(json.loads(text)["skip"]))
+            self.assertIn("what that PR changes instead", str(self.call(*command, "--read", "512=not ours")[0]))
+            self.assertEqual(self.call(*command, "--read", f"512={why}")[0], 0)
+            self.assertEqual(read_json(item / "item.json")["other_work"]["512"]["head"], "a" * 40)
+            self.assertEqual(self.call(*command)[0], 0, "the reading is kept with the item")
+            pr["headRefOid"] = "b" * 40
+            code, text = self.call(*command)
+            self.assertEqual(code, 2)
+            self.assertIn("changed after it was read", " ".join(json.loads(text)["skip"]))
 
     def qualify_issue(self, body="", comments=(), reporter="reporter", days=2):
         issue = {"number": 7, "title": "Reproducible bug", "body": body, "state": "open", "labels": [],

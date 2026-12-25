@@ -1221,7 +1221,7 @@ class CliMetadata(ReleaseCase):
                     patch.object(cli, "git", return_value="contrib/parser"), patch.object(qualify, "run", return_value={"verdict": "ok", "skip": []}) as qualified, \
                     patch.object(policy, "run", return_value={}):
                 self.assertEqual(self.cli("new", ref, "--slug", "parser", "--base", "main", *args), 0)
-                qualified.assert_called_once_with("example/repo", 12, [], "discussion")
+                qualified.assert_called_once_with("example/repo", 12, [], "discussion", {})
         metadata = next(path for path in self.runs.glob("*/*/item.json") if path.parent.name == "repo-12-parser")
         data = read_json(metadata)
         self.assertEqual((data["schema"], data["target"], data["required_checks"], data["tags"]), (2, "discussion", [], []))

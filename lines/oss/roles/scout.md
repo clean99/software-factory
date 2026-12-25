@@ -12,7 +12,7 @@ Task scope, repo, current policy/health, existing items/PRs.
 3. Before reading candidates run `bin/factory health <repo> --merge-recency`; idle (exit 1) means drop the repo and return no candidate with its reason. For a first PR also run `bin/factory health <repo> --responsiveness`; only a long history of unanswered outside PRs rejects.
 4. Read all comments/closed attempts for the best candidate. Check claims, assignees, local items, our PRs, open/merged/closed and fork PRs by issue, exact phrase, symbol and file; read file lists of overlapping open PRs.
 5. Run `bin/factory qualify <target>`.
-   New target: owner/repo#N, or owner/repo without an issue; pass every collision phrase as `--keyword "<phrase>"` and discussions as `--discussion` to both qualify and new.
+   New target: owner/repo#N, or owner/repo without an issue; to qualify and new pass each phrase (`--keyword "<phrase>"`), `--discussion`, and a match whose diff is other work (`--read <PR>='<its change>'`).
 6. If no item exists, create at most one eligible item: `bin/factory new <target> --slug <slug> --kind <small|large> --implementer <identity>`.
 7. Before code changes record real usage, documented contract, correct sibling, dated maintainer signal. If scope/invitation is missing, draft `proposal.md` (problem, reproduction, idea of the fix, one question; at most 120 words), not a full implementation; when the facts hold `no_new_question`, take a candidate that can go straight to a PR instead. With `issue_needed`, bring only a change that answers an issue.
 

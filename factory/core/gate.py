@@ -337,7 +337,7 @@ def oss_checks(item, rep):
     q = read_json(item.file("qualify.json"))
     if not q or hours_since(q["at"]) > CONFIG["limits"]["qualify_max_age_hours"]:
         try:
-            q = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
+            q = qualify.for_item(item)
         except RateLimited as error:
             # Quota paces the work; it says nothing about the issue, so nothing is saved and nothing suggests dropping it.
             # An open PR does not wait for it: whether its issue was free was settled when the PR was opened.

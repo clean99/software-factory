@@ -105,9 +105,26 @@ def cmd_policy(a):
     return 2 if result["automation_blockers"] else 0
 
 
+READ_HELP = "an open PR that matches a keyword but is other work: its number and what it changes instead, after reading its diff"
+
+
+def readings(values):
+    """{PR number: why it is other work} from `--read 512='it changes the docs of ...'`."""
+    found = {}
+    for value in values or []:
+        number, _, reason = value.partition("=")
+        number, reason = number.strip().lstrip("#"), " ".join(reason.split())
+        if not number.isdigit() or len(reason) < 30:
+            raise SystemExit(f"--read takes the PR number and a sentence on what that PR changes instead: --read 512='...'; got {value!r}")
+        found[number] = {"reason": reason, "at": iso()}
+    return found
+
+
 def cmd_qualify(a):
     from factory.oss import policy, qualify
 
+    item = Item(a.item) if a.item else None
+    read = {**((item.meta.get("other_work") if item else None) or {}), **readings(a.read)}
     if "#" in normalize_ref(a.ref):
         repo, num = split_ref(a.ref)
         discussion = a.discussion or "/discussions/" in a.ref
@@ -115,7 +132,7 @@ def cmd_qualify(a):
     elif re.fullmatch(r"[\w.-]+/[\w.-]+", a.ref):
         if not a.keyword:
             raise SystemExit("a repository without an issue needs --keyword terms that a competing PR would contain")
-        result = qualify.run(a.ref, None, a.keyword, "none")
+        result = qualify.run(a.ref, None, a.keyword, "none", read)
     else:
         raise SystemExit(f"expected owner/repo#number, an issue URL, or owner/repo with --keyword; got {a.ref!r}")
     target = repo if "#" in normalize_ref(a.ref) else a.ref
@@ -125,9 +142,12 @@ def cmd_qualify(a):
         result["verdict"] = "skip"
         result.setdefault("skip", []).extend(blocked)
     result["policy"] = rules
-    if a.item:
-        write_json(Item(a.item).file("policy.json"), rules)
-        write_json(Item(a.item).file("qualify.json"), result)
+    if item:
+        write_json(item.file("policy.json"), rules)
+        write_json(item.file("qualify.json"), result)
+        if a.read:
+            item.meta["other_work"] = result.get("read") or {}
+            item.save()
     emit(result)
     return 0 if result["verdict"] == "ok" else 2
 
@@ -200,7 +220,9 @@ def cmd_new(a):
             continue
         if not destination.exists():
             shutil.copy(t, destination)
-    q = qualify.run(repo, num, a.keyword or [], target)
+    q = qualify.run(repo, num, a.keyword or [], target, readings(a.read))
+    if q.get("read"):
+        write_json(item_dir / "item.json", {**read_json(item_dir / "item.json"), "other_work": q["read"]})
     closed = qualify.standing(repo, q)
     if closed:
         q["verdict"] = "skip"
@@ -843,6 +865,7 @@ def main(argv=None):
     s.add_argument("--keyword", action="append")
     s.add_argument("--discussion", action="store_true", help="N is a GitHub Discussion, not an issue")
     s.add_argument("--item")
+    s.add_argument("--read", action="append", metavar="PR=WHY", help=READ_HELP)
     s.set_defaults(fn=cmd_qualify)
 
     s = sub.add_parser("new", help="start an item: clone, branch, item dir, qualify, policy")
@@ -854,6 +877,7 @@ def main(argv=None):
     s.add_argument("--implementer", default="", help="model/agent that writes the code")
     s.add_argument("--discussion", action="store_true", help="N is a GitHub Discussion, not an issue")
     s.add_argument("--keyword", action="append", help="terms a competing PR would contain (required without an issue)")
+    s.add_argument("--read", action="append", metavar="PR=WHY", help=READ_HELP)
     s.set_defaults(fn=cmd_new)
 
     s = sub.add_parser("redgreen", help="prove the test fails without the fix and passes with it")

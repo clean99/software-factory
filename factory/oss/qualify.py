@@ -176,7 +176,7 @@ id title url closed createdAt updatedAt authorAssociation author{login} labels(f
 comments(first:100){nodes{author{login} authorAssociation createdAt body}}}}}"""
 
 
-PR_FIELDS = "number,title,author,url,body,createdAt"
+PR_FIELDS = "number,title,author,url,body,createdAt,headRefOid"
 
 
 def search_pr(pr, repo, state="open", via="search"):
@@ -221,10 +221,14 @@ def run_discussion(repo, num, keywords=()):
     }
 
 
-def run_keywords(repo, keywords):
-    """Items without an issue (e.g. a new plugin the repo invites directly): collisions by search."""
+def run_keywords(repo, keywords, read=None):
+    """Items without an issue (e.g. a new plugin the repo invites directly): collisions by search.
+
+    A search finds words, not work. `read` holds the open PRs somebody read and found to be other work, {number: {reason, head}};
+    such a PR no longer stops the item while its head is the one that was read. On 2026-12-25 a finished repair of mongoose waited
+    for a PR that never touched the same function, and scouts dropped candidates in four repositories for the same reason."""
     me = CONFIG["github_user"].lower()
-    skip, warn, prs = [], [], {}
+    skip, warn, prs, applied = [], [], {}, {}
     if not keywords:
         skip.append("no issue and no keywords: give --keyword terms that a competing PR would contain")
     for keyword in keywords:
@@ -233,13 +237,24 @@ def run_keywords(repo, keywords):
             for pr in found:
                 if pr["author"]["login"].lower() == me:
                     continue
-                (skip if state == "open" else warn).append(f"{state} PR matches '{keyword}': #{pr['number']} {pr['title'][:70]}")
+                number = str(pr["number"])
+                match = f"{state} PR matches '{keyword}': #{number} {pr['title'][:70]}"
+                reading = (read or {}).get(number)
                 prs[pr["url"]] = search_pr(pr, repo, state)
+                if state != "open":
+                    warn.append(match)
+                elif reading and reading.get("head") in (None, pr.get("headRefOid")):
+                    applied[number] = {**reading, "head": pr.get("headRefOid")}
+                    warn.append(f"{match}; read, other work: {reading['reason']}")
+                elif reading:
+                    skip.append(f"{match}; it changed after it was read")
+                else:
+                    skip.append(f"{match}; read its diff, and if it is other work rerun with --read {number}='<what it changes instead>'")
         issues = gh_json("issue", "list", "-R", repo, "--state", "open", "--search", f"{keyword} in:title", "--json", "number,title,assignees", "--limit", "10") or []
         for i in issues:
             warn.append(f"open issue matches '{keyword}': #{i['number']} {i['title'][:70]}" + (" (assigned)" if i["assignees"] else ""))
     return {"verdict": "skip" if skip else "ok", "at": iso(), "repo": repo, "issue": None, "target": "none",
-            "keywords": list(keywords), "skip": skip, "warn": warn, "plus": [], "prs": list(prs.values())}
+            "keywords": list(keywords), "read": applied, "skip": skip, "warn": warn, "plus": [], "prs": list(prs.values())}
 
 
 def classify_prs(prs, me):
@@ -279,9 +294,9 @@ def classify_prs(prs, me):
     return skip, warn, outsiders
 
 
-def run(repo, num, keywords=(), target="issue"):
+def run(repo, num, keywords=(), target="issue", read=None):
     if target == "none" or num is None:
-        return run_keywords(repo, keywords)
+        return run_keywords(repo, keywords, read)
     if target == "discussion":
         return run_discussion(repo, num, keywords)
     num = issue_number(num, repo)
@@ -457,21 +472,41 @@ def same_work(item, changed, files):
     return sorted(same)
 
 
+def pr_files(repo, number):
+    return gh_paginate(f"repos/{repo}/pulls/{number}/files?per_page=100")
+
+
+def changed_files(item):
+    return set(git(item.clone, "diff", "--name-only", f"{item.merge_base()}..{item.meta['branch']}").splitlines())
+
+
+def for_item(item):
+    """run for a finished change: a PR that was read as other work must not change the lines this one changes."""
+    meta = item.meta
+    result = run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"), meta.get("other_work"))
+    for number in result.get("read") or {}:
+        same = same_work(item, changed_files(item), pr_files(meta["repo"], number))
+        if same:
+            result["verdict"] = "skip"
+            result["skip"].append(f"open PR #{number} was read as other work, but it changes the same lines of {', '.join(same)}")
+    return result
+
+
 def fresh_collisions(item, since):
     """Uncached qualification plus a look at who changes the same lines, run after push so hooks cannot age the result."""
     cutoff = parse_iso(since)
     meta, me = item.meta, CONFIG["github_user"].lower()
     repo = meta["repo"]
-    result = run(repo, meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
+    result = for_item(item)
     candidates = {p["url"]: p for p in result.get("prs", []) if p.get("url")}
-    changed = set(git(item.clone, "diff", "--name-only", f"{item.merge_base()}..{meta['branch']}").splitlines())
+    changed = changed_files(item)
     for pr in gh_paginate(f"repos/{repo}/pulls?state=open&per_page=100"):
         author = pr["user"]["login"]
         if author.lower() == me or BOT_AUTHORS.search(author) or parse_iso(pr["created_at"]) <= cutoff:
             continue
         if pr["html_url"] in candidates:
             continue
-        same = same_work(item, changed, gh_paginate(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100"))
+        same = same_work(item, changed, pr_files(repo, pr["number"]))
         if same:
             candidates[pr["html_url"]] = {
                 "number": pr["number"], "url": pr["html_url"], "title": pr["title"], "author": author,

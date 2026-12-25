@@ -353,7 +353,7 @@ class MailbusTests(unittest.TestCase):
         for found, reason in (({"verdict": "skip", "skip": [taken]}, taken), ({"verdict": "ok", "skip": []}, "")):
             with patch.object(qualify, "run", return_value=found) as run:
                 self.assertEqual(mailbus._taken(Mock(meta={"repo": "o/r", "issue": 7})), reason)
-            run.assert_called_once_with("o/r", 7, [], "issue")
+            run.assert_called_once_with("o/r", 7, [], "issue", None)
         self.taken_check.start()
 
     def test_the_owner_is_not_asked_to_describe_a_pr_that_was_set_aside(self):

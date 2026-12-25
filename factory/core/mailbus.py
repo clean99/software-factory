@@ -342,7 +342,7 @@ def _taken(item):
     meta = item.meta
     if meta.get("status") in plan.PARKED | ledger.DONE | {"dropped"}:
         return f"the item is {meta['status']}"
-    found = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
+    found = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"), meta.get("other_work"))
     return "; ".join(found.get("skip", [])) if found["verdict"] != "ok" else ""
 
 

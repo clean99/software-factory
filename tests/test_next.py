@@ -442,7 +442,7 @@ class NextActions(unittest.TestCase):
                                    for r in self.lanes if r != "o/never"]
         wave = self.wave()
         # Eight slots with one reserved for implementation and review (2026-12-25; four before).
-        self.assertEqual((wave["concurrency"], wave["reserve"]), (8, 1))
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (10, 1))
         self.assertEqual(wave["factory"], str(self.root))
         self.assertEqual([(t["role"], pathlib.Path(t["item"]).name) for t in wave["tasks"] if "item" in t],
                          [("fix", "fix"), ("review", "stale"), ("review", "unreviewed")])
@@ -1268,7 +1268,7 @@ class NextActions(unittest.TestCase):
     def test_wave_lists_every_eligible_lane_and_keeps_the_configured_worker_slots(self):
         self.lanes = ["o/one", "o/two", "o/three", "o/four"]
         wave = self.wave()
-        self.assertEqual((wave["concurrency"], wave["reserve"]), (8, 1))
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (10, 1))
         self.assertRegex(wave["run"], r"^all-[\w]+$", "a run name makes every stage take the shared lease")
         with patch.dict(CONFIG["limits"], {"concurrency": 3, "execution_reserve": 0}):
             self.assertEqual((self.wave()["concurrency"], self.wave()["reserve"]), (3, 0), "rollback: the former capacity")
