@@ -179,6 +179,15 @@ class Body(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn("ai_disclosure_format", policy.automation_rules({"CONTRIBUTING.md": rule})[0])
 
+    def test_a_web_address_that_ends_in_ai_is_no_disclosure_format(self):
+        # OpenSandbox AGENTS.md:102 held back a finished change on 2026-12-25.
+        links = ("**When linking from README files to docs**: prefer repository-relative `docs/*.md` links (they match the checked-out branch/tag); "
+                 "use `https://open-sandbox.ai` only as a public site entry point, not as the only source link from versioned code directories.")
+        self.assertEqual(self.render("Fixes #7\n", links), "Fixes #7\n")
+        for rule in ("Use the `ai-assisted` label described at `https://open-sandbox.ai`.", "Mention AI tools as shown on https://example.ai/rules `here`."):
+            with self.subTest(rule=rule):
+                self.assertIn("ai_disclosure_format", policy.automation_rules({"CONTRIBUTING.md": rule})[0])
+
     def test_start_date_boundary(self):
         self.assertEqual(self.render(at=DATE - dt.timedelta(days=1), source=self.REQUIRED), "Fixes #7\n")
         self.assertIn(disclosure.default_line(), self.render(at=DATE, source=self.REQUIRED))

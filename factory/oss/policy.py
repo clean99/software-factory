@@ -11,7 +11,7 @@ import re
 from factory.oss import community, records
 from factory.util import CONFIG, ROOT, CommandError, gh_json, iso, parse_iso, read_json, write_json
 
-VERSION = 16
+VERSION = 17
 
 FILES = [
     "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst",
@@ -115,6 +115,8 @@ TOOL_PATH = re.compile(r"\]\([^)\s]*\)|(?<![\w/])(?:[\w.-]+/)*\.[\w-]+/[\w./-]*"
 AI_PRODUCT = re.compile(r"\bAI (?:SDK|Gateway|Elements)\b")
 # A file path or URL in a code span (`media/header_ai.png`) is not an AI term, and a rule cannot sit wholly inside one name (`ai-rejected`).
 CODE_PATH = re.compile(r"`[^`\s]*(?:/[^`\s]*|\.\w{1,5})`|https?://[^\s)`]+")
+# "use `https://open-sandbox.ai` only as a public site entry point" is about that site (OpenSandbox AGENTS.md, 2026-12-25).
+WEB_ADDRESS = re.compile(r"https?://[^\s)`]+")
 CODE_NAME = re.compile(r"`[^`\s]+`")
 # A tool's file name in a heading (`# CLAUDE.md`) names that file; it does not open an AI section.
 FILE_NAME = re.compile(r"(?<![\w/.-])[\w.-]+\.(?:md|mdc|txt|ya?ml|json)\b", re.I)
@@ -223,7 +225,7 @@ def automation_rules(texts):
             for clause in re.split(r";|(?<=[.!?])\s+", re.sub(r"([.!?])[*_]+(?=\s|$)", r"\1", flat)):
                 if not FORMAT.search(clause) or not DISCLOSE.search(clause.strip().replace("**", "")):
                     continue
-                if context == flat and not ABOUT_AI_USE.search(AI_PRODUCT.sub(" ", TOOL_PATH.sub(" ", clause))):
+                if context == flat and not ABOUT_AI_USE.search(AI_PRODUCT.sub(" ", TOOL_PATH.sub(" ", WEB_ADDRESS.sub(" ", clause)))):
                     continue
                 # Quoted forbidden examples are not affirmative instructions.
                 if re.search(r"\b(?:do not|don't|never)\b", clause, re.I):
