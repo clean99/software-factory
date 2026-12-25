@@ -473,8 +473,11 @@ def text_findings(kind, label, text, demanded=False):
     return length_findings("proposal" if kind == "issue" else kind, label, text) + focus + mark
 
 
-def prose_findings(label, text, allowed_lines=(), allow=(), waive=()):
+def prose_findings(label, text, allowed_lines=(), allow=(), waive=(), wording=True):
+    """Private data and, unless `wording` is off, phrases to rewrite. It is off only for text somebody else published."""
     fails, soft = sensitive_findings(label, text, allow, prose=True, waive=waive), []
+    if not wording:
+        return [privacy.redact(f) for f in fails], soft
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line in allowed_lines:
@@ -641,7 +644,9 @@ def check(item):
             fails.append(f"commit {sha[:9]} committed as an unexpected public identity")
         fails += privacy.findings(f"commit {sha[:9]} identity", f"{name} {email} {cname} {cemail}", tuple(meta.get("sensitive_allow", [])),
                                   markers=identity_markers(), waive=published.identity_waiver([1] if sha in public else []))
-        f, s = prose_findings(f"commit {sha[:9]}", body, (), tuple(meta.get("sensitive_allow", [])),
+        # A maintainer's or bot's own commit on the PR branch is not ours to reword (node-saml #531); one of ours still is.
+        theirs = sha in public and email not in accepted and cemail not in accepted
+        f, s = prose_findings(f"commit {sha[:9]}", body, (), tuple(meta.get("sensitive_allow", [])), wording=not theirs,
                               waive=published.identity_waiver(published.trailer_lines(body) if sha in public else []))
         fails += f
         soft += s

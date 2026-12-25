@@ -2,7 +2,9 @@
 their own commits there, so their author and committer need not be our configured identity, and their addresses
 are not ours to keep private (L-063). The same holds for the addresses in their Co-authored-by and Signed-off-by
 trailers. Only those checks are waived: identity lines and trailers are still scanned for local identity markers and
-private terms, which catch our own accounts, and the rest of the message and the content are scanned in full."""
+private terms, which catch our own accounts, and the rest of the message and the content are scanned in full for
+private data. The wording rules (slop) skip the message of such a commit when neither its author nor its committer is us:
+it is not ours to rewrite."""
 import os
 import re
 
