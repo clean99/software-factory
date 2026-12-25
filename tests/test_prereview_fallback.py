@@ -78,6 +78,43 @@ class FallbackRoutingTests(unittest.TestCase):
             self.assertEqual(m_after["small"], "haiku")
 
 
+class SubscriptionTests(unittest.TestCase):
+    def test_a_refusal_holds_the_main_model_for_a_while_and_a_newer_notice_counts(self):
+        now = SHIFT.utcnow()
+        def notice(at, status, hours=100):
+            info = {"status": status, "resetsAt": (now + dt.timedelta(hours=hours)).timestamp()}
+            return json.dumps({"type": "rate_limit_event", "rate_limit_info": info, "written_at": f"2026-12-25T{at}Z"})
+        other = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}, "written_at": "2026-12-25T09:00:00Z"})
+        with tempfile.TemporaryDirectory() as folder, patch.object(SHIFT, "logs_dir", return_value=pathlib.Path(folder)):
+            logs = pathlib.Path(folder)
+            def held(name, *lines):
+                (logs / name).mkdir()
+                (logs / name / "transcript.jsonl").write_text("\n".join(["not json rate_limit_event", *lines]) + "\n")
+                SHIFT.note_quota(logs, now)
+                return [SHIFT.main_model_held(now + dt.timedelta(minutes=minutes)) for minutes in (0, 14, 16)]
+            self.assertEqual(held("a", notice("01:00:00", "allowed_warning"), other), [False] * 3, "room is left")
+            self.assertEqual(held("b", notice("02:00:00", "rejected", hours=-1)), [False] * 3, "that window is over")
+            self.assertEqual(held("c", notice("03:00:00", "rejected"), other), [True, True, False])
+            (logs / SHIFT.HOLD_FILE).unlink()
+            self.assertEqual(held("d", notice("04:00:00", "allowed")), [False] * 3, "the owner had it reset")
+
+    def test_a_login_ends_the_hold_for_want_of_one(self):
+        now = SHIFT.utcnow()
+        with tempfile.TemporaryDirectory() as folder, patch.object(SHIFT, "logs_dir", return_value=pathlib.Path(folder)), \
+                patch.object(SHIFT, "HOME", pathlib.Path(folder)):
+            login = pathlib.Path(folder) / ".claude" / ".credentials.json"
+            login.parent.mkdir()
+            login.write_text("{}")
+            os.utime(login, (now.timestamp() - 60,) * 2)
+            SHIFT.hold_main_model(pathlib.Path(folder), now + SHIFT.LOGIN_HOLD, SHIFT.NO_LOGIN)
+            self.assertTrue(SHIFT.main_model_held(now), "this login was refused")
+            os.utime(login, (now.timestamp() + 60,) * 2)
+            self.assertFalse(SHIFT.main_model_held(now))
+            SHIFT.hold_main_model(pathlib.Path(folder), now + SHIFT.QUOTA_RETRY, "the subscription's allowance is used up")
+            os.utime(login, (now.timestamp() + 120,) * 2)
+            self.assertTrue(SHIFT.main_model_held(now), "a new login does not bring the allowance back")
+
+
 class PreSubmitReviewGateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

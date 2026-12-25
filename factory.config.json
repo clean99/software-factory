@@ -19,8 +19,8 @@
   "limits": {
     "new_prs_per_day_target": 3,
     "explore_weekly_budget": 15,
-    "concurrency": 4,
-    "global_workers": 6,
+    "concurrency": 8,
+    "global_workers": 10,
     "execution_reserve": 1,
     "urgent_reserve": 1,
     "min_clone_free_gib": 12,

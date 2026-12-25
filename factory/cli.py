@@ -47,7 +47,7 @@ def cmd_doctor(a):
 
 
 def cmd_health(a):
-    from factory.oss import health, plan
+    from factory.oss import attitude, health, plan
 
     if a.backtest:
         from factory.core import ledger
@@ -60,7 +60,7 @@ def cmd_health(a):
     for repo in a.repos:
         if a.merge_recency:
             record = health.merge_recency(repo, refresh=a.refresh)
-            closed = plan.idle_reason(repo, plan.repo_rows(repo), record)
+            closed = plan.idle_reason(repo, plan.repo_rows(repo), record) or attitude.reason(repo, record)
             any_closed = any_closed or bool(closed)
             emit({**record, "closed_to_us": closed})
         elif a.responsiveness:

@@ -5,7 +5,7 @@ flooded the repo is with outsider PRs that die unmerged (the AI-slop pressure on
 """
 import datetime as dt
 
-from factory.oss import records
+from factory.oss import attitude, records
 from factory.util import CONFIG, CommandError, gh_json, iso, now, parse_iso
 
 CORE = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -187,8 +187,9 @@ number mergedAt authorAssociation author{login __typename} mergedBy{login}}}}}""
 
 
 def recency_settings():
-    """What a saved record must have been made with. Version 2 (2026-12-24) holds the stars, which min_stars_reason needs."""
-    return {"days": CONFIG["limits"].get("merge_recency_days", 90), "sample": MERGED_SAMPLE, "version": 2}
+    """What a saved record must have been made with. Version 2 (2026-12-24) holds the stars, which min_stars_reason needs,
+    version 3 (2026-12-25) what the maintainers said about work made with AI."""
+    return {"days": CONFIG["limits"].get("merge_recency_days", 90), "sample": MERGED_SAMPLE, "version": 3}
 
 
 def saved_recency(repo, at=None):
@@ -272,6 +273,7 @@ def merge_recency(repo, at=None, refresh=False):
         "last_outside_merge": last["mergedAt"] if last else None, "last_outside_pr": last["number"] if last else None,
         "days_since": days_since, "outside_merges_in_window": len(recent), "archived": archived,
         "idle": archived or (covered and not recent), "reason": reason,
+        "against_ai": attitude.read(repo, at, gh_json),
     }
     if searched:
         result["search"] = searched

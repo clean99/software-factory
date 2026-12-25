@@ -11,7 +11,7 @@ import re
 from factory.oss import community, records
 from factory.util import CONFIG, ROOT, CommandError, gh_json, iso, parse_iso, read_json, write_json
 
-VERSION = 15
+VERSION = 16
 
 FILES = [
     "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst",
@@ -27,6 +27,8 @@ WORKFLOW_RULES = {
         r"closed automatically|closing keyword|(?:does ?n[o']t|not) link(?:ed)? to (?:any |an )?(?:existing )?issue|not assigned to you",
         re.I,
     ),
+    # A scan that closes pull requests of accounts it takes for automated; vuejs/core says so nowhere else (2026-12-25).
+    "ai_ban": re.compile(r"\bagentscan\b[^\n]*@|\baccount looks automated\b|\bwithout a human behind it\b", re.I),
 }
 
 ISSUE_REQUIREMENTS = {
@@ -109,6 +111,8 @@ ABOUT_AI_USE = re.compile(rf"{AI}|\b(?:disclos|declar|indicat|mention|label|attr
 INCLUSIVE_AI = re.compile(rf"\b(?:including|if any)\b[^.;\n]{{0,80}}{AI}", re.I)
 # A tool's name inside a link target or a dot-directory path (`.claude/skills/x.md`) names a file, not AI use.
 TOOL_PATH = re.compile(r"\]\([^)\s]*\)|(?<![\w/])(?:[\w.-]+/)*\.[\w-]+/[\w./-]*")
+# "Ideas about how to make AI SDK better" is about the project of that name (vercel/ai CONTRIBUTING.md, 2026-12-25).
+AI_PRODUCT = re.compile(r"\bAI (?:SDK|Gateway|Elements)\b")
 # A file path or URL in a code span (`media/header_ai.png`) is not an AI term, and a rule cannot sit wholly inside one name (`ai-rejected`).
 CODE_PATH = re.compile(r"`[^`\s]*(?:/[^`\s]*|\.\w{1,5})`|https?://[^\s)`]+")
 CODE_NAME = re.compile(r"`[^`\s]+`")
@@ -219,7 +223,7 @@ def automation_rules(texts):
             for clause in re.split(r";|(?<=[.!?])\s+", re.sub(r"([.!?])[*_]+(?=\s|$)", r"\1", flat)):
                 if not FORMAT.search(clause) or not DISCLOSE.search(clause.strip().replace("**", "")):
                     continue
-                if context == flat and not ABOUT_AI_USE.search(TOOL_PATH.sub(" ", clause)):
+                if context == flat and not ABOUT_AI_USE.search(AI_PRODUCT.sub(" ", TOOL_PATH.sub(" ", clause))):
                     continue
                 # Quoted forbidden examples are not affirmative instructions.
                 if re.search(r"\b(?:do not|don't|never)\b", clause, re.I):

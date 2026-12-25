@@ -10,13 +10,21 @@
     "notify": "{checkout}/bin/factory",
     "logs": ""
   },
+  "search": {
+    "enabled": true,
+    "zone": "Asia/Singapore",
+    "time": "01:30",
+    "ideas": 2,
+    "tail": 4,
+    "sessions": 3
+  },
   "kinds": {
     "daily": {
       "enabled": true,
       "zone": "Asia/Singapore",
       "times": ["05:43", "13:43", "21:43"],
       "main_model": "opus",
-      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "subagent_model": "opus",
       "minutes": 120,
       "grace_minutes": 90,
       "drain_minutes": 20,
@@ -30,7 +38,7 @@
       "weekday": 6,
       "time": "22:30",
       "main_model": "opus",
-      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "subagent_model": "opus",
       "minutes": 180,
       "grace_minutes": 480
     },
@@ -39,7 +47,7 @@
       "zone": "Asia/Singapore",
       "every_hours": 6,
       "main_model": "opus",
-      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "subagent_model": "opus",
       "minutes": 90,
       "grace_minutes": 30,
       "drain_minutes": 10,
@@ -50,7 +58,7 @@
       "enabled": true,
       "zone": "Asia/Singapore",
       "main_model": "opus",
-      "subagent_model": "claude-gpt-6-2-astra-ap-max[1m]",
+      "subagent_model": "opus",
       "minutes": 150,
       "grace_minutes": 30,
       "drain_minutes": 10,

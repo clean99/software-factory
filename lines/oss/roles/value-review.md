@@ -1,7 +1,7 @@
 # Value review
 
 ## Goal
-Decide before code exists whether a maintainer would want the change. You did not propose it.
+Decide before code exists whether a maintainer would want the change. You did not propose it. For an item of lane `ideas` judge by `lines/oss/craft/own-ideas.md`.
 
 ## Inputs
 Item, source quotations, policy, proposal if present, and the live issue/discussion.

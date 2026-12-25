@@ -9,7 +9,7 @@ Item, live threads, diff/tests, demand/validation, verify.md/pr.md, issue/reply 
 ## Steps
 1. Read full merge-base diff/hunk context; verify Who hits it/Impact from original sources.
 2. `bin/factory review classes`: per applicable class, first write the list: every writer and when it runs; every reader of the reused mode, flag or shape; every sibling; or applicable class equivalent. Include server acceptance, accumulated/streamed input, contract ownership; relevant null/empty/concurrency/i18n/accessibility/SSR/platforms.
-3. Probe the weakest entry at base and head, not a familiar-probe shortcut.
+3. Probe the weakest entry at base and head, not a familiar-probe shortcut. Then try what maintainers had to correct in our PRs, and name each result in a why: a resource released while still in use; the same object in two places; one more layer between the parts; another base for a relative path; how the repository already writes the same thing.
 4. Create a detached merge-base worktree outside factory; install dependencies there.
 5. `bin/factory run --item "$item" --cwd "$clone" -- <command>`: same proof at both revisions; base uses its worktree cwd plus `--expect-fail` before `--`. Bind head receipts to classes.
 6. Match required_checks to the CI/toolchain matrix of the touched packages; include exact redgreen.json command/cwd unless no_test_reason or a docs-only exemption applies. Receipts don't prove completeness.

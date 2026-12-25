@@ -26,7 +26,7 @@ DISK_FLOOR_GIB = 6
 # maintainer's (react-date-picker #743, 2026-11-24), and inline threads carry what an empty review summary does not.
 HUMAN = {f"{who}-{where}" for who in ("maintainer", "community") for where in ("comment", "review", "inline")}
 COMMUNITY = {"community-comment", "community-review", "community-inline"}
-FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict"} | HUMAN
+FEEDBACK = {"changes-requested", "bot-finding", "bot-comment", "conflict", "overtaken"} | HUMAN
 # Replies to a proposal we posted on someone else's issue; the issue has no ledger row, so issue_events settles them.
 MAINTAINER_ANSWERS = {"proposal-maintainer-reply", "issue-confirmed"}  # below a comment of ours, or on an issue of ours
 PROPOSAL_REPLIES = {*MAINTAINER_ANSWERS, "proposal-community-reply"}
@@ -62,6 +62,7 @@ PROGRESS_FILES = ("item.json", "demand.json", "value-review.json", "proposal.md"
                   "redgreen.json", "pr.md", "review.md", "review.json", "coordinator-review.md",
                   "coordinator-review.json", "takeover.json", "receipts")
 
+LEADS_LAST = dt.timedelta(days=14)  # by then others have usually found the same, or the code has moved on
 
 SCOPE_NOTES = {
     "feedback": "Only existing PRs are handled: no scouting, no new item and no new PR; replies answer only a problem, "
@@ -1644,6 +1645,69 @@ def own_repositories():
     return {canonical(name).lower() for name in CONFIG.get("own_repositories", []) if isinstance(name, str)}
 
 
+def leads_path(repo):
+    return ROOT / "ledger" / "leads" / (repo.replace("/", "__") + ".json")
+
+
+def checked_leads(repo, at):
+    """The saved finds of a search outside a shift, {} when there are none or they are too old (2026-12-25)."""
+    saved = read_json(leads_path(repo), {})
+    if not saved.get("leads") or at - parse_iso(saved["written_at"]) > LEADS_LAST:
+        return {}
+    return saved
+
+
+def next_lead(repo, at, created):
+    """What tells the scout of the next checked lead from others, or None when each lead has had its item since. A lane is
+    searched once a shift, but a scout brings one item, and the other leads would be left lying."""
+    saved = checked_leads(repo, at)
+    if not saved:
+        return None
+    tried = sum(1 for moment in created if moment >= parse_iso(saved["written_at"]))
+    return {"leads": saved["written_at"], "tried": tried} if tried < len(saved["leads"]) else None
+
+
+def untaken_leads(repo, at):
+    """The checked leads no scout has brought an item for yet, counted by the items made there since they were saved."""
+    saved = checked_leads(repo, at)
+    if not saved:
+        return []
+    metas = (saved_meta(path.parent) or {} for path in path_from_config("runs_dir").rglob("item.json"))
+    made = [parse_iso(meta["created_at"]) for meta in metas
+            if meta.get("created_at") and canonical(meta.get("repo") or "") == canonical(repo)]
+    lead = next_lead(repo, at, made)
+    return saved["leads"][lead["tried"]:] if lead else []
+
+
+def add_leads(repo, found, at):
+    """Save the finds of a search behind those no scout has had yet."""
+    waiting = untaken_leads(repo, at)
+    known = {lead["title"] for lead in waiting}
+    path = leads_path(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {"repo": repo, "written_at": iso(at), "leads": waiting + [lead for lead in found if lead["title"] not in known]})
+
+
+def larger_first(tasks, slots, larger):
+    """Feedback first, then larger changes for up to a quarter of the workers (at least one), then the rest in their order
+    (owner, 2026-12-25). `larger` holds the keys of tasks for large items and for ideas of our own."""
+    quarter = [task["key"] for task in tasks if task["key"] in larger and task["role"] != "follow"][:max(slots // 4, 1)]
+    return sorted(tasks, key=lambda task: (task["role"] != "follow", task["key"] not in quarter))
+
+
+def lead_note(repo, at):
+    """What a scout is told about checked leads, or None."""
+    leads = checked_leads(repo, at).get("leads")
+    if not leads:
+        return None
+    ours = [lead["title"] for lead in leads if lead.get("kind") == "proposal"]
+    titles = "; ".join(lead["title"] for lead in leads)
+    return (f"Start with the checked leads in {leads_path(repo).relative_to(ROOT)}, best first: {titles}. Each names the defect, the merged change "
+            "it belongs to and a reproduction. Take the first without an item or a PR, run its reproduction on the current head and "
+            "search for collisions again, then write the demand from it; about 15 minutes instead of a search of your own."
+            + (f" Ideas of our own, which start as a question: {'; '.join(ours)}. For them follow lines/oss/craft/own-ideas.md." if ours else ""))
+
+
 def scout_history(acks):
     """New empty-scout acknowledgements retain repo identity; old hashes are not reversible."""
     history = {}
@@ -1890,6 +1954,8 @@ def actions(observe=True, include_release=True):
     explored = sum(1 for key, ack in acks.items() if key.startswith("scout-") and ack.get("repo")
                    and canonical(ack["repo"]).lower() not in inside and parse_iso(ack["at"]).astimezone(ZONE).isocalendar()[:2] == week)
     started, own_folders = set(), set()  # the issues that have an item, so that none is scouted twice
+    created_in = {}  # when the items of a repository were made
+    larger = set()  # the scouts whose next lead is an idea of our own
     for path in sorted(path_from_config("runs_dir").rglob("item.json")):
         item = load_item(path.parent)
         if meta := item.meta if item else saved_meta(path.parent):
@@ -1911,6 +1977,7 @@ def actions(observe=True, include_release=True):
                 created = item.meta.get("created_at")
                 if created:
                     created = parse_iso(created)
+                    created_in.setdefault(repo, []).append(created)
                     if repo not in last_scout or created > last_scout[repo]:
                         last_scout[repo] = created
                     if created >= start:
@@ -1970,10 +2037,17 @@ def actions(observe=True, include_release=True):
     standing = {}
     depth_cleared = set()
     stopped_depth = set()
+    lead_tasks = set()
     for lane, repos in active.items():
         for repo in repos:
             key = canonical(repo).lower()
-            task_id = identifier("scout", repo, {"shift": shift})
+            lead = next_lead(repo, at, created_in.get(key, []))
+            task_id = identifier("scout", repo, lead or {"shift": shift})
+            if lead:
+                hunted.discard(key)
+                lead_tasks.add(task_id)
+                if checked_leads(repo, at)["leads"][lead["tried"]].get("kind") == "proposal":
+                    larger.add(task_id)
             if task_id in acks:
                 hunted.add(key)
                 empty_this_shift.add(key)
@@ -2022,7 +2096,8 @@ def actions(observe=True, include_release=True):
         return meta is not None and issue_key(meta) in fresh
 
     # Each active lane is scouted at most once per shift, depth lanes (the Core Pool) first. Exploration lanes follow
-    # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget.
+    # once each depth lane is cleared, only while the exploration circuit breaker is open and within its weekly budget. A
+    # checked lead waits for neither: its search is done, and the budget is for searches (2026-12-25).
     explore_left, explore_why = plan.exploration(len(depth - stopped_depth), explored)
     def unscouted(entries):
         return [(key[0], entry) for key, entry in entries.items()
@@ -2100,12 +2175,18 @@ def actions(observe=True, include_release=True):
         # reviews, fixes and feedback on work already built continue (2026-12-22).
         tasks = [task for task in tasks if task["role"] not in {"value-review", "implement"}]
     if not day_full and scope not in URGENT_SCOPES and not drain and not os.environ.get(FINISH_ENV):
-        scouts = candidates["depth"] + (candidates["explore"][:explore_left] if depth <= depth_cleared else [])
+        with_lead = [task for task in candidates["explore"] if task["key"] in lead_tasks]
+        searches = [task for task in candidates["explore"] if task["key"] not in lead_tasks]
+        scouts = candidates["depth"] + with_lead + (searches[:explore_left] if depth <= depth_cleared else [])
         missed = unscouted(radar.express_issues(at, late=True))
         for task in scouts:
             urls = [entry["url"] for lane, entry in missed if lane == task["repo"].lower()]
+            leads = lead_note(task["repo"], at)
+            notes = [leads] if leads else []
             if urls:
-                task["note"] = "Look first at these new issues, which the radar chose but no express run got to: " + ", ".join(urls)
+                notes.append("Look at these new issues, which the radar chose but no express run got to: " + ", ".join(urls))
+            if notes:  # the wave script takes a text or no note at all, never null
+                task["note"] = "\n".join(notes)
         tasks += scouts
     if issue is None and scope == "feedback":
         record_working_threads(tasks)
@@ -2117,6 +2198,8 @@ def actions(observe=True, include_release=True):
         if scope == "contribution":
             concurrency = max(concurrency - leases.kept_for_urgent(), 1)
         reserve = max(min(int(limits.get("execution_reserve", 1)), max(concurrency - 1, 0)), 0)
+        larger.update(task["key"] for task in tasks if task.get("item") and (meta_of(task["item"]) or {}).get("kind") == "large")
+        tasks = larger_first(tasks, concurrency, larger)
         args = {"factory": str(ROOT), "concurrency": concurrency, "reserve": reserve, "run": run_name, "tasks": tasks}
         renew = command("lock", "renew", "--owner", lock["owner"] if lock else "<owner>", "--generation", lock["generation"] if lock else "<generation from shift start>", "--ttl-hours", 8)
         cmds = [renew]

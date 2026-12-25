@@ -408,20 +408,21 @@ def run(repo, num, keywords=(), target="issue"):
 
 def standing(repo, result, chosen=False):
     """Why the repository itself is closed to a new PR from us (2026-11-30): it has not merged an outside contributor's PR
-    within merge_recency_days, it has too few stars (not asked for an item that was `chosen` before), or, for a change
+    within merge_recency_days, it has too few stars or its maintainers spoke against work made with AI (neither is asked for an
+    item that was `chosen` before), or, for a change
     without an issue, the first-contact cap or the repository's window of unanswered PRs is reached. An issue is never held
     by how many PRs of ours are open (owner, 2026-12-23).
 
     The merge-recency record is stored in the result. The cli applies this to a candidate before any work starts;
     run itself stays free of it, because the gate and the post-push collision check also call run for PRs that are
     already open, and those are never held back by these rules."""
-    from factory.oss import health, plan
+    from factory.oss import attitude, health, plan
 
     rows = plan.repo_rows(repo)
     record = health.merge_recency(repo)
     result["merge_recency"] = record
-    return [reason for reason in (plan.idle_reason(repo, rows, record), None if chosen else plan.min_stars_reason(repo, record),
-                               plan.no_room({"issue": result.get("issue")}, rows)) if reason]
+    choice = () if chosen else (plan.min_stars_reason(repo, record), attitude.reason(repo, record))
+    return [reason for reason in (plan.idle_reason(repo, rows, record), *choice, plan.no_room({"issue": result.get("issue")}, rows)) if reason]
 
 
 OLD_LINES = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)

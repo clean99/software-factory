@@ -174,6 +174,25 @@ class ShiftLease(unittest.TestCase):
             self.assertIn("weekly/weekly-2026-W47", command[command.index("--append-system-prompt") + 1])
             self.assertEqual(call.kwargs["env"]["ANTHROPIC_MODEL"], "opus")
 
+    def test_a_used_up_subscription_ends_the_session_and_the_next_one_uses_the_fallback(self):
+        reset = agent_shift.utcnow() + dt.timedelta(days=3)
+        def finish(session, transcript, deadline):
+            window = {"status": "rejected", "utilization": 1, "resetsAt": reset.timestamp()}
+            transcript.write_text(json.dumps({"type": "assistant", "session_id": "daily-1"}) + "\n" + json.dumps(
+                {"type": "rate_limit_event", "rate_limit_info": {**window, "unifiedWindows": {"seven_day": window}}, "written_at": "2026-12-25T02:00:00Z"}) + "\n")
+            return 1
+        self.watch.side_effect = finish
+        with patch.dict(os.environ, {"FACTORY_FALLBACK_MAIN_MODEL": "backup", "FACTORY_FALLBACK_AUTH_TOKEN": "local"}), \
+                patch.object(agent_shift, "logs_dir", return_value=self.logs), patch.object(agent_shift, "refresh_public"):
+            os.environ.pop("FACTORY_MAIN_MODEL", None)
+            summary = agent_shift.run_shift(self.name, 180)
+            self.assertEqual((summary["status"], summary["attempts"]), (agent_shift.QUOTA_SPENT, [agent_shift.QUOTA_SPENT]), "no retry on the same model")
+            spec = agent_shift.load_schedule()["kinds"]["daily"]
+            command, env = agent_shift.session_command(spec, 12345, "ready", "rules")
+            self.assertEqual((command[command.index("--model") + 1], env["ANTHROPIC_AUTH_TOKEN"]), ("backup", "local"))
+            later = agent_shift.utcnow() + agent_shift.QUOTA_RETRY + dt.timedelta(minutes=1)
+            self.assertEqual(agent_shift.effective_models(spec, at=later)["main"], "opus", "Claude is tried again")
+
     def test_disable_during_router_start_prevents_the_first_session(self):
         for kind in ("daily", "weekly"):
             for scope in ("global", "kind"):
@@ -1239,7 +1258,7 @@ class Schedule(unittest.TestCase):
             self.assertEqual(command[command.index("--model") + 1], model)
             self.assertEqual(env["ANTHROPIC_MODEL"], model)
             for variable in ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
-                self.assertEqual(env[variable], "claude-gpt-6-2-astra-ap-max[1m]")
+                self.assertEqual(env[variable], "opus")
             self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku")
             self.assertIn("--forward-subagent-text", command)
             self.assertEqual(env["TZ"], "Asia/Singapore")

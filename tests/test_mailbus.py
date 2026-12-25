@@ -356,6 +356,11 @@ class MailbusTests(unittest.TestCase):
             run.assert_called_once_with("o/r", 7, [], "issue")
         self.taken_check.start()
 
+    def test_the_owner_is_not_asked_to_describe_a_pr_that_was_set_aside(self):
+        self.taken_check.stop()
+        self.assertEqual(mailbus._taken(Mock(meta={"repo": "o/r", "issue": 7, "status": "parked"})), "the item is parked")
+        self.taken_check.start()
+
     def test_an_answer_that_was_not_used_is_told_once(self):
         # assistant-ui #11647, 2026-12-25: a description sent as an answer to a step went nowhere and nobody said so.
         self.waiting(S1={"kind": "step", "status": "asked"})

@@ -441,8 +441,8 @@ class NextActions(unittest.TestCase):
         self.plan["repo_slots"] = [{"repo": r, "stopped": r == "o/stopped"}
                                    for r in self.lanes if r != "o/never"]
         wave = self.wave()
-        # Four slots with one reserved for implementation and review (2026-12-03; formerly three, unreserved).
-        self.assertEqual((wave["concurrency"], wave["reserve"]), (4, 1))
+        # Eight slots with one reserved for implementation and review (2026-12-25; four before).
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (8, 1))
         self.assertEqual(wave["factory"], str(self.root))
         self.assertEqual([(t["role"], pathlib.Path(t["item"]).name) for t in wave["tasks"] if "item" in t],
                          [("fix", "fix"), ("review", "stale"), ("review", "unreviewed")])
@@ -854,6 +854,14 @@ class NextActions(unittest.TestCase):
         # Yesterday's empty hunts no longer count: the next shift scouts depth again first.
         self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/one", "o/two"])
 
+    def test_a_checked_lead_waits_neither_for_the_depth_lanes_nor_for_the_exploration_budget(self):
+        self.lanes = ["o/depth"]
+        self.exploration = ["o/new1", "o/new2"]
+        (self.root / "ledger/leads").mkdir(parents=True)
+        write_json(self.root / "ledger/leads/o__new2.json", {"written_at": self.clock.isoformat(), "leads": [{"title": "a"}]})
+        with patch.object(nextaction.plan, "exploration", return_value=(0, "spent")):
+            self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/depth", "o/new2"])
+
     def test_productive_depth_hunt_unlocks_exploration_for_the_rest_of_the_shift(self):
         self.lanes = ["o/depth"]
         self.exploration = ["o/new1", "o/new2"]
@@ -1190,10 +1198,77 @@ class NextActions(unittest.TestCase):
         with patch.object(nextaction.plan, "now", return_value=self.clock):
             self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/active"])
 
+    def test_a_scout_starts_with_the_checked_leads_of_its_lane(self):
+        self.lanes = ["o/one", "o/two", "o/three"]
+        (self.root / "ledger/leads").mkdir(parents=True)
+        for name, day in (("o__one", 2), ("o__two", 20)):
+            write_json(self.root / "ledger/leads" / f"{name}.json",
+                       {"written_at": (self.clock - dt.timedelta(days=day)).isoformat(), "leads": [{"title": "wrong arrow keys in RTL"}, {"title": "second"}]})
+        scouts = {task["repo"]: task for task in self.wave()["tasks"] if task["role"] == "scout"}
+        self.assertIn("ledger/leads/o__one.json, best first: wrong arrow keys in RTL; second", scouts["o/one"]["note"])
+        self.assertNotIn("note", scouts["o/two"], "leads older than two weeks are not followed; the wave script refuses a null note")
+        self.assertNotIn("note", scouts["o/three"])
+
+    def test_each_checked_lead_gets_a_scout_in_the_same_shift(self):
+        self.lanes = ["o/one", "o/two"]
+        self.plan["repo_slots"] = [{"repo": repo, "stopped": False} for repo in self.lanes]
+        for task in self.wave()["tasks"]:
+            nextaction.acknowledge(task["key"], "No candidate")
+        self.assertIsNone(self.wave(), "a lane is searched once a shift")
+        (self.root / "ledger/leads").mkdir(parents=True)
+        write_json(self.root / "ledger/leads/o__one.json", {"written_at": self.clock.isoformat(), "leads": [{"title": "a"}, {"title": "b"}]})
+
+        def scouted():
+            wave = self.wave()
+            return [task["repo"] for task in wave["tasks"]] if wave else []
+
+        def sent(name):
+            self.clock += dt.timedelta(minutes=1)
+            self.item(name, repo="o/one", created_at=self.clock.isoformat(), pr_url=f"https://github.com/o/one/pull/{name}")
+
+        self.assertEqual(scouted(), ["o/one"], "leads that arrive after an empty search open the lane again")
+        sent("1")
+        self.assertEqual(scouted(), ["o/one"], "one lead is left")
+        sent("2")
+        self.assertEqual(scouted(), [])
+
+    def test_a_scout_learns_which_leads_are_ideas_of_our_own(self):
+        (self.root / "ledger/leads").mkdir(parents=True)
+        write_json(self.root / "ledger/leads/o__one.json", {"written_at": self.clock.isoformat(), "leads": [
+            {"title": "Fix a", "kind": "tail"}, {"title": "Offer b", "kind": "proposal"}]})
+        with patch.object(nextaction, "ROOT", self.root):
+            note = nextaction.lead_note("o/one", self.clock)
+        self.assertIn("best first: Fix a; Offer b.", note)
+        self.assertTrue(note.endswith("Ideas of our own, which start as a question: Offer b. For them follow lines/oss/craft/own-ideas.md."))
+
+    def test_larger_changes_get_a_quarter_of_the_workers(self):
+        def order(tasks, slots=8):
+            return [task["key"] for task in nextaction.larger_first([{"key": key, "role": role} for key, role in tasks], slots, {"L1", "L2", "L3", "LF"})]
+
+        tasks = [("a", "review"), ("L1", "implement"), ("b", "scout"), ("L2", "scout"), ("L3", "scout"), ("f", "follow"), ("LF", "follow")]
+        self.assertEqual(order(tasks), ["f", "LF", "L1", "L2", "a", "b", "L3"], "two of eight, after the people who wait")
+        self.assertEqual(order(tasks, slots=3)[:4], ["f", "LF", "L1", "a"], "one worker even in a small wave")
+
+        self.lanes = ["o/one", "o/two", "o/three"]
+        self.plan["repo_slots"] = [{"repo": repo, "stopped": False} for repo in self.lanes]
+        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], self.lanes)
+        (self.root / "ledger/leads").mkdir(parents=True)
+        write_json(self.root / "ledger/leads/o__two.json", {"written_at": self.clock.isoformat(), "leads": [{"title": "a", "kind": "tail"}, {"title": "b", "kind": "proposal"}]})
+        write_json(self.root / "ledger/leads/o__three.json", {"written_at": self.clock.isoformat(), "leads": [{"title": "c", "kind": "proposal"}]})
+        self.assertEqual([task["repo"] for task in self.wave()["tasks"]], ["o/three", "o/one", "o/two"], "only a lane whose next lead is an idea of ours")
+
+    def test_a_refused_lead_does_not_bring_the_scout_back_in_a_loop(self):
+        self.lanes = ["o/one"]
+        self.plan["repo_slots"] = [{"repo": "o/one", "stopped": False}]
+        (self.root / "ledger/leads").mkdir(parents=True)
+        write_json(self.root / "ledger/leads/o__one.json", {"written_at": self.clock.isoformat(), "leads": [{"title": "a"}, {"title": "b"}]})
+        nextaction.acknowledge(self.wave()["tasks"][0]["key"], "No lead holds on the current head")
+        self.assertIsNone(self.wave())
+
     def test_wave_lists_every_eligible_lane_and_keeps_the_configured_worker_slots(self):
         self.lanes = ["o/one", "o/two", "o/three", "o/four"]
         wave = self.wave()
-        self.assertEqual((wave["concurrency"], wave["reserve"]), (4, 1))
+        self.assertEqual((wave["concurrency"], wave["reserve"]), (8, 1))
         self.assertRegex(wave["run"], r"^all-[\w]+$", "a run name makes every stage take the shared lease")
         with patch.dict(CONFIG["limits"], {"concurrency": 3, "execution_reserve": 0}):
             self.assertEqual((self.wave()["concurrency"], self.wave()["reserve"]), (3, 0), "rollback: the former capacity")

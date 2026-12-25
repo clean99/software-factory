@@ -565,12 +565,13 @@ def lane_standing(repo, rows):
     """A scout lane's standing from the ledger and the saved merge-recency record, with no GitHub read: why it is
     closed to new work (empty when open), why it takes no PR without an issue (`own_held`), how many of our PRs it merged,
     and its recent outside merges."""
-    from factory.oss import health
+    from factory.oss import attitude, health
 
     record = health.saved_recency(repo)
     reasons = [reason for reason in (
         idle_reason(repo, rows, record),
         min_stars_reason(repo, record),
+        attitude.reason(repo, record),
     ) if reason]
     return {"reasons": reasons, "own_held": (first_contact(rows) or window_full(rows)) if rows else None,
             "merged": sum(1 for r in rows if r.get("status") == "merged"),

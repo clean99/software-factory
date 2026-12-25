@@ -170,6 +170,15 @@ class Body(unittest.TestCase):
             with self.subTest(quote=quote):
                 self.assertEqual(policy.disclosure_required({"flags": {"ai_disclosure": [quote]}}), [])
 
+    def test_a_product_with_ai_in_its_name_is_no_disclosure_format(self):
+        # vercel/ai CONTRIBUTING.md:47 held back two finished changes, on 2026-12-01 and 2026-12-25.
+        feedback = ("Use the `feedback` issue type for community feedback, process feedback, or ideas about how to make AI SDK "
+                    "a better project to use and contribute to.")
+        self.assertEqual(self.render("Fixes #7\n", feedback), "Fixes #7\n")
+        for rule in ("Use the `ai-assisted` label when AI SDK code was generated with AI.", "Mention AI tools under `AI SDK` changes."):
+            with self.subTest(rule=rule):
+                self.assertIn("ai_disclosure_format", policy.automation_rules({"CONTRIBUTING.md": rule})[0])
+
     def test_start_date_boundary(self):
         self.assertEqual(self.render(at=DATE - dt.timedelta(days=1), source=self.REQUIRED), "Fixes #7\n")
         self.assertIn(disclosure.default_line(), self.render(at=DATE, source=self.REQUIRED))

@@ -47,6 +47,7 @@ SETTLE = dt.timedelta(minutes=20)
 BODY_KEPT = 1500
 WANTED = re.compile(r"help.?wanted|good.?first|contributions?.?welcome|accepting", re.I)
 CLAIM_LOOKS = 50  # issues asked about in one query, which costs one GraphQL point
+OVERTAKEN_EVERY = dt.timedelta(minutes=15)
 GONE = "no longer there"
 CLAIM_FIELDS = ("state assignees(first:5){nodes{login}} "
                 "closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number state author{login}}}")
@@ -276,7 +277,8 @@ def watched_repositories(rows):
     room, _ = plan.exploration(active, 0)
     for repo in lanes.order("explore") if room is None or room > 0 else []:
         standing[repo] = plan.lane_standing(repo, grouped.get(repo.lower(), []))["reasons"]
-    return {repo: "; ".join(reasons) or None for repo, reasons in standing.items()}
+    # A lane with `issues_closed` is open for what we find ourselves only (2026-12-25).
+    return {repo: "; ".join(reasons) or (lanes.find(repo) or {}).get("issues_closed") for repo, reasons in standing.items()}
 
 
 def fresh_key(repo, number):
@@ -340,8 +342,20 @@ def claimed(issue, me):
     return None
 
 
-def read_claims(entries):
-    """{key: who has it, or None} for these issues, read in one query."""
+def settled(issue, me):
+    """How somebody else settled this issue, or None: their merged PR, or a close without a PR of ours."""
+    fixes = [(pr["number"], (pr["author"] or {}).get("login") or "a deleted account")
+             for pr in issue["closedByPullRequestsReferences"]["nodes"] if pr["state"] == "MERGED"]
+    for number, author in reversed(fixes):
+        if author.lower() != me:
+            return f"fixed by PR #{number} of {author}"
+    if issue["state"] != "OPEN" and not fixes:
+        return "closed"
+    return None
+
+
+def read_claims(entries, judge=claimed):
+    """{key: what `judge` says about it, by default who has it, or None} for these issues, read in one query."""
     fields = []
     for index, entry in enumerate(entries):
         owner, name = entry["repo"].split("/")
@@ -356,9 +370,9 @@ def read_claims(entries):
         if len(entries) == 1:
             return {entries[0]["key"]: GONE}
         half = len(entries) // 2
-        return {**read_claims(entries[:half]), **read_claims(entries[half:])}
+        return {**read_claims(entries[:half], judge), **read_claims(entries[half:], judge)}
     me = CONFIG["github_user"].lower()
-    return {entry["key"]: claimed(data[f"i{index}"]["issue"], me) for index, entry in enumerate(entries)}
+    return {entry["key"]: judge(data[f"i{index}"]["issue"], me) for index, entry in enumerate(entries)}
 
 
 def mark_taken(at, state):
@@ -380,6 +394,32 @@ def mark_taken(at, state):
             entry.pop("taken", None)
             entry.pop("taken_at", None)
     return [key for key, claim in claims.items() if claim]
+
+
+def mark_overtaken(at, state):
+    """Every quarter of an hour, tell a follow-up session about open PRs of ours whose issue somebody else has settled.
+    Nothing changes on our PR then, so five of them stayed open for 2 to 26.5 hours after the other fix was merged
+    (2026-12-23 to 2026-12-25). Each PR is reported once."""
+    last = _moment(state.get("overtaken_at"))
+    if last and at - last < OVERTAKEN_EVERY:
+        return None
+    rows = {row["url"]: row for row in ledger.load() if row.get("issue") and row.get("status") not in ledger.DONE}
+    asking = [{"key": url, "repo": row["repo"], "number": row["issue"]} for url, row in rows.items()]
+    found = {}
+    for start in range(0, len(asking), CLAIM_LOOKS):
+        found.update(read_claims(asking[start:start + CLAIM_LOOKS], settled))
+    state["overtaken_at"] = iso(at)
+    texts = []
+    for url, how in found.items():
+        if not how or how == GONE:
+            continue
+        row = rows[url]
+        followup.action(texts, row, f"OVERTAKEN {url}: its issue {row['repo']}#{row['issue']} is {how}. Compare the two changes now. When "
+                        "nothing of ours is left to do, close our PR with one sentence of thanks and bin/factory owner close-pr. When ours "
+                        "still repairs something, say in one sentence what, and keep it open", source=f"issue-{row['issue']}")
+    if texts:
+        followup.persist_events()
+    return texts
 
 
 def prune(at, state):
@@ -661,6 +701,7 @@ def tick(progress=None):
                            ("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
                            ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())]),
                            ("taken", lambda: mark_taken(at, state)),
+                           ("overtaken", lambda: mark_overtaken(at, state)),
                            ("unanswered", lambda: close_unanswered(at, state))):
             try:
                 report[part] = work()

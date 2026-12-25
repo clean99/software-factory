@@ -335,11 +335,13 @@ def prs_over(text):
 
 
 def _taken(item):
-    """Why somebody else has the issue of this PR that is not open yet, or "". Before the owner is asked to describe it: on
-    2026-12-25 one was typed for knip #2707, for which another PR had been open since the evening before."""
-    from factory.oss import qualify
+    """Why this PR that is not open yet needs no words any more, or "": its item was set aside, or somebody else has the issue.
+    On 2026-12-25 the owner typed a description for knip #2707, for which another PR had been open since the evening before."""
+    from factory.oss import plan, qualify
 
     meta = item.meta
+    if meta.get("status") in plan.PARKED | ledger.DONE | {"dropped"}:
+        return f"the item is {meta['status']}"
     found = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
     return "; ".join(found.get("skip", [])) if found["verdict"] != "ok" else ""
 
