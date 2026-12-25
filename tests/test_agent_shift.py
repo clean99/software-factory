@@ -19,7 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from support import setup_module
-from factory.core import clones, ledger, shiftlock
+from factory.core import clones, ledger, memguard, shiftlock
 
 SPEC = importlib.util.spec_from_file_location("agent_shift", ROOT / "schedule" / "agent-shift.py")
 agent_shift = importlib.util.module_from_spec(SPEC)
@@ -370,6 +370,7 @@ class ShiftLease(unittest.TestCase):
             command = call.args[0]
             self.assertEqual(command[command.index("--append-system-prompt") + 1], agent_shift.SYSTEM_PROMPT)
             self.assertEqual(call.kwargs["env"]["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "0")
+            self.assertLessEqual(memguard.LIMITS.items(), call.kwargs["env"].items(), "suites a session starts by itself stay small too")
         self.assertEqual(self.watch.call_args_list[0].args[2], self.watch.call_args_list[1].args[2])
         self.sleep.assert_called_once_with(agent_shift.RESUME_PAUSE)
         self.assertTrue(shiftlock.run("status")["free"])

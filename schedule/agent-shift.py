@@ -911,7 +911,7 @@ def routing(spec, port):
     settings = {"model": main, "effortLevel": effort, "fastMode": False, "ultracode": not models["fallback"],
                 "enableWorkflows": True, "workflowKeywordTriggerEnabled": True, "availableModels": available}
     base_url = (os.environ.get("FACTORY_ROUTER_URL") or "").strip().rstrip("/") or f"http://127.0.0.1:{port}"
-    env = {"HOME": str(HOME), "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("USER", ""),
+    env = {**memguard.LIMITS, "HOME": str(HOME), "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("USER", ""),
            "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "SHELL": runtime["shell"], "CI": "1", "HUSKY": "0", "LEFTHOOK": "0",
            "PATH": runtime["path"], "ANTHROPIC_BASE_URL": base_url, "ANTHROPIC_MODEL": main,
            "ANTHROPIC_DEFAULT_OPUS_MODEL": subagent, "ANTHROPIC_DEFAULT_SONNET_MODEL": subagent,
