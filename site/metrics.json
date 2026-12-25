@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T11:41:20+00:00",
+  "generated_at": "2026-12-25T11:43:50+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-25T11:36:07+00:00",
@@ -430,7 +430,7 @@
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
       "source": "PR ledger: checks; follow-up events: ci-failing",
       "coverage": {
-        "covered": 278,
+        "covered": 279,
         "total": 360
       },
       "reason": null,
@@ -469,7 +469,7 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.524,
+      "value": 1.526,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
@@ -5501,7 +5501,7 @@
       "opened": "2026-12-25",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -5968,7 +5968,7 @@
     "shift_summaries": 549,
     "projects": 114,
     "merged_projects": 43,
-    "command_receipts": 31179
+    "command_receipts": 31192
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
