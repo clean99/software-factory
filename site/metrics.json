@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T22:14:39+00:00",
+  "generated_at": "2026-12-25T22:19:21+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-25T11:36:07+00:00",
@@ -535,7 +535,7 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 549,
+        "covered": 550,
         "total": 890
       },
       "reason": null,
@@ -6253,7 +6253,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 347,
+    "missing_files": 346,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -6266,7 +6266,7 @@
     "shift_summaries": 593,
     "projects": 117,
     "merged_projects": 46,
-    "command_receipts": 32932
+    "command_receipts": 32959
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
