@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T04:21:15+00:00",
+  "generated_at": "2026-12-25T04:29:38+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-24T22:19:55+00:00",
@@ -430,7 +430,7 @@
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
       "source": "PR ledger: checks; follow-up events: ci-failing",
       "coverage": {
-        "covered": 253,
+        "covered": 254,
         "total": 328
       },
       "reason": null,
@@ -535,7 +535,7 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 470,
+        "covered": 472,
         "total": 811
       },
       "reason": null,
@@ -5195,7 +5195,7 @@
       "opened": "2026-12-25",
       "in_cohort": false,
       "bucket": "open",
-      "reason": "unchecked",
+      "reason": "no-reply",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -5565,7 +5565,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 347,
+    "missing_files": 345,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -5578,7 +5578,7 @@
     "shift_summaries": 502,
     "projects": 104,
     "merged_projects": 41,
-    "command_receipts": 28821
+    "command_receipts": 28875
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
