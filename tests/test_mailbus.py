@@ -73,8 +73,11 @@ class MailbusTests(unittest.TestCase):
             "FACTORY_MAIL_STATE_DIR": str(self.state),
         })
         self.env_patch.start()
+        self.taken_check = patch.object(mailbus, "_taken", return_value="")
+        self.taken = self.taken_check.start()
 
     def tearDown(self):
+        self.taken_check.stop()
         self.env_patch.stop()
         self.tmp.cleanup()
 
@@ -309,6 +312,61 @@ class MailbusTests(unittest.TestCase):
             mailbus.poll_and_apply(at=MORNING, cfg=make_cfg(), imap_fetch=lambda c, s: [("INBOX", gmail_reply("Thanks, done."))])
         posted.assert_not_called()
         self.assertEqual((self.requests()["R1"]["status"], self.digest(at=MORNING + dt.timedelta(hours=13))), ("withdrawn", []))
+
+    def test_the_owner_is_not_asked_to_decide_about_a_pr_that_is_over(self):
+        # rollup-plugin-dts #424, 2026-12-24: the maintainer closed it, the lane was stopped, and the mail still asked for a decision.
+        from factory.core import notify
+        from factory.oss import thread_reply
+        step = "Decide whether to resubmit it yourself: https://github.com/o/r/pull/5#issuecomment-7"
+        def states(*answers):
+            return patch.object(thread_reply, "live_pr", side_effect=answers)
+        def ask(*answers, words=step):
+            with patch.object(mailbus, "load_mail_config", return_value=make_cfg()), states(*answers):
+                return notify.ask_owner("o/r #5 needs a decision", words)
+        for state in ("CLOSED", "MERGED"):
+            self.assertEqual(ask({"state": state}), {"ok": True, "queued": False, "pr_over": True})
+        self.assertEqual(self.requests(), {})
+        self.assertTrue(ask({"state": "CLOSED"}, {"state": "OPEN"}, words=step + " and https://github.com/o/r/pull/6")["queued"])
+        self.assertTrue(ask(words="Sign the CLA at https://cla.example/o/r?pr=9")["queued"], "a signature page is no PR link")
+        self.assertTrue(ask(SystemExit("502"), words=step.replace("/5#", "/7#"))["queued"], "unreadable: the mail looks again")
+        with states({"state": "CLOSED"}, {"state": "OPEN"}, {"state": "CLOSED"}):
+            (mail,) = self.digest(at=MORNING + dt.timedelta(days=30))
+        self.assertEqual([entry["status"] for entry in self.requests().values()], ["asked", "asked", "withdrawn"])
+        self.assertIn("cla.example", mail.get_content())
+
+    def test_the_owner_is_not_asked_to_describe_a_pr_whose_issue_is_taken(self):
+        # knip #2707: another PR was open since the evening, and the morning mail still asked for the words.
+        taken = "open PR https://github.com/o/r/pull/8 claims this fix"
+        item = Mock(dir=self.root / "item", meta={"repo": "o/r", "branch": "fix"})
+        item.head_sha.return_value = "b" * 40
+        with patch.object(mailbus, "Item", return_value=item):
+            self.taken.return_value = taken
+            refused = mailbus.request_pr("x", pusher=Mock(side_effect=AssertionError("nothing is pushed")), cfg=make_cfg())
+            self.assertEqual((refused["ok"], taken in refused["reason"], self.requests()), (False, True, {}))
+            for answer, mails, status in ((taken, 0, "withdrawn"), ("", 1, "pending"), (SystemExit("502"), 1, "pending")):
+                self.waiting(P1={"kind": "hitl_pr", "queued_at": EARLIER.isoformat()})
+                self.taken.side_effect = [answer]
+                with self.subTest(answer=answer):
+                    self.assertEqual((len(self.digest()), self.requests()["P1"]["status"]), (mails, status))
+        self.taken_check.stop()
+        from factory.oss import qualify
+        for found, reason in (({"verdict": "skip", "skip": [taken]}, taken), ({"verdict": "ok", "skip": []}, "")):
+            with patch.object(qualify, "run", return_value=found) as run:
+                self.assertEqual(mailbus._taken(Mock(meta={"repo": "o/r", "issue": 7})), reason)
+            run.assert_called_once_with("o/r", 7, [], "issue")
+        self.taken_check.start()
+
+    def test_an_answer_that_was_not_used_is_told_once(self):
+        # assistant-ui #11647, 2026-12-25: a description sent as an answer to a step went nowhere and nobody said so.
+        self.waiting(S1={"kind": "step", "status": "asked"})
+        words = make_inbound(message_id="<words@x>", in_reply_to="<oss-factory-digest-1@x>", body="Follow-up to #5.\n\n" + "Releases the state. " * 8)
+        short = make_inbound(message_id="<short@x>", in_reply_to="<oss-factory-digest-1@x>", body="Done, I signed it.")
+        for _ in range(2):
+            done, _ = self.poll(words, short)
+            self.assertEqual(done, [])
+        told = [entry for entry in self.requests().values() if entry["status"] == "pending"]
+        self.assertEqual(len(told), 1)
+        self.assertIn("Follow-up to #5. Releases the state.", told[0]["text"])
 
     def test_all_comments_on_one_pr_are_one_request_with_one_answer(self):
         item = Mock(dir=self.root / "runs" / "x", meta={"repo": "o/r", "pr_url": "https://github.com/o/r/pull/5"})

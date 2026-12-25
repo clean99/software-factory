@@ -22,6 +22,7 @@ import smtplib
 import ssl
 
 from factory.core import ledger, mailtext, privacy
+from factory.core.metrics import PR_URL
 from factory.util import CONFIG, GITHUB_URL, ROOT, CommandError, Item, git, iso, now, parse_iso, read_json, split_ref, write_json
 
 DEFAULT_CONFIG_PATH = pathlib.Path(os.path.expanduser("~")) / ".config" / "software-factory" / "mail.json"
@@ -321,13 +322,42 @@ def _mail_time(at):
     return max(moment for moment in times if moment <= at)
 
 
-def _pr_over(entry):
-    """Whether the PR this reply belongs to is no longer open: nobody waits for an answer then (owner, 2026-12-24)."""
+def _is_over(pr):
     from factory.oss import thread_reply
 
+    return thread_reply.live_pr(*split_ref(pr))["state"] != "OPEN"
+
+
+def prs_over(text):
+    """Whether the text names PRs and none of them is open any more."""
+    links = sorted(set(PR_URL.findall(text)))
+    return bool(links) and all(_is_over(link) for link in links)
+
+
+def _taken(item):
+    """Why somebody else has the issue of this PR that is not open yet, or "". Before the owner is asked to describe it: on
+    2026-12-25 one was typed for knip #2707, for which another PR had been open since the evening before."""
+    from factory.oss import qualify
+
+    meta = item.meta
+    found = qualify.run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"))
+    return "; ".join(found.get("skip", [])) if found["verdict"] != "ok" else ""
+
+
+def _pr_over(entry):
+    """Whether the PR this request is about is no longer open: nobody waits for an answer then (owner, 2026-12-24)."""
+    if entry.get("kind") == "step":
+        return prs_over(entry.get("text") or "")
     if entry.get("kind") != "hitl_reply" or entry.get("thread") or not entry.get("pr_url"):
         return False
-    return thread_reply.live_pr(*split_ref(entry["pr_url"]))["state"] != "OPEN"
+    return _is_over(entry["pr_url"])
+
+
+def _needless(entry):
+    """Why the owner has nothing to do about this request any more, or ""."""
+    if entry["kind"] == "hitl_pr":
+        return _taken(Item(entry["item_dir"]))
+    return "the PR is no longer open" if _pr_over(entry) else ""
 
 
 TITLES = {"hitl_pr": "请写 PR 描述", "hitl_reply": "请回复维护者", "weekly_merge": "请批准合入分支"}
@@ -382,12 +412,12 @@ def send_digest(*, at=None, smtp_send=None, cfg=None, dry_run=False):
         return {"ok": True, "configured": True, "sent": False, "due": due, "waiting": [entry["short_id"] for entry in new], **text}
     for entry in [*new, *old]:
         try:
-            over = _pr_over(entry)
+            needless = _needless(entry)
         except (SystemExit, Exception):
-            over = False  # unreadable now: better asked for nothing than not asked
-        if over:
+            needless = ""  # unreadable now: better asked for nothing than not asked
+        if needless:
             with _pending_changes() as pending:
-                pending["items"][entry["short_id"]].update(status="withdrawn", resolved_at=iso(when), resolution="the PR is no longer open")
+                pending["items"][entry["short_id"]].update(status="withdrawn", resolved_at=iso(when), resolution=needless)
     # Taken off the queue before the mail goes out, so that a comment that comes in meanwhile starts a request of its own.
     with _pending_changes() as pending:
         new, old = _waiting(pending["items"])
@@ -467,6 +497,12 @@ def request_pr(item_dir, *, push_branch=True, at=None, cfg=None, pusher=None):
     existing = has_pending_for(target, head, kind="hitl_pr")
     if existing:
         return {"ok": True, "configured": True, "queued": False, "already_pending": existing}
+    try:
+        taken = _taken(item)
+    except (SystemExit, CommandError):
+        taken = ""  # unreadable now: the mail looks again before it goes out
+    if taken:
+        return {"ok": False, "reason": f"the owner is not asked, the issue is no longer free: {taken}. Drop or park the item"}
 
     me = CONFIG["github_user"]
     fork = f"{me}/{repo.split('/')[-1]}"
@@ -1216,7 +1252,7 @@ def _ask_again(short_ids, note, status, when, dry_run):
     return {"status": status, "candidates": short_ids}
 
 
-def _apply_mail(msg, mid, settled, applier, when, dry_run):
+def _apply_mail(msg, mid, settled, applier, when, dry_run, cfg):
     """Carry out what one mail of the owner answers, and ask again for what it leaves open. Returns one outcome for each
     request; none when the mail holds no words and answers no request."""
     text, quote_gone, among_quotes = mailtext.typed(msg)
@@ -1241,6 +1277,9 @@ def _apply_mail(msg, mid, settled, applier, when, dry_run):
         results.append({"short_id": "unclear", **_ask_again(unclear, note, "ambiguous", when, dry_run)})
     if not answers and not unclear:
         results.append({"status": "ignored:no open request"})
+        if not dry_run and len(clean_text) > 150:  # words for GitHub, not a "Done, I signed it."
+            ask_owner(f"unused:{mid}", "你的一封回信没有用上：那件事已经结束，或者只能你自己在网页上办",
+                      f"还需要的话请直接在网页上改，不需要就不用管。你写的开头是「{' '.join(clean_text.split())[:150]}」", at=when, cfg=cfg)
     return results
 
 
@@ -1274,7 +1313,7 @@ def poll_and_apply(*, dry_run=False, at=None, imap_fetch=None, apply_action=None
                 rejected.append({"message_id": mid, "reason": sender_reason})
             continue
 
-        results = _apply_mail(msg, mid, settled, applier, when, dry_run)
+        results = _apply_mail(msg, mid, settled, applier, when, dry_run, cfg)
         if not results:
             continue
         if not dry_run:

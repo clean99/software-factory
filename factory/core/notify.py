@@ -19,9 +19,15 @@ def send(message, title="OSS factory"):
 def ask_owner(what, step, another=False):
     """Put a step that nobody but the owner can take, such as a signature or a login, into the next mail. The same step, known by
     the link in it or else by its words, is asked once a month at most; `another` says that this one differs from the earlier
-    step under the same link."""
+    step under the same link. A step about a PR that is merged or closed is not asked."""
     from factory.core import mailbus
 
+    try:
+        over = mailbus.prs_over(step)
+    except (SystemExit, Exception):
+        over = False  # unreadable now: the mail looks again before it goes out
+    if over:
+        return {"ok": True, "queued": False, "pr_over": True}
     link = re.search(r"https?://[\w./?=&%#~:+@-]+", step, re.ASCII)
     words = " ".join(step.split())
     known_by = link[0].rstrip(".,:?") + (" " + words if another else "") if link else words

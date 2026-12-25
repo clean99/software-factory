@@ -660,6 +660,9 @@ def cmd_notify(a):
     if not a.owner_step:
         return 0
     result = notify.ask_owner(a.message, a.owner_step, a.another_step)
+    if result.get("pr_over"):
+        print("Not queued: the PR in this step is merged or closed, so nobody waits for the owner. Record the outcome and go on. If a "
+              "signature would reopen it, give only the link to sign at.")
     if result.get("already_asked"):
         print("Not queued: the owner was asked about this link already (see `earlier`). For a different step there, run it again with --another-step.")
     emit(result)
