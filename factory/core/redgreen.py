@@ -5,6 +5,7 @@ branch are temporarily reverted to the merge base (added files removed), the tes
 and must fail; then everything is restored and the command must pass. A test that passes on
 the base proves nothing about the fix, which is the most common hollow test in AI-written PRs.
 A branch whose every changed non-test file is documentation records a docs-only exemption instead.
+When the defect is in the tests themselves, the edits to existing test files are what is reverted.
 """
 import base64
 import os
@@ -117,6 +118,20 @@ def docs_only(item, base, head):
             "docs": docs, "ok": True}
 
 
+def test_edits(item, base, head):
+    """The edited test files of a branch that repairs the tests themselves, else an empty list.
+
+    item.json no_test_reason must say so. An added or removed test file gives none: without it the command fails
+    because the file is missing, which proves nothing. A source file declared in test_files stays source, and so does
+    a build input such as requirements.txt."""
+    if not item.meta.get("no_test_reason") or not_docs(*changed(item, base, head, declared=False)):
+        return []
+    rows = [line.split("\t", 1) for line in
+            git(item.clone, "diff", "--name-status", "--no-renames", f"{base}..{head}").splitlines()]
+    tests = [(status, path) for status, path in rows if TEST_PATH.search(path)]
+    return tests if all(status == "M" for status, _ in tests) else []
+
+
 def exemption(item):
     """redgreen.json when it records a docs-only exemption, else None."""
     try:
@@ -174,12 +189,17 @@ def run(item, timeout=1800):
     base = item.merge_base()
     head = item.head_sha()
     changes, _ = changed(item, base, head)
+    tests_only = False
     if not changes:
         exempt = docs_only(item, base, head)
-        if exempt is None:
-            raise SystemExit("no non-test source changes to revert; red→green needs a fix to remove")
-        publish_result(item.file("redgreen.json"), exempt)
-        return exempt
+        if exempt is not None:
+            publish_result(item.file("redgreen.json"), exempt)
+            return exempt
+        changes = test_edits(item, base, head)
+        tests_only = bool(changes)
+        if not changes:
+            raise SystemExit("no non-test source changes to revert; red→green needs a fix to remove. When the defect is "
+                             "in existing test files, say so in item.json no_test_reason and rerun")
     for status, path in changes:
         if status == "D" and os.path.lexists(clone / path):
             raise SystemExit(f"restoration would overwrite an existing local path: {path}; move it aside before retrying")
@@ -231,5 +251,7 @@ def run(item, timeout=1800):
         "green_exit": green,
         "ok": not mutated and 0 < red < 124 and green == 0,
     }
+    if tests_only:
+        result["kind"] = "tests-only"
     publish_result(item.file("redgreen.json"), result)
     return result

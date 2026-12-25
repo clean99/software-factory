@@ -229,3 +229,9 @@ A change whose regression fails without it and passes with it is finished work, 
 ## Docs-only change
 
 When every changed non-test file is prose or a docs image, `bin/factory redgreen <item>` records `kind: docs-only` in `redgreen.json` instead of a red phase; `test_cmd` is not needed. Prose means `.md`, `.mdx` or `.rst` anywhere, plus `.txt`, `.adoc` and images under a `doc/`, `docs/` or `.changeset/` directory. Code or config under a docs directory, a `.txt` outside a docs directory such as `requirements.txt`, and a source file listed in `test_files` keep the normal red→green path. The gate and the coordinator check recompute the diff at the current head; any runtime change, or a later commit, makes the exemption fail, so rerun `bin/factory redgreen`. Set `no_test_reason` as well: diff hygiene still asks for it when no test file changed, and the receipt check still asks for the red→green command when it is unset.
+
+## Repair of the tests themselves
+
+When the defect is in existing test files and no source changes, set `no_test_reason` to say so and run `bin/factory redgreen <item>` as usual, with `test_cmd` and `test_cwd`. It reverts the edited test files, needs the command to fail, restores them, needs it to pass, and records `kind: tests-only`. The coordinator reruns that command like any other. A branch that adds, removes or renames a test file is refused, because the command would fail only for the missing file; so is one that changes source, listed in `test_files` or not, or a build input such as `requirements.txt`.
+
+Two things this proof cannot show. The command must run tests that already exist at the base: naming a test the branch adds fails only because it is missing. And a deleted or weakened assertion goes red→green too, so both reviews judge the new expectation against the source.

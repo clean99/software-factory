@@ -227,6 +227,51 @@ class DocsOnly(Fixture):
             redgreen.run(self.item, timeout=60)
         self.assertFalse((self.item_dir / "redgreen.json").exists())
 
+    def test_a_repair_of_the_tests_themselves_reverts_the_test_edits(self):
+        head = self.commit(**{"tests/test_lib.py": "assert open('src/lib.py').read() == \"VALUE = 'broken'\\n\"\n"})
+        self.meta["test_cmd"] = TEST_CMD
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "no_test_reason"):
+            redgreen.run(self.item)
+        self.meta["no_test_reason"] = "the defect is in the test"
+        self.save()
+        result = redgreen.run(self.item)
+        self.assertEqual((result["ok"], result["kind"], result["reverted"], result["head_sha"]),
+                         (True, "tests-only", ["tests/test_lib.py"], head))
+        self.assertGreater(result["red_exit"], 0)
+        self.assertEqual(git(self.clone, "status", "--porcelain"), "")
+        self.assertEqual(receipts.redgreen_command(self.item)[0], receipts.scrub_home(TEST_CMD))
+
+    def test_test_edits_that_pass_on_the_base_prove_nothing(self):
+        git(self.clone, "checkout", "-q", "main")
+        self.commit(**{"tests/test_lib.py": "assert True\n"})
+        git(self.clone, "checkout", "-q", "-B", "contrib/docs")
+        self.commit(**{"tests/test_lib.py": "assert 1\n"})
+        self.meta.update(test_cmd=TEST_CMD, no_test_reason="the defect is in the test")
+        self.save()
+        result = redgreen.run(self.item)
+        self.assertEqual((result["ok"], result["red_exit"], result["reverted"]), (False, 0, ["tests/test_lib.py"]))
+
+    def test_only_edits_of_existing_tests_repair_the_tests(self):
+        self.meta.update(test_cmd=TEST_CMD, no_test_reason="the defect is in the test",
+                         test_files=["src/lib.py", "tests/test_lib.py"])
+        self.save()
+        repair = {"tests/test_lib.py": "assert True\n"}
+        for name, files in {"added test": {**repair, "tests/test_new.py": "assert True\n"},
+                            "source declared as a test": {**repair, "src/lib.py": "VALUE = 'fixed'\n"},
+                            "build input": {**repair, "requirements.txt": "click>=8\n"}}.items():
+            with self.subTest(name):
+                git(self.clone, "reset", "-q", "--hard", "main")
+                self.commit(**files)
+                with self.assertRaisesRegex(SystemExit, "no non-test source changes"):
+                    redgreen.run(self.item)
+        with self.subTest("removed test"):
+            git(self.clone, "reset", "-q", "--hard", "main")
+            git(self.clone, "rm", "-q", "tests/test_lib.py")
+            git(self.clone, "commit", "-q", "-m", "remove")
+            with self.assertRaisesRegex(SystemExit, "no non-test source changes"):
+                redgreen.run(self.item)
+
     def test_no_test_reason_and_missing_proof_keep_their_rows(self):
         self.commit(**{"src/lib.py": "VALUE = 'fixed'\n"})
         row = self.gate_row()
