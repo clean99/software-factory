@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T00:57:06+00:00",
+  "generated_at": "2026-12-25T01:28:19+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-24T22:19:55+00:00",
@@ -257,7 +257,7 @@
     "prs_open": {
       "label": "PRs open",
       "group": "Output",
-      "value": 137,
+      "value": 136,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved open outcome. Open sub-states: awaiting-cla is agreement; otherwise no-reply requires silent status or explicit responded.maintainer=false and responded.community=false, with neither a true human response flag nor in-review/community-review status. A human response flag or in-review/community-review status is in-review; other submissions are unchecked. Source: factory/oss/followup.py:341-351,394-409; factory/oss/submit.py:336-339.",
@@ -272,7 +272,7 @@
     "prs_closed": {
       "label": "PRs closed",
       "group": "Output",
-      "value": 25,
+      "value": 26,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved closed outcome.",
@@ -328,19 +328,19 @@
     "decided_merge_rate": {
       "label": "Merged among decided",
       "group": "Outcome",
-      "value": 0.866,
+      "value": 0.862,
       "unit": "percent",
       "status": "partial",
       "definition": "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 187,
+        "covered": 188,
         "total": 324
       },
       "reason": null,
       "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
       "numerator": 162,
-      "denominator": 187
+      "denominator": 188
     },
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
@@ -416,7 +416,7 @@
       "source": "PR ledger: closed outcomes; follow-up closure events",
       "coverage": {
         "covered": 0,
-        "total": 25
+        "total": 26
       },
       "reason": "Closure reasons are reported separately; no dedicated candidate-selection-miss classification is recorded. Private notes and generic closed events are not interpreted.",
       "note": null
@@ -499,7 +499,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 463,
+      "value": 464,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -938,8 +938,8 @@
         "merged": 9,
         "cohort_merged": 8,
         "cohort_no_rework": 7,
-        "cohort_closed": 2,
-        "cohort_open": 3,
+        "cohort_closed": 3,
+        "cohort_open": 2,
         "history_covered": 13,
         "history_total": 13,
         "large_or_proposal_count": 11,
@@ -991,9 +991,9 @@
     "opened": 150,
     "merged": 50,
     "merged_no_rework": 36,
-    "closed": 13,
-    "open": 87,
-    "decided_merge_rate": 0.7937,
+    "closed": 14,
+    "open": 86,
+    "decided_merge_rate": 0.7812,
     "matured_window_days": 45,
     "matured_since": "2026-11-10",
     "matured_cutoff": "2026-12-11",
@@ -4345,10 +4345,10 @@
       "number": 9652,
       "opened": "2026-12-18",
       "in_cohort": false,
-      "bucket": "open",
-      "reason": "no-reply",
+      "bucket": "closed",
+      "reason": "superseded",
       "flags": [],
-      "evidence": null,
+      "evidence": "https://github.com/mantinedev/mantine/commit/0e7ebbd645dca992b71dfcbe0afcfb19d9d1a67b",
       "edit_class": null
     },
     {
@@ -5530,7 +5530,7 @@
     "shift_summaries": 492,
     "projects": 104,
     "merged_projects": 41,
-    "command_receipts": 28206
+    "command_receipts": 28264
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
