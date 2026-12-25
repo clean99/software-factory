@@ -2196,7 +2196,8 @@ def actions(observe=True, include_release=True):
         run_name = current_run_name()
         concurrency = limits.get("concurrency", 4)
         if scope == "contribution":
-            concurrency = max(concurrency - leases.kept_for_urgent(), 1)
+            # The kept places are the machine's, not the wave's: with 13 of them and 4 kept, a wave of 10 ran 6 (2026-12-25).
+            concurrency = max(min(concurrency, leases.limits()[0] - leases.kept_for_urgent()), 1)
         reserve = max(min(int(limits.get("execution_reserve", 1)), max(concurrency - 1, 0)), 0)
         larger.update(task["key"] for task in tasks if task.get("item") and (meta_of(task["item"]) or {}).get("kind") == "large")
         tasks = larger_first(tasks, concurrency, larger)
