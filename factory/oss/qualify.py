@@ -390,6 +390,8 @@ def run(repo, num, keywords=(), target="issue", read=None):
     for pr in linked_fixes(repo, num, links):
         prs[pr["url"]] = pr
 
+    said = [issue["title"], issue.get("body"), *(ev.get("body") for ev in timeline if ev.get("event") == "commented")]
+    applied = {}
     for keyword in [str(num), *keywords]:
         found = gh_json("pr", "list", "-R", repo, "--state", "open", "--search", keyword, "--json", PR_FIELDS, "--limit", "1000") or []
         for pr in found:
@@ -400,7 +402,18 @@ def run(repo, num, keywords=(), target="issue", read=None):
                 if references_issue(pr["title"] + "\n" + (pr.get("body") or ""), repo, num):
                     prs[pr["url"]] = {**search_pr(pr, repo), "fix_quote": closing_quote(pr.get("body"), repo, repo, num)}
             else:
-                warn.append(f"open PR matches '{keyword}': #{pr['number']} {pr['title'][:70]}")
+                number = str(pr["number"])
+                reading = (read or {}).get(number)
+                match = f"open PR matches '{keyword}': #{number} {pr['title'][:70]}"
+                if reading and (references_issue(pr["title"] + "\n" + (pr.get("body") or ""), repo, num)
+                                or any(references_issue(text, repo, number) for text in said)):
+                    match += "; the PR or this issue's thread names the other, so its reading does not count"
+                elif reading and reading.get("head") in (None, pr.get("headRefOid")):
+                    applied[number] = {**reading, "head": pr.get("headRefOid")}
+                    match += f"; read, other work: {reading['reason']}"
+                elif reading:
+                    match += "; it changed after it was read"
+                warn.append(match)
                 prs[pr["url"]] = search_pr(pr, repo, via="keyword")
 
     pr_skip, pr_warn, outsiders = classify_prs([p for p in prs.values() if p.get("via") != "keyword"], me)
@@ -417,7 +430,7 @@ def run(repo, num, keywords=(), target="issue", read=None):
         "url": issue["html_url"], "labels": labels, "assignees": assignees,
         "author": issue["user"]["login"], "author_association": issue["author_association"],
         "age_days": round(age_days), "idle_days": round(idle_days), "comments": issue["comments"],
-        "skip": skip, "warn": warn, "plus": plus, "prs": list(prs.values()),
+        "read": applied, "skip": skip, "warn": warn, "plus": plus, "prs": list(prs.values()),
     }
 
 
@@ -498,7 +511,9 @@ def fresh_collisions(item, since):
     meta, me = item.meta, CONFIG["github_user"].lower()
     repo = meta["repo"]
     result = for_item(item)
-    candidates = {p["url"]: p for p in result.get("prs", []) if p.get("url")}
+    # for_item has held the PRs somebody read as other work against our lines; the search that found them only compares words.
+    read = result.get("read") or {}
+    candidates = {p["url"]: p for p in result.get("prs", []) if p.get("url") and not (p.get("repo") == repo and str(p.get("number")) in read)}
     changed = changed_files(item)
     for pr in gh_paginate(f"repos/{repo}/pulls?state=open&per_page=100"):
         author = pr["user"]["login"]

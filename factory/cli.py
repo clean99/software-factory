@@ -128,7 +128,7 @@ def cmd_qualify(a):
     if "#" in normalize_ref(a.ref):
         repo, num = split_ref(a.ref)
         discussion = a.discussion or "/discussions/" in a.ref
-        result = qualify.run(repo, num, a.keyword or [], "discussion" if discussion else "issue")
+        result = qualify.run(repo, num, a.keyword or [], "discussion" if discussion else "issue", read)
     elif re.fullmatch(r"[\w.-]+/[\w.-]+", a.ref):
         if not a.keyword:
             raise SystemExit("a repository without an issue needs --keyword terms that a competing PR would contain")

@@ -68,7 +68,7 @@ class QualifyCommand(unittest.TestCase):
         with patch.object(qualify, "run", return_value=result) as run:
             code, _ = self.call("o/r#7", "--keyword", "phrase")
         self.assertEqual(code, 0)
-        run.assert_called_once_with("o/r", 7, ["phrase"], "issue")
+        run.assert_called_once_with("o/r", 7, ["phrase"], "issue", {})
 
     def test_an_open_pr_read_as_other_work_no_longer_stops_the_item_until_it_changes(self):
         """mongoose #16512 matched two loose keywords and held a finished repair of another function (2026-12-25)."""
@@ -95,6 +95,56 @@ class QualifyCommand(unittest.TestCase):
             code, text = self.call(*command)
             self.assertEqual(code, 2)
             self.assertIn("changed after it was read", " ".join(json.loads(text)["skip"]))
+
+    def test_a_reading_is_kept_for_an_item_with_an_issue_and_never_covers_a_pr_about_that_issue(self):
+        """openchamber #9603 shared the words session-drafts with a finished repair of #9599 (2026-12-26)."""
+        why = "it refuses typed secrets over plain HTTP and leaves the draft store alone"
+        issue = {"number": 7, "title": "Bug", "body": "", "state": "open", "labels": [], "assignees": [], "user": {"login": "reporter"},
+                 "author_association": "NONE", "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z",
+                 "html_url": "https://github.com/o/r/issues/7", "comments": 0}
+        pr = {"number": 512, "title": "Refuse a secret", "author": {"login": "someone"}, "url": "https://github.com/o/r/pull/512",
+              "body": "", "createdAt": "2026-12-25T00:00:00Z", "headRefOid": "a" * 40}
+        thread, late = [], []
+
+        def lookup(*args):
+            """`late` holds the searches that do not show the PR yet."""
+            return issue if args[0] == "api" else [] if args[args.index("--search") + 1] in late else [pr]
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(qualify, "gh_json", side_effect=lookup), \
+                patch.object(qualify, "gh_paginate", side_effect=lambda endpoint: thread), patch.object(qualify, "standing", return_value=[]):
+            path = pathlib.Path(folder) / "item.json"
+            write_json(path, {"repo": "o/r", "issue": 7, "keywords": ["session-drafts"]})
+            command = ("o/r#7", "--keyword", "session-drafts", "--item", folder)
+            self.assertEqual(json.loads(self.call(*command)[1])["read"], {})
+            code, text = self.call(*command, "--read", f"512={why}")
+            self.assertEqual(code, 0)
+            self.assertIn("read, other work", " ".join(json.loads(text)["warn"]))
+            self.assertEqual(read_json(path)["other_work"]["512"]["head"], "a" * 40)
+            pr["headRefOid"] = "b" * 40
+            result = json.loads(self.call(*command)[1])
+            self.assertEqual(result["read"], {})
+            self.assertIn("changed after it was read", " ".join(result["warn"]))
+            pr["headRefOid"] = "a" * 40
+            self.assertIn("512", json.loads(self.call(*command)[1])["read"])
+            for words, counts in (("#512 should resolve this.", False), ("https://github.com/o/r/pull/512 addresses this", False),
+                                  ("Seen in other/repo#512 too.", True), ("#5120 is unrelated.", True)):
+                thread[:] = [{"event": "commented", "body": words, "user": {"login": "member"}, "author_association": "NONE",
+                              "created_at": "2026-12-25T00:00:00Z"}]
+                with self.subTest(words), patch.object(qualify, "linked_fixes", return_value=[]):
+                    result = json.loads(self.call(*command)[1])
+                    self.assertEqual("512" in result["read"], counts)
+                    self.assertEqual("reading does not count" in " ".join(result["warn"]), not counts)
+            thread.clear()
+            issue["body"] = "Related: #512"
+            self.assertEqual(json.loads(self.call(*command)[1])["read"], {})
+            issue["body"] = ""
+            pr["body"] = "Fixes #7"
+            code, text = self.call(*command)
+            self.assertEqual((code, json.loads(text)["read"]), (2, {}))
+            late.append("7")
+            result = json.loads(self.call(*command)[1])
+            self.assertEqual(result["read"], {}, "the search for the issue number lags behind the PR's text")
+            self.assertIn("reading does not count", " ".join(result["warn"]))
 
     def qualify_issue(self, body="", comments=(), reporter="reporter", days=2):
         issue = {"number": 7, "title": "Reproducible bug", "body": body, "state": "open", "labels": [],
