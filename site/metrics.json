@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T08:53:15+00:00",
+  "generated_at": "2026-12-25T08:58:30+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-24T22:19:55+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 832,
+      "value": 833,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 832,
-        "total": 832
+        "covered": 833,
+        "total": 833
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -505,8 +505,8 @@
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 832,
-        "total": 832
+        "covered": 833,
+        "total": 833
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 826,
-        "total": 832
+        "covered": 827,
+        "total": 833
       },
       "reason": null,
       "note": null
@@ -536,7 +536,7 @@
       "source": "Item value-review records",
       "coverage": {
         "covered": 493,
-        "total": 832
+        "total": 833
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 415,
-        "total": 832
+        "total": 833
       },
       "reason": null,
       "note": null
@@ -5793,7 +5793,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 345,
+    "missing_files": 346,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -5802,11 +5802,11 @@
   },
   "population": {
     "prs": 347,
-    "items": 832,
+    "items": 833,
     "shift_summaries": 530,
     "projects": 110,
     "merged_projects": 41,
-    "command_receipts": 30120
+    "command_receipts": 30130
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
