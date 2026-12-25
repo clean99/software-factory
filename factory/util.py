@@ -24,6 +24,8 @@ def load_config(root=None):
         cfg.update(override)
         cfg["limits"] = limits
         cfg["public"] = public
+    if os.environ.get("FACTORY_LEDGER_FILE"):  # a test that runs the real commands writes to its own ledger
+        cfg["ledger_file"] = os.environ["FACTORY_LEDGER_FILE"]
     return cfg
 
 
