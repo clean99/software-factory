@@ -38,8 +38,9 @@ PROMPTS = ROOT / "schedule" / "search"
 FOLDER = path_from_config("repos_dir").parent / "search"
 STATE = ROOT / "workspace" / "state" / "search.json"
 KINDS = {"tail": dt.timedelta(days=3), "ideas": dt.timedelta(days=14)}  # how long a repository rests after a search of this kind
-SESSION_MINUTES = 70
+SESSION_MINUTES = 90
 TRIES = 3
+LEAST_CHANCE = 40  # below this the second reader's own estimate says it would cost the maintainer more than it gives
 SYSTEM = "You search for one repository in an unattended run. Nobody answers questions; the JSON file is the only result."
 LOCAL_PATH = re.compile(r"(?:/private|/data\d+)?/(?:Users|home|tmp|var)/[^\s'\"`)]*")
 LOCK = threading.Lock()
@@ -111,25 +112,28 @@ def session(spec, kind, repo, folder, text):
 
 
 def ask(spec, kind, repo, folder, field, found=None):
-    """The list one search or check returns. A session that ends early is started again, and finds what it had saved."""
+    """The list one search or check returns. What a session had saved when its time ran out counts; one that ends otherwise
+    before its work is done is started again."""
     result = folder / f"{kind}.json"
     for _ in range(TRIES):
         code = session(spec, kind, repo, folder, prompt(kind, repo, folder, result, found))
         entries = answer(result, field)
-        if code == 0 and entries is not None:
+        finished = code == 0 and entries is not None
+        cut_short = code == "stopped at the time limit" and bool(entries)
+        if finished or cut_short:
             return entries
     return None
 
 
 def survivors(candidates, verdicts):
-    """The candidates the second reader would take, best first, each with what that reader said."""
+    """The candidates the second reader would take and gives a fair chance, best first, each with what that reader said."""
     def plain(title):
         return re.sub(r"\W+", "", title.lower())
 
     said = {plain(verdict["title"]): {key: value for key, value in verdict.items() if key not in ("title", "verdict")}
-            for verdict in verdicts if verdict.get("verdict") == "take"}
+            for verdict in verdicts if verdict.get("verdict") == "take" and (verdict.get("merge_chance") or 0) >= LEAST_CHANCE}
     taken = [{**candidate, "checked": said[plain(candidate["title"])]} for candidate in candidates if plain(candidate["title"]) in said]
-    return sorted(taken, key=lambda lead: -(lead["checked"].get("merge_chance") or 0))
+    return sorted(taken, key=lambda lead: -lead["checked"]["merge_chance"])
 
 
 def without_paths(value):

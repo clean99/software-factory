@@ -15,7 +15,7 @@ Daily times are listed in `kinds.daily.times`, ascending. A kind sets exactly on
 
 ## Daily search
 
-At `search.time` (01:30) the daemon starts `schedule/search.py`, once a day and at most three hours late. It searches outside the shifts: `ideas` repositories for an improvement nobody asked for, with a prototype, and `tail` repositories for the same defect next to what maintainers just merged. A second session tries to refute every find. What survives is saved and committed as `ledger/leads/<owner>__<repo>.json`, and each lead gets a scout of its own in the next shift.
+At `search.time` (01:30) the daemon starts `schedule/search.py`, once a day and at most three hours late. It searches outside the shifts: `ideas` repositories for an improvement nobody asked for, with a prototype, and `tail` repositories for the same defect next to what maintainers just merged. A second session tries to refute every find and estimates its chance. What survives with 40 percent or more is saved and committed as `ledger/leads/<owner>__<repo>.json`, and each lead gets a scout of its own in the next shift.
 
 - A repository rests 3 days after a `tail` search and 14 after an `ideas` search, waits while it still has leads no scout has taken, and must be open for work. Those that merged our PRs come first.
 - A search only reads GitHub, holds no lease, works in `search/` beside `repos_dir`, and uses half of the processors at low priority. `FACTORY_SCOPE=search` puts it under the memory guard.
