@@ -196,18 +196,16 @@ class ProfileCheck(Workspace):
         path.write_text(readme)
         return self.run_cli("profile-check", "--readme", str(path))
 
-    def test_a_merge_under_the_old_name_is_listed_by_a_link_to_the_current_name(self):
-        code, result = self.check("- [Lexical](https://github.com/meta/lexical/pull/9464): table selection\n", LEXICAL)
-        self.assertEqual((code, result["missing_repos"], result["unlisted_prs"]), (0, [], []))
-
-    def test_counts_and_pull_links_cover_merges_under_both_names(self):
+    def test_merges_under_both_names_count_once_under_the_current_name(self):
         rows = LEXICAL + [row("meta/lexical", 9700, "merged")]
-        code, result = self.check("- [Lexical](https://github.com/meta/lexical/pulls?q=is%3Amerged) (2): tables\n", rows)
-        self.assertEqual((code, result["count_mismatch"]), (0, []))
-        code, result = self.check("- [Lexical](https://github.com/facebook/lexical/pull/9700): tables\n", rows)
-        self.assertEqual(code, 1)
-        self.assertEqual(result["missing_repos"], [])
-        self.assertEqual(result["unlisted_prs"], [{"repo": "meta/lexical", "linked": [9700], "unlisted": [9464]}])
+        table = profile_readme.top_projects(rows, "fixture-owner")
+        self.assertIn("| [**lexical**](https://github.com/meta/lexical) | [2 merged](https://github.com/meta/lexical/pulls?q=", table)
+        self.assertNotIn("facebook", table)
+        page = profile_readme.render_readme("\n".join((profile_readme.PORTFOLIO_START, profile_readme.PORTFOLIO_END,
+                                                       profile_readme.START, profile_readme.END, "")), rows, "fixture-owner")
+        self.assertEqual(self.check(page, rows)[0], 0)
+        code, result = self.check(page, LEXICAL)
+        self.assertEqual((code, len(result["outdated"])), (1, 1))
 
 
 class Retro(Workspace):

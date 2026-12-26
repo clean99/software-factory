@@ -34,11 +34,8 @@ def row(number=1, repo="alpha/core", status="merged", **fields):
             "status": status, "submitted_at": "2026-11-01T12:00:00Z", **fields}
 
 
-def groups():
-    return {"groups": [{"title": "Merged upstream", "repos": [
-        {"repo": "alpha/core", "label": "Alpha", "blurb": "keep results"},
-        {"repo": "beta/kit", "label": "Beta", "blurb": "decode documents"},
-        {"repo": "meta/lexical", "label": "Lexical", "blurb": "round-trip links"}]}]}
+PAGE = "\n".join(("# Personal heading", "", profile_readme.PORTFOLIO_START, "Old card", profile_readme.PORTFOLIO_END, "",
+                  "Personal introduction.", "", profile_readme.START, "Old list", profile_readme.END, "", "Writing stays.", ""))
 
 
 class Workspace(unittest.TestCase):
@@ -50,7 +47,7 @@ class Workspace(unittest.TestCase):
         write_json(self.ledger_path, [])
         self.highlights = self.root / 'lines/oss/profile-highlights.json'
         self.highlights.parent.mkdir(parents=True)
-        write_json(self.highlights, {'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': []})
+        write_json(self.highlights, {"top": 5})
         for mocker in (patch.dict(CONFIG, {"ledger_file": str(self.ledger_path), "repos_dir": str(self.root / "repos")}),
                        patch.object(clones, "ensure_repo", side_effect=AssertionError("unexpected clone restore")),
                        patch.object(sync, "ROOT", self.root),
@@ -93,23 +90,18 @@ class Workspace(unittest.TestCase):
         (path / "item.json").write_text('{"status": "submitted", "title": "not the PR title"}')
         return str(path)
 
-    def group_file(self, data=None):
-        path = self.root / "lines/oss/profile-groups.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, data or groups())
-
 
 class Receipts(Workspace):
     def test_status_lists_merged_only_and_unverified_last(self):
         legacy = row(1, recorded_at="2026-11-02T00:00:00Z")
         missing = row(2)
-        deferred = row(3, records={"profile": {"deferred": "later", "at": "today"}, "teach": RECEIPT})
+        deferred = row(3, records={"teach": {"deferred": "later", "at": "today"}, "notebook": RECEIPT})
         done = row(4, records={d: RECEIPT for d in sync.DESTINATIONS})
         self.save([legacy, done, missing, deferred, row(5, status="closed"), row(6, status="submitted")])
         result = json.loads(self.cli("status"))
-        self.assertEqual(result["profile"], [missing["url"], deferred["url"], legacy["url"]])
-        self.assertEqual(result["teach"], [missing["url"], legacy["url"]])
-        self.assertEqual(result["notebook"], result["profile"])
+        self.assertEqual(result["teach"], [missing["url"], deferred["url"], legacy["url"]])
+        self.assertEqual(result["notebook"], [missing["url"], legacy["url"]])
+        self.assertEqual(set(result), set(sync.DESTINATIONS))
         self.assertTrue(sync.complete(done))
         for r in (legacy, missing, deferred):
             self.assertFalse(sync.complete(r))
@@ -127,8 +119,8 @@ class Receipts(Workspace):
         self.assertEqual(sync.records(row(records={}, recorded_at="old")), {})
 
     def test_malformed_destination_receipts_remain_owed(self):
-        self.save([row(1, records={"profile": None}), row(2, records={"profile": "not a receipt"})])
-        self.assertEqual(sync.status()["profile"], [row(1)["url"], row(2)["url"]])
+        self.save([row(1, records={"teach": None}), row(2, records={"teach": "not a receipt"})])
+        self.assertEqual(sync.status()["teach"], [row(1)["url"], row(2)["url"]])
         self.assertTrue(all(not sync.complete(r) for r in ledger.load()))
 
     def test_mark_migrates_other_legacy_receipts_and_preserves_owner_fields(self):
@@ -137,16 +129,15 @@ class Receipts(Workspace):
         path = self.root / "README.md"
         content = (r["url"] + "\r\nKeep \\ literal text.\r\n").encode()
         path.write_bytes(content)
-        result = json.loads(self.cli("mark", "profile", r["url"], "--file", str(path), "--ref", "revision-3"))
+        result = json.loads(self.cli("mark", "teach", r["url"], "--file", str(path), "--ref", "revision-3"))
         self.assertEqual(set(result), {"at", "ref", "sha256"})
         self.assertEqual(result["ref"], "revision-3")
         self.assertEqual(result["sha256"], hashlib.sha256(content).hexdigest())
         current = ledger.load()[0]
         self.assertEqual(current["notes"], "keep")
         self.assertEqual(current["adopted_in"], "upstream")
-        self.assertEqual(current["records"]["teach"], {"at": "old", "unverified": True})
-        self.assertEqual(current["records"]["notebook"], current["records"]["teach"])
-        self.assertNotIn(r["url"], sync.status()["profile"])
+        self.assertEqual(current["records"]["notebook"], {"at": "old", "unverified": True})
+        self.assertNotIn(r["url"], sync.status()["teach"])
         self.cli("mark", "notebook", r["url"], "--deferred", "connector unavailable")
         self.assertEqual(ledger.load()[0]["records"]["notebook"]["deferred"], "connector unavailable")
         self.assertIn(r["url"], sync.status()["notebook"])
@@ -166,11 +157,11 @@ class Receipts(Workspace):
         self.save([row()])
         path = self.root / "destination.md"
         path.write_text(row()["url"])
-        for argv in (("profile", row()["url"], "--ref", "revision"),
-                     ("profile", row()["url"], "--file", str(path), "--sha256", "a" * 64),
+        for argv in (("teach", row()["url"], "--ref", "revision"),
+                     ("teach", row()["url"], "--file", str(path), "--sha256", "a" * 64),
                      ("notebook", row()["url"], "--deferred", " "),
                      ("notebook", "--deferred", "later"),
-                     ("profile", row()["url"], "--deferred", "later"),
+                     ("teach", row()["url"], "--deferred", "later"),
                      ("notebook", row()["url"], "--deferred", "later", "--ref", "revision"),
                      ("notebook", row()["url"], "--deferred", "later", "--file", str(path))):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
@@ -184,13 +175,13 @@ class Receipts(Workspace):
         for content in ("alpha/core #10", "beta/kit #1", "xalpha/core #1", "No PR here"):
             path.write_text(content)
             with self.subTest(content=content), self.assertRaisesRegex(SystemExit, "does not mention.*--file"):
-                self.cli("mark", "profile", row()["url"], "--file", str(path))
+                self.cli("mark", "teach", row()["url"], "--file", str(path))
             self.assertEqual(self.ledger_path.read_bytes(), before)
         path.write_text(row()["url"])
         with self.assertRaisesRegex(SystemExit, "not in the ledger"):
-            self.cli("mark", "profile", row(99)["url"], "--file", str(path))
+            self.cli("mark", "teach", row(99)["url"], "--file", str(path))
         with self.assertRaisesRegex(SystemExit, "does not exist"):
-            self.cli("mark", "profile", row()["url"], "--file", str(self.root / "missing"))
+            self.cli("mark", "teach", row()["url"], "--file", str(self.root / "missing"))
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
     def test_mark_matches_aliases_and_defaults_ref_to_the_matching_filename(self):
@@ -206,9 +197,9 @@ class Receipts(Workspace):
         self.assertEqual(result["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
 
     def test_batch_marks_only_mentioned_merged_prs_still_owed(self):
-        rows = [row(1, records={"teach": RECEIPT}), row(2, recorded_at="old"), row(3),
-                row(4, records={"profile": RECEIPT}), row(5, status="submitted"), row(6, status="closed"),
-                row(7, records={"profile": {**RECEIPT, "sha256": ""}})]
+        rows = [row(1, records={"notebook": RECEIPT}), row(2, recorded_at="old"), row(3),
+                row(4, records={"teach": RECEIPT}), row(5, status="submitted"), row(6, status="closed"),
+                row(7, records={"teach": {**RECEIPT, "sha256": ""}})]
         self.save(rows)
         folder = self.root / "read-back"
         folder.mkdir()
@@ -217,19 +208,19 @@ class Receipts(Workspace):
         nested = folder / "nested"
         nested.mkdir()
         (nested / "second.txt").write_text("alpha/core #2\nalpha/core #7")
-        result = json.loads(self.cli("mark", "profile", "--file", str(folder), expected_code=1))
+        result = json.loads(self.cli("mark", "teach", "--file", str(folder), expected_code=1))
         self.assertEqual(result["missing"], [rows[2]["url"]])
         self.assertEqual([entry["url"] for entry in result["marked"]], [rows[i]["url"] for i in (0, 1, 6)])
         saved = ledger.load()
         for index, path in ((0, folder / "first.md"), (1, nested / "second.txt"), (6, nested / "second.txt")):
-            receipt = saved[index]["records"]["profile"]
+            receipt = saved[index]["records"]["teach"]
             self.assertEqual(receipt["ref"], path.name)
             self.assertEqual(receipt["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
-        self.assertEqual(saved[0]["records"]["teach"], RECEIPT)
+        self.assertEqual(saved[0]["records"]["notebook"], RECEIPT)
         self.assertEqual(saved[2:6], rows[2:6])
-        self.assertEqual(sync.status()["profile"], [rows[2]["url"]])
+        self.assertEqual(sync.status()["teach"], [rows[2]["url"]])
         before = self.ledger_path.read_bytes()
-        second = json.loads(self.cli("mark", "profile", "--file", str(folder), expected_code=1))
+        second = json.loads(self.cli("mark", "teach", "--file", str(folder), expected_code=1))
         self.assertEqual(second, {"marked": [], "missing": [rows[2]["url"]]})
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
@@ -256,14 +247,6 @@ class Receipts(Workspace):
                     self.assertIn(current["url"], message)
                     self.assertIn(f'meta/lexical #{current["number"]}', message)
                     self.assertIn("on one line", message)
-                    if destination == "profile":
-                        aggregate = profile_readme.merged_url("meta/lexical", CONFIG["github_user"])
-                        self.assertIn(f"[meta/lexical]({aggregate}) (2)", message)
-                        self.assertIn(f"bin/factory sync profile --readme '{path}' --write", message)
-                        self.assertIn("regenerates the block", message)
-                    else:
-                        self.assertNotIn("sync profile", message)
-                        self.assertNotIn("/pulls?", message)
                 path.write_text("\n".join(r["url"] for r in rows))
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as complete_errors:
                     code = cli.main(["sync", "mark", destination, "--file", str(path)])
@@ -280,7 +263,7 @@ class Receipts(Workspace):
         (folder / "second.txt").write_bytes(b"\xff")
         before = self.ledger_path.read_bytes()
         with self.assertRaises(SystemExit):
-            self.cli("mark", "teach", "--file", str(folder))
+            self.cli("mark", "notebook", "--file", str(folder))
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
 
@@ -350,286 +333,90 @@ class Mentions(Workspace):
                     self.assertFalse(sync.complete(ledger.find(ledger.load(), target["url"])))
                     self.assertEqual(sync.status()[destination], [target["url"]])
 
-    def test_aggregate_receipts_are_profile_only_and_use_all_merged_rows(self):
-        rows = [row(7, "facebook/lexical", records={"profile": RECEIPT}), row(8, "META/LEXICAL"),
-                row(9, "meta/lexical", status="submitted")]
-        self.save(rows)
-        path = self.root / "profile.md"
-        path.write_text(profile_readme.render(rows, groups()))
-        expected = hashlib.sha256(path.read_bytes()).hexdigest()
-        for destination in ("teach", "notebook"):
-            result = json.loads(self.cli("mark", destination, "--file", str(path), expected_code=1))
-            self.assertEqual(result["marked"], [])
-            self.assertEqual(result["missing"], [r["url"] for r in rows[:2]])
-        result = json.loads(self.cli("mark", "profile", "--file", str(path)))
-        self.assertEqual(result["missing"], [])
-        self.assertEqual([r["url"] for r in result["marked"]], [rows[1]["url"]])
-        self.assertEqual(result["marked"][0]["sha256"], expected)
-        self.assertEqual(ledger.load()[0]["records"]["profile"], RECEIPT)
-        self.assertNotIn("records", ledger.load()[2])
-        with self.assertRaisesRegex(SystemExit, "does not mention"):
-            self.cli("mark", "profile", rows[2]["url"], "--file", str(path))
-
-    def test_stale_aggregate_count_overrides_individual_profile_mentions(self):
-        rows = [row(7), row(8), row(9, "beta/kit")]
-        self.save(rows)
-        text = profile_readme.render(rows, groups())
-        path = self.root / "profile.md"
-        for count in (1, 3, 20):
-            with self.subTest(count=count):
-                self.save(rows)
-                path.write_text(text.replace(" (2)", f" ({count})") + "\nalpha/core #7, #8\n")
-                before = self.ledger_path.read_bytes()
-                with self.assertRaisesRegex(SystemExit, "does not mention"):
-                    self.cli("mark", "profile", rows[0]["url"], "--file", str(path))
-                self.assertEqual(self.ledger_path.read_bytes(), before)
-                result = json.loads(self.cli("mark", "profile", "--file", str(path), expected_code=1))
-                self.assertEqual(result["missing"], [r["url"] for r in rows[:2]])
-                self.assertEqual([r["url"] for r in result["marked"]], [rows[2]["url"]])
-
-    def test_aggregate_link_requires_the_generator_query_and_adjacent_count(self):
-        rows = [row(7), row(8)]
-        text = profile_readme.render(rows, groups())
-        path = self.root / "profile.md"
-        for invalid in (text.replace("fixture-owner", "other-owner"), text.replace("is%3Amerged", "is%3Aopen"),
-                        text.replace(" (2)", "\n(2)"), text.replace(" (2)", " total (2)"),
-                        text.replace("alpha/core", "xalpha/core"), text.replace("[Alpha]", "Alpha]")):
-            with self.subTest(text=invalid):
-                self.save(rows)
-                path.write_text(invalid)
-                result = json.loads(self.cli("mark", "profile", "--file", str(path), expected_code=1))
-                self.assertEqual(result["marked"], [])
-                self.assertEqual(result["missing"], [r["url"] for r in rows])
-
 
 class Profile(Workspace):
-    def test_ordinals_include_teens(self):
-        self.assertEqual([profile_readme.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21)],
-                         ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st'])
+    def test_table_links_each_project_and_its_merged_pull_requests_with_the_latest_rank(self):
+        rows = [row(n, repo) for repo, count in (("alpha/core", 3), ("beta/kit", 2), ("meta/lexical", 2), ("gamma/lib", 1)) for n in range(1, count + 1)]
+        rows += [row(9, "alpha/core", "closed"), row(1, "fixture-owner/tool"), *(row(n, "fixture-owner/other") for n in range(1, 9))]
+        history = self.ledger_path.with_name("influence.jsonl")
+        latest = {"at": "2026-11-20T12:00:00Z", "repos": [{"repo": "alpha/core", "rank": 7, "contributors_seen": 344},
+                                                          {"repo": "facebook/lexical", "rank": 28, "contributors_seen": 428},
+                                                          {"repo": "beta/kit", "rank": None, "contributors_seen": 12}]}
+        history.write_text(json.dumps({"at": "2026-11-19", "repos": []}) + "\n" + json.dumps(latest) + "\n\n")
+        write_json(self.highlights, {"top": 3, "labels": {"alpha/core": "Alpha", "meta/lexical": "Lexical"}})
+        text = profile_readme.top_projects(rows, "fixture-owner")
+        self.assertEqual(text.splitlines()[:7], [
+            "### Top 3 projects I contribute to", "",
+            "| Project | Pull requests | Contributor rank |", "| --- | --- | --- |",
+            "| [**Alpha**](https://github.com/alpha/core) | [3 merged](https://github.com/alpha/core/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) | 7th of 344 |",
+            "| [**kit**](https://github.com/beta/kit) | [2 merged](https://github.com/beta/kit/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) |  |",
+            "| [**Lexical**](https://github.com/meta/lexical) | [2 merged](https://github.com/meta/lexical/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) | 28th of 428 |"])
+        self.assertIn("contributor list, 2026-11-20.", text)
+        self.assertIn("(https://github.com/search?type=pullrequests&q=author%3Afixture-owner+is%3Apr+is%3Amerged)", text)
 
-    def test_header_reads_latest_rank_snapshot_and_orders_counts_then_labels(self):
-        self.group_file()
-        rows = [row(n, repo) for repo, count in (('alpha/core', 6), ('beta/kit', 5), ('meta/lexical', 5)) for n in range(1, count + 1)]
-        history = self.ledger_path.with_name('influence.jsonl')
-        latest = {'at': '2026-11-20T12:00:00Z', 'repos': [
-            {'repo': 'alpha/core', 'rank': 7, 'contributors_seen': 344},
-            {'repo': 'beta/kit', 'rank': 28, 'contributors_seen': 428}]}
-        history.write_text(json.dumps({'at': '2026-11-19', 'repos': []}) + '\n' + json.dumps(latest) + '\n\n')
-        settings = {'active_contributor': {'minimum_merged': 5, 'limit': 2}, 'selected': []}
-        write_json(self.highlights, settings)
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn(f"[Alpha]({profile_readme.merged_url('alpha/core', 'fixture-owner')}) (6 merged, 7th of 344 contributors)", text)
-        self.assertIn(f"[Beta]({profile_readme.merged_url('beta/kit', 'fixture-owner')}) (5, 28th of 428)", text)
-        self.assertNotIn('[Lexical]', text)
-        self.assertIn("Ranks are by commits in GitHub's contributor list on 2026-11-20.", text)
-        self.assertNotIn('2026-11-19', text)
-        self.assertNotIn('Selected pull requests', text)
+    def test_table_without_a_usable_rank_has_two_columns(self):
+        rows = [row(1), row(2, "facebook/lexical"), row(2, "meta/lexical")]
+        for reading in (None, {"at": "0001-01-01T00:00:00+14:00", "repos": [{"repo": "alpha/core", "rank": 1, "contributors_seen": 2}]}, {"at": "bad", "repos": [{"repo": "alpha/core", "rank": 1, "contributors_seen": 2}]},
+                        {"at": "2026-11-20", "repos": [{"repo": "alpha/core", "rank": 9, "contributors_seen": 2}]}):
+            with self.subTest(reading=reading):
+                if reading:
+                    self.ledger_path.with_name("influence.jsonl").write_text(json.dumps(reading))
+                text = profile_readme.top_projects(rows, "fixture-owner")
+                self.assertIn("| Project | Pull requests |\n| --- | --- |\n| [**core**]", text)
+                self.assertIn("### Top 2 projects", text)
+                self.assertEqual(text.count("1 merged"), 2)
+                self.assertNotIn("ank", text)
+        self.assertEqual(profile_readme.top_projects([row(1, status="closed")], "fixture-owner"), "")
 
-    def test_active_label_overrides_groups_without_changing_merged_block(self):
-        self.group_file()
-        rows = [row(n) for n in range(1, 6)]
-        write_json(self.highlights, {'active_contributor': {'minimum_merged': 5, 'limit': 6,
-                   'labels': {'alpha/core': 'Core project'}}, 'selected': []})
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn('**Active contributor to** [Core project]', text)
-        self.assertIn('- [Alpha]', profile_readme.render(rows))
-        for labels in ([], {'Alpha/Core': 'Core'}, {'alpha/core': ''}, {'alpha/core': 5}):
-            write_json(self.highlights, {'active_contributor': {'minimum_merged': 5, 'limit': 6, 'labels': labels}, 'selected': []})
-            with self.subTest(labels=labels), self.assertRaisesRegex(ValueError, 'labels must map'):
-                profile_readme.load_highlights()
-
-    def test_header_missing_rank_and_missing_influence_file_show_counts_only(self):
-        self.group_file()
-        rows = [row(n) for n in range(1, 6)] + [row(n, 'beta/kit') for n in range(1, 6)]
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn(') (5 merged) · [Beta]', text)
-        self.assertNotIn('Ranks are', text)
-        self.ledger_path.with_name('influence.jsonl').write_text(json.dumps({'at': '2026-11-20', 'repos': [
-            {'repo': 'alpha/core', 'rank': 2, 'contributors_seen': 20}, {'repo': 'beta/kit', 'rank': None, 'contributors_seen': 40}]}) + '\n')
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn('(5 merged, 2nd of 20 contributors)', text)
-        self.assertIn(') (5). Ranks are', text)
-        self.assertNotIn('None', text)
-
-    def test_header_omits_unqualified_projects_and_uses_fallback_labels(self):
-        self.group_file({'groups': []})
-        self.assertNotIn('Active contributor to', profile_readme.portfolio([row()], 'fixture-owner'))
-        text = profile_readme.portfolio([row(n) for n in range(1, 6)], 'fixture-owner')
-        self.assertIn('**Active contributor to** [core]', text)
-
-    def test_highlights_keep_file_order_and_require_merged_upstream_rows(self):
-        entries = [{'repo': 'beta/kit', 'number': 21, 'text': 'Decode inputs'},
-                   {'repo': 'alpha/core', 'number': 7, 'text': 'Keep results'}]
-        write_json(self.highlights, {'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': entries})
-        rows = [row(7), row(21, 'beta/kit')]
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn('- [kit#21](https://github.com/beta/kit/pull/21): Decode inputs\n- [core#7]', text)
-        for status in ('closed', 'submitted'):
-            with self.subTest(status=status), self.assertRaisesRegex(ValueError, r'beta/kit#21.*not a merged upstream'):
-                profile_readme.portfolio([row(7), row(21, 'beta/kit', status)], 'fixture-owner')
-        with self.assertRaisesRegex(ValueError, r'beta/kit#21'):
-            profile_readme.portfolio(rows, 'beta')
-
-    def test_highlights_file_reports_missing_and_invalid_entries(self):
+    def test_settings_and_influence_files_report_what_is_wrong(self):
+        for bad in ([], {}, {"top": 0}, {"top": True}, {"top": 5, "labels": []}, {"top": 5, "labels": {"Alpha/Core": "Core"}},
+                    {"top": 5, "labels": {"alpha/core": ""}}, {"top": 5, "labels": {"alpha/core": 5}}, {"top": 5, "labels": {"alpha/core": "A | B"}},
+                    {"top": 5, "labels": {"alpha/core": "A\nB"}}):
+            write_json(self.highlights, bad)
+            with self.subTest(settings=bad), self.assertRaisesRegex(ValueError, "profile-highlights.json"):
+                profile_readme.load_settings()
         self.highlights.unlink()
-        with self.assertRaisesRegex(ValueError, 'restore a valid highlights file'):
-            profile_readme.load_highlights()
-        for entry in ({'repo': 'bad', 'number': 1, 'text': 'Fix'}, {'repo': 'alpha/core', 'number': True, 'text': 'Fix'}):
-            write_json(self.highlights, {'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': [entry]})
-            with self.assertRaisesRegex(ValueError, 'entry'):
-                profile_readme.load_highlights()
+        with self.assertRaisesRegex(ValueError, "cannot read lines/oss/profile-highlights.json"):
+            profile_readme.load_settings()
+        self.ledger_path.with_name("influence.jsonl").write_text("[]")
+        with self.assertRaisesRegex(ValueError, "repos list"):
+            profile_readme.load_influence()
 
-    def test_header_dates_ignore_owned_rows_and_omit_missing_dates(self):
-        rows = [row(1, submitted_at='2026-11-02T00:00:00Z'), row(2, submitted_at='2026-11-01T23:00:00Z'),
-                row(1, 'fixture-owner/own', submitted_at='2020-01-01T00:00:00Z')]
-        text = profile_readme.portfolio(rows, 'fixture-owner')
-        self.assertIn('Since 2026-11-01 this account', text)
-        self.assertIn('opened     2  since 2026-11-01', text)
-        self.assertIn('merged     2  in 1 projects', text)
-        text = profile_readme.portfolio([row(submitted_at=None)], 'fixture-owner')
-        self.assertIn('**All in on AI.** This account', text)
-        self.assertNotIn('Since ', text)
-
-    def test_details_wrapper_and_hand_text_survive_two_identical_renders(self):
-        self.group_file()
-        rows = [row()]
-        original = ('# Profile\n\n<details>\n<summary>Merged contributions by project</summary>\n\n'
-                    + profile_readme.START + '\n' + profile_readme.END + '\n\n</details>\n\nWriting stays.\n')
-        rendered = profile_readme.render_readme(original, rows)
-        self.assertEqual(profile_readme.render_readme(rendered, rows), rendered)
-        manual = rendered.split(profile_readme.PORTFOLIO_END, 1)[1]
-        self.assertLess(manual.index('<details>'), manual.index(profile_readme.START))
-        self.assertLess(manual.index(profile_readme.END), manual.index('</details>'))
-        self.assertTrue(rendered.endswith('\n\n</details>\n\nWriting stays.\n'))
-
-    def test_existing_portfolio_keeps_all_outside_marker_bytes(self):
-        self.group_file()
-        before = '# Personal heading\n\n  Keep this whitespace.\n\n'
-        between = '\n\nPersonal introduction.\n\n'
-        after = '\n\nWriting stays.\n'
-        original = (before + profile_readme.PORTFOLIO_START + '\nOld header\n' + profile_readme.PORTFOLIO_END
-                    + between + profile_readme.START + '\nOld list\n' + profile_readme.END + after)
-        rendered = profile_readme.render_readme(original, [row()])
-        self.assertEqual(rendered.split(profile_readme.PORTFOLIO_START)[0], before)
-        self.assertEqual(rendered.split(profile_readme.PORTFOLIO_END)[1].split(profile_readme.START)[0], between)
-        self.assertEqual(rendered.split(profile_readme.END)[1], after)
-        self.assertEqual(profile_readme.render_readme(rendered, [row()]), rendered)
-
-    def test_status_card_is_delegated_to_the_public_projection(self):
-        rows = [row()]
-        data = {'activity': {'days': []}}
-        card = 'software-factory\nsnapshot fixture\n'
-        with patch.object(profile_readme, 'portfolio_data', return_value=data) as projection, \
-                patch.object(profile_readme.metrics_site, 'status_card', return_value=card) as render_card:
-            text = profile_readme.portfolio(rows, 'fixture-owner')
-        projection.assert_called_once_with(rows, 'fixture-owner', generated_at=None)
-        render_card.assert_called_once_with(data)
-        self.assertIn('```text\n' + card + '```', text)
-
-    def test_activity_alt_uses_event_totals_and_retained_dates(self):
-        data = {'activity': {'days': [
-            {'date': '2026-11-19', 'opened': 1, 'merged': 2, 'closed_unmerged': 0},
-            {'date': '2026-11-20', 'opened': 0, 'merged': 1, 'closed_unmerged': 1}]}}
-        self.assertEqual(profile_readme.activity_alt(data),
-                         'Daily activity from 2026-11-19 to 2026-11-20, Asia/Singapore dates: '
-                         '1 pull requests opened, 3 merged and 1 closed without merge. Each event is dated by when it happened.')
-        self.assertEqual(profile_readme.activity_alt({}), 'Daily activity: no dated events in this snapshot.')
-
-    def test_profile_projection_matches_public_metrics_with_saved_history(self):
-        from factory.core import metrics
-
-        rows = [row(1), row(1), row(2, status='closed')]
-        history = {'schema': 1, 'prs': {}}
-        outcomes = {'schema': 2, 'closures': {}, 'maintainer_edits': {}, 'replacements': []}
-        write_json(self.ledger_path.with_name('pr-history.json'), history)
-        write_json(self.ledger_path.with_name('pr-outcomes.json'), outcomes)
-        expected = metrics.compute({'prs': rows, 'pr_history': history, 'outcomes': outcomes}, CONFIG, AT)
-        actual = profile_readme.portfolio_data(rows, CONFIG['github_user'], generated_at=AT)
-        self.assertEqual(actual, expected)
-        self.assertEqual(actual['metrics']['prs_opened']['value'], 2)
-
-    def test_rendered_block_is_byte_identical_for_single_and_joined_aggregate_links(self):
-        data = {"groups": [{"title": "Merged upstream", "repos": [
-            {"repo": "alpha/core", "label": "Core", "blurb": "Shared fix"},
-            {"repo": "beta/kit", "label": "Kit", "blurb": "", "join_previous": True},
-            {"repo": "meta/lexical", "label": "Lexical", "blurb": "Round-trip links"}]}]}
-        rows = [row(7), row(8), row(9, "beta/kit"), row(10, "beta/kit"), row(11, "facebook/lexical")]
-        expected = ("**Merged upstream**\n\n"
-                    "- [Core](https://github.com/alpha/core/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) (2)"
-                    " and [Kit](https://github.com/beta/kit/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) (2): Shared fix\n"
-                    "- [Lexical](https://github.com/meta/lexical/pull/11): Round-trip links\n")
-        self.assertEqual(profile_readme.render(rows, data).encode("utf-8"), expected.encode("utf-8"))
-
-    def test_render_count_canonical_singleton_and_missing_repo(self):
-        rows = [row(), row(2), row(3, status="closed"), row(21, "beta/kit"), row(7, "facebook/lexical")]
-        self.save(rows)
-        self.group_file()
-        text = profile_readme.render()
-        self.assertIn("[Alpha](https://github.com/alpha/core/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) (2): keep results", text)
-        self.assertIn("[Beta](https://github.com/beta/kit/pull/21): decode documents", text)
-        self.assertIn("[Lexical](https://github.com/meta/lexical/pull/7): round-trip links", text)
-        with self.assertRaisesRegex(ValueError, "missing/repo"):
-            profile_readme.render(rows + [row(1, "missing/repo")])
-
-    def test_snapshot_uses_fixture_blurbs_for_single_and_joined_repos(self):
-        data = {"groups": [{"title": "Merged upstream", "repos": [
-            {"repo": "sveltejs/kit", "label": "SvelteKit", "blurb": "Read UTF-8 assets"},
-            {"repo": "meta/lexical", "label": "Lexical", "blurb": "Round-trip links"},
-            {"repo": "react-hook-form/react-hook-form", "label": "React Hook Form", "blurb": "Keep field errors"},
-            {"repo": "react-hook-form/resolvers", "label": "resolvers", "blurb": "", "join_previous": True}]}]}
-        rows = [row(17590, "sveltejs/kit"), row(9464, "facebook/lexical")]
-        rows += [row(n, "react-hook-form/react-hook-form") for n in range(4)]
-        rows += [row(n, "react-hook-form/resolvers") for n in range(6)]
-        text = profile_readme.render(rows, data, user="fixture-owner")
-        self.assertEqual(text.splitlines(), [
-            "**Merged upstream**", "",
-            "- [SvelteKit](https://github.com/sveltejs/kit/pull/17590): Read UTF-8 assets",
-            "- [Lexical](https://github.com/meta/lexical/pull/9464): Round-trip links",
-            "- [React Hook Form](https://github.com/react-hook-form/react-hook-form/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) (4) and [resolvers](https://github.com/react-hook-form/resolvers/pulls?q=is%3Apr+author%3Afixture-owner+is%3Amerged) (6): Keep field errors",
-        ])
-
-    def test_joined_entry_does_not_attach_to_an_unrelated_rendered_repo(self):
-        data = {"groups": [{"title": "Merged", "repos": [
-            {"repo": "other/tool", "blurb": "Other fix"},
-            {"repo": "alpha/core", "blurb": "Shared fix"},
-            {"repo": "beta/kit", "join_previous": True, "blurb": ""}]}]}
-        text = profile_readme.render([row(1, "other/tool"), row(2, "beta/kit")], data)
-        self.assertNotIn(" and ", text)
-        self.assertIn("- [kit](https://github.com/beta/kit/pull/2): Shared fix", text)
-
-    def test_group_file_reports_missing_or_invalid_data(self):
-        with self.assertRaisesRegex(ValueError, "restore a valid groups file"):
-            profile_readme.load_groups()
-        self.group_file({"groups": [{"title": "Merged", "repos": [{"repo": "broken", "blurb": "fix"}]}]})
-        with self.assertRaisesRegex(ValueError, "owner/repo"):
-            profile_readme.load_groups()
-
-    def test_profile_diffs_then_writes_only_the_generated_block(self):
-        self.group_file()
+    def test_profile_diffs_then_writes_only_between_the_markers(self):
         self.save([row()])
         path = self.root / "profile.md"
-        before = "# Profile\n\n**Building**\n\nManual \\ text.\n\n"
-        after = "- Earlier: older work\n\n**Writing**: blog\n"
-        original = before + "**Merged upstream**\n\n- stale\n" + after
-        path.write_text(original)
+        path.write_text(PAGE)
         diff = self.cli("profile", "--readme", str(path))
-        self.assertIn("- stale", diff)
-        self.assertIn("factory:merged:start", diff)
-        self.assertEqual(path.read_text(), original)
+        self.assertIn("-Old list", diff)
+        self.assertIn("+### Top 1 projects", diff)
+        self.assertEqual(path.read_text(), PAGE)
         self.cli("profile", "--readme", str(path), "--write")
         updated = path.read_text()
-        self.assertTrue(updated.startswith(profile_readme.PORTFOLIO_START))
-        self.assertIn(before, updated)
-        self.assertTrue(updated.endswith(after))
+        for start, end in ((profile_readme.PORTFOLIO_START, profile_readme.PORTFOLIO_END), (profile_readme.START, profile_readme.END)):
+            self.assertEqual(updated.split(start)[0].split(">")[-1], PAGE.split(start)[0].split(">")[-1])
+            self.assertEqual(updated.split(end)[1].split("<")[0], PAGE.split(end)[1].split("<")[0])
         self.assertTrue(profile_readme.check(updated, "fixture-owner")["ok"])
         self.assertEqual(self.cli("profile", "--readme", str(path)), "")
         self.assertNotIn("records", ledger.load()[0])
 
+    def test_missing_or_invalid_markers_are_refused(self):
+        self.save([row()])
+        path = self.root / "profile.md"
+        for text, why in (("# Profile\n", "add <!-- factory:portfolio:start -->"), (PAGE.replace(profile_readme.END, ""), "one ordered pair"),
+                          (PAGE.replace(profile_readme.START, profile_readme.START * 2), "one ordered pair")):
+            path.write_text(text)
+            with self.subTest(text=text), self.assertRaisesRegex(SystemExit, why):
+                self.cli("profile", "--readme", str(path), "--write")
+            self.assertEqual(path.read_text(), text)
+
+    def test_ordinals_include_teens(self):
+        self.assertEqual([profile_readme.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21)],
+                         ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st'])
+
     def test_profile_restores_missing_default_checkout_for_diff_and_write(self):
-        self.group_file()
         self.save([row()])
         repo = f"{CONFIG['github_user']}/{CONFIG['github_user']}"
-        original = "# Profile\n\nManual prose.\n"
+        original = PAGE
         for explicit in (False, True):
             for write in (False, True):
                 with self.subTest(explicit=explicit, write=write):
@@ -646,10 +433,9 @@ class Profile(Workspace):
                         args.append("--write")
                     with patch.object(clones, "ensure_repo", side_effect=restore) as ensure:
                         output = self.cli("profile", *args)
-                        self.assertIn(str(path) if write else "factory:merged:start", output)
+                        self.assertIn(str(path) if write else "+### Top 1 projects", output)
                         if write:
-                            self.assertTrue(path.read_text().startswith(profile_readme.PORTFOLIO_START))
-                            self.assertIn(original, path.read_text())
+                            self.assertIn("Personal introduction.", path.read_text())
                             self.assertTrue(profile_readme.check(path.read_text(), CONFIG["github_user"])["ok"])
                         else:
                             self.assertEqual(path.read_text(), original)
@@ -680,21 +466,6 @@ class Profile(Workspace):
         self.assertIn("origin unavailable", errors.getvalue())
         self.assertEqual(out.getvalue(), "")
         self.assertFalse(util.clone_dir(f"{CONFIG['github_user']}/{CONFIG['github_user']}").exists())
-
-    def test_profile_outside_block_must_still_be_covered(self):
-        self.group_file({"groups": [{"title": "Merged", "repos": [{"repo": "alpha/core", "blurb": "", "outside_block": True}]}]})
-        self.save([row()])
-        path = self.root / "profile.md"
-        path.write_text("# Profile\n")
-        with self.assertRaisesRegex(SystemExit, "missing_repos"):
-            self.cli("profile", "--readme", str(path), "--write")
-        self.assertEqual(path.read_text(), "# Profile\n")
-
-    def test_invalid_markers_are_refused(self):
-        for text in (profile_readme.START, profile_readme.END + profile_readme.START,
-                     profile_readme.START * 2 + profile_readme.END):
-            with self.assertRaisesRegex(ValueError, "one ordered pair"):
-                profile_readme.with_markers(text)
 
 
 class Interview(Workspace):
@@ -810,47 +581,19 @@ class Notebook(Workspace):
 class Audit(Workspace):
     def test_audit_checks_only_unverified_and_skips_unsupplied_destinations(self):
         rows = [row(7, "facebook/lexical", recorded_at="old"), row(8, recorded_at="old"),
-                row(9), row(10, records={"profile": {"deferred": "later"}})]
+                row(9), row(10, records={"teach": {"deferred": "later"}})]
         self.save(rows)
         path = self.root / "profile.md"
         content = "https://github.com/meta/lexical/pull/7\nalpha/core #9\nalpha/core #10\n"
         path.write_text(content)
-        result = json.loads(self.cli("audit", "--readme", str(path)))
-        self.assertEqual(result["skipped"], ["teach", "notebook"])
+        result = json.loads(self.cli("audit", "--interview-dir", str(path)))
+        self.assertEqual(result["skipped"], ["notebook"])
         self.assertEqual(len(result["changed"]), 1)
         marked = ledger.find(ledger.load(), rows[0]["url"])
-        self.assertEqual(marked["records"]["profile"]["ref"], "audit")
-        self.assertEqual(marked["records"]["profile"]["sha256"], hashlib.sha256(content.encode()).hexdigest())
-        self.assertEqual(sync.status()["profile"][-1], rows[1]["url"])
-        self.assertEqual(json.loads(self.cli("audit", "--readme", str(path)))["changed"], [])
-
-    def test_profile_audit_uses_the_same_aggregate_receipt_rule(self):
-        rows = [row(7, recorded_at="old"), row(8, recorded_at="old")]
-        self.save(rows)
-        path = self.root / "profile.md"
-        path.write_text(profile_readme.render(rows, groups()))
-        result = json.loads(self.cli("audit", "--readme", str(path)))
-        self.assertEqual(result["missing"], [])
-        self.assertEqual([r["url"] for r in result["changed"]], [r["url"] for r in rows])
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        for saved in ledger.load():
-            self.assertEqual(saved["records"]["profile"]["sha256"], digest)
-            self.assertTrue(sync.real_receipt(saved["records"]["profile"]))
-            self.assertTrue(sync.unverified(saved["records"]["teach"]))
-
-    def test_profile_audit_deduplicates_alias_pr_numbers_without_losing_rows(self):
-        rows = [row(7, "facebook/lexical", recorded_at="old"), row(8, "meta/lexical", recorded_at="old"),
-                row(7, "meta/lexical", recorded_at="old")]
-        self.save(rows)
-        path = self.root / "profile.md"
-        path.write_text(profile_readme.render(rows, groups()))
-        result = json.loads(self.cli("audit", "--readme", str(path)))
-        self.assertEqual(result["missing"], [])
-        self.assertEqual({r["url"] for r in result["changed"]}, {r["url"] for r in rows})
-        for saved in ledger.load():
-            self.assertEqual(saved["records"]["profile"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
-            self.assertTrue(sync.real_receipt(saved["records"]["profile"]))
-            self.assertTrue(sync.unverified(saved["records"]["teach"]))
+        self.assertEqual(marked["records"]["teach"]["ref"], "audit")
+        self.assertEqual(marked["records"]["teach"]["sha256"], hashlib.sha256(content.encode()).hexdigest())
+        self.assertEqual(sync.status()["teach"][-1], rows[1]["url"])
+        self.assertEqual(json.loads(self.cli("audit", "--interview-dir", str(path)))["changed"], [])
 
     def test_audit_reports_missing_receipts_without_clearing_by_default(self):
         current = row(recorded_at="old", notes="keep")
@@ -858,8 +601,8 @@ class Audit(Workspace):
         path = self.root / "profile.md"
         path.write_text("No PR recorded here")
         before = self.ledger_path.read_bytes()
-        result = json.loads(self.cli("audit", "--readme", str(path)))
-        self.assertEqual(result["missing"], [{"destination": "profile", "url": current["url"]}])
+        result = json.loads(self.cli("audit", "--interview-dir", str(path)))
+        self.assertEqual(result["missing"], [{"destination": "teach", "url": current["url"]}])
         self.assertEqual(result["cleared"], [])
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
@@ -868,33 +611,33 @@ class Audit(Workspace):
         self.save([current])
         path = self.root / "profile.md"
         path.write_text("No PR recorded here")
-        result = json.loads(self.cli("audit", "--readme", str(path), "--clear-missing"))
-        self.assertEqual(result["cleared"], [{"destination": "profile", "url": current["url"]}])
+        result = json.loads(self.cli("audit", "--interview-dir", str(path), "--clear-missing"))
+        self.assertEqual(result["cleared"], [{"destination": "teach", "url": current["url"]}])
         saved = ledger.load()[0]
-        self.assertEqual(saved["records"], {d: {"at": "old", "unverified": True} for d in ("teach", "notebook")})
+        self.assertEqual(saved["records"], {d: {"at": "old", "unverified": True} for d in ("notebook", "notebook")})
         self.assertEqual(saved["notes"], "keep")
         self.assertEqual(saved["adopted_in"], "upstream")
         self.assertEqual(saved["recorded_at"], "old")
-        self.assertIn(current["url"], sync.status()["profile"])
+        self.assertIn(current["url"], sync.status()["teach"])
         before = self.ledger_path.read_bytes()
-        second = json.loads(self.cli("audit", "--readme", str(path), "--clear-missing"))
+        second = json.loads(self.cli("audit", "--interview-dir", str(path), "--clear-missing"))
         self.assertEqual(second["cleared"], [])
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
     def test_clear_missing_preserves_real_deferred_and_present_records(self):
-        rows = [row(1, recorded_at="old"), row(2, records={"profile": RECEIPT}),
-                row(3, records={"profile": {"deferred": "later"}}),
-                row(4, records={"profile": {"unverified": True, "at": "old"}, "teach": RECEIPT})]
+        rows = [row(1, recorded_at="old"), row(2, records={"teach": RECEIPT}),
+                row(3, records={"teach": {"deferred": "later"}}),
+                row(4, records={"teach": {"unverified": True, "at": "old"}, "notebook": RECEIPT})]
         self.save(rows)
         profile = self.root / "profile.md"
         profile.write_text("alpha/core #1")
-        result = json.loads(self.cli("audit", "--readme", str(profile), "--clear-missing"))
-        self.assertEqual(result["changed"], [{"destination": "profile", "url": rows[0]["url"], "ref": "audit"}])
-        self.assertEqual(result["cleared"], [{"destination": "profile", "url": rows[3]["url"]}])
+        result = json.loads(self.cli("audit", "--interview-dir", str(profile), "--clear-missing"))
+        self.assertEqual(result["changed"], [{"destination": "teach", "url": rows[0]["url"], "ref": "audit"}])
+        self.assertEqual(result["cleared"], [{"destination": "teach", "url": rows[3]["url"]}])
         saved = ledger.load()
-        self.assertTrue(sync.real_receipt(saved[0]["records"]["profile"]))
+        self.assertTrue(sync.real_receipt(saved[0]["records"]["teach"]))
         self.assertEqual(saved[1:3], rows[1:3])
-        self.assertEqual(saved[3]["records"], {"teach": RECEIPT})
+        self.assertEqual(saved[3]["records"], {"notebook": RECEIPT})
 
     def test_clear_missing_for_all_destinations_does_not_revive_legacy_receipts(self):
         self.save([row(recorded_at="old")])
@@ -902,9 +645,9 @@ class Audit(Workspace):
         profile.write_text("No PR here")
         teaching = self.root / "teaching"
         teaching.mkdir()
-        result = json.loads(self.cli("audit", "--clear-missing", "--readme", str(profile),
+        result = json.loads(self.cli("audit", "--clear-missing", "--interview-dir", str(profile),
                                      "--interview-dir", str(teaching), "--notebook-file", str(profile)))
-        self.assertEqual(len(result["cleared"]), 3)
+        self.assertEqual(len(result["cleared"]), 2)
         self.assertEqual(ledger.load()[0]["records"], {})
         self.assertEqual(sync.records(ledger.load()[0]), {})
         self.assertEqual(json.loads(self.cli("audit", "--clear-missing"))["skipped"], list(sync.DESTINATIONS))
@@ -917,7 +660,7 @@ class Audit(Workspace):
         notebook.write_bytes(b"\xff")
         before = self.ledger_path.read_bytes()
         with self.assertRaises(SystemExit):
-            self.cli("audit", "--clear-missing", "--readme", str(profile), "--notebook-file", str(notebook))
+            self.cli("audit", "--clear-missing", "--interview-dir", str(profile), "--notebook-file", str(notebook))
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
     def test_clear_missing_rereads_under_the_receipt_lock(self):
@@ -930,16 +673,16 @@ class Audit(Workspace):
         audit_receipt = sync.audit_receipt
 
         def concurrent_mark(dest, url, digest):
-            sync.mark("profile", url, file=destination, ref="new-revision")
-            sync.mark("teach", url, file=destination, ref="other-destination")
+            sync.mark("teach", url, file=destination, ref="new-revision")
+            sync.mark("notebook", url, file=destination, ref="other-destination")
             return audit_receipt(dest, url, digest)
 
         with patch.object(sync, "audit_receipt", side_effect=concurrent_mark):
-            result = sync.audit(readme=profile, clear_missing=True)
+            result = sync.audit(interview_dir=profile, clear_missing=True)
         self.assertEqual(result["cleared"], [])
         saved = ledger.load()[0]["records"]
-        self.assertEqual(saved["profile"]["ref"], "new-revision")
-        self.assertEqual(saved["teach"]["ref"], "other-destination")
+        self.assertEqual(saved["teach"]["ref"], "new-revision")
+        self.assertEqual(saved["notebook"]["ref"], "other-destination")
 
     def test_audit_matches_repo_number_pairs_without_substring_collisions(self):
         r = row(7)

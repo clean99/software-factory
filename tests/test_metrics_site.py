@@ -282,6 +282,38 @@ class PageIntegrityTests(unittest.TestCase):
             self.assertIn("2026-10-25 to 2026-11-21", label)
         self.assertEqual(data, before)
 
+    def test_profile_card_shows_the_snapshot_and_stays_inside_its_frame(self):
+        data = site.figure_data(projection())
+        merged, projects = data["merged_total"], data["merged_projects"]
+        for theme in ("light", "dark"):
+            for compact in (False, True):
+                with self.subTest(theme=theme, compact=compact):
+                    root = ET.fromstring(site.banner(data, theme, compact))
+                    width, height = float(root.attrib["width"]), float(root.attrib["height"])
+                    lines = ["".join(line.itertext()) for line in root.findall(".//{*}text")]
+                    self.assertIn(str(merged), lines)
+                    self.assertIn(f"in {projects} {'' if compact else 'open-source '}projects since {site.card_date(data['since'])}", lines)
+                    self.assertEqual(lines[-7:], ["scout", "select", "build", "verify", "gate", "ship", "merged"])
+                    shares = [value for value, _, _ in site.figure_rates(data)]
+                    for value, meaning in zip(shares, ("merge rate", "without rework")):
+                        self.assertTrue(value + meaning in lines or {value, meaning} <= set(lines), lines)
+                    for line in root.findall(".//{*}text"):
+                        self.assertTrue(0 < float(line.attrib["x"]) < width and 0 < float(line.attrib["y"]) < height)
+                    self.assertIn(f"{merged} pull requests merged in {projects} open-source projects", root.attrib["aria-label"])
+
+    def test_profile_card_says_what_was_not_measured_and_makes_room_for_longer_counts(self):
+        def caption(count):
+            data = {**site.figure_data(projection()), "merged_total": count}
+            root = ET.fromstring(site.banner(data, "light"))
+            line = next(line for line in root.findall(".//{*}text") if "".join(line.itertext()) == "pull requests merged")
+            return root.attrib["aria-label"], float(line.attrib["x"])
+
+        self.assertGreater(caption(1204)[1], caption(178)[1])
+        label, _ = caption(None)
+        self.assertIn("n/a pull requests merged", label)
+        self.assertIn("Counts not measured: merged total.", label)
+        self.assertEqual([site.card_date(value) for value in ("2026-10-04", "—")], ["Oct 4", "—"])
+
     def test_pages_are_stable_escape_projection_text_and_load_no_remote_resources(self):
         data = projection()
         hostile = '<script>"quoted" & \'single\'</script>'

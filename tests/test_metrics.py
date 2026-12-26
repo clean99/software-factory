@@ -1114,7 +1114,7 @@ class MetricsSiteTests(unittest.TestCase):
                 self.assertEqual(label, metrics_site.line_label(values))
                 self.assertIn('of 99 recorded candidates', label)
             if name.startswith('profile'):
-                self.assertIn('22 merged pull requests in 1 projects since 2025-12-01', label)
+                self.assertIn('22 pull requests merged in 1 open-source projects since 2025-12-01', label)
 
     def test_figures_escape_dates_in_text_and_accessible_names(self):
         data = self.report()

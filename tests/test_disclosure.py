@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 
 from support import setup_module
 from factory.core import slop
-from factory.oss import disclosure, policy, profile_readme
+from factory.oss import disclosure, policy
 from factory.util import CONFIG
 
 
@@ -429,40 +429,6 @@ class Body(unittest.TestCase):
         self.assertTrue(slop.prose_findings("pr.md", "A comprehensive, robust, seamless solution")[1])
         self.assertTrue(slop.prose_findings("commit abc", "Generated with AI")[0])
         self.assertTrue(slop.prose_findings("commit abc", "Co-authored-by: AI Copilot")[0])
-
-
-class Profile(unittest.TestCase):
-    def setUp(self):
-        mocker = patch.object(profile_readme, 'load_highlights', return_value={
-            'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': []})
-        mocker.start()
-        self.addCleanup(mocker.stop)
-        # The header reads pr-history.json and pr-outcomes.json beside the ledger; point it at an empty
-        # directory so the rows passed by each test are the only input, not the repository's saved history.
-        records = tempfile.TemporaryDirectory()
-        self.addCleanup(records.cleanup)
-        ledger = patch.dict(CONFIG, ledger_file=str(pathlib.Path(records.name) / "prs.json"))
-        ledger.start()
-        self.addCleanup(ledger.stop)
-
-    def test_header_uses_config_deduplicates_merges_and_preserves_groups(self):
-        rows = [{"repo": "upstream/parser", "number": 7, "status": "merged",
-                 "url": "https://github.com/upstream/parser/pull/7"}] * 2
-        rows += [{"repo": "owner/tool", "number": 1, "status": "merged", "url": "https://github.com/owner/tool/pull/1"},
-                 {"repo": "upstream/parser", "number": 8, "status": "submitted", "url": "https://github.com/upstream/parser/pull/8"}]
-        groups = {"groups": [{"title": "Parsers", "repos": [{"repo": "upstream/parser", "blurb": "Keep results"}]}]}
-        with patch.dict(CONFIG, public=PORTFOLIO):
-            body = profile_readme.render_readme("# Work\n\nHand-maintained projects.\n", rows, groups, "owner")
-            again = profile_readme.render_readme(body, rows, groups, "owner")
-        self.assertEqual(body, again)
-        self.assertTrue(body.startswith(profile_readme.PORTFOLIO_START))
-        self.assertIn("**All in on AI.** This account's upstream contributions are run by", body)
-        self.assertIn('opened     2  since n/a', body)
-        self.assertIn('merged     1  in 1 projects', body)
-        self.assertIn(PORTFOLIO["dashboard_url"], body)
-        self.assertIn("https://github.com/" + PORTFOLIO["repository"], body)
-        self.assertIn("**Parsers**", body)
-        self.assertIn("Hand-maintained projects.", body)
 
 
 if __name__ == "__main__":

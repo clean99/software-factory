@@ -449,15 +449,15 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
         <div class="head"><span class="no">06</span><h3>Deliver</h3><p class="who">CLI</p></div>
         <div class="belt" aria-hidden="true"><b class="node"><svg viewBox="0 0 20 20"><path d="M9 4H4.5a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1H15a1 1 0 0 0 1-1V11M12 3.5h4.5V8M16.5 3.5l-7 7"/></svg></b><i class="tok a"></i></div>
         <div class="exit"></div>
-        <p class="what">Opens the pull request, with a line saying it is automated.</p>
+        <p class="what">Opens the pull request, with an AI disclosure where the project asks for one.</p>
       </li>
       <li style="--i:6">
         <div class="head"><span class="no">07</span><h3>Outcome</h3><p class="who">maintainers and their CI</p></div>
         <div class="belt" aria-hidden="true"><b class="node"><svg viewBox="0 0 20 20"><circle cx="5.5" cy="4.5" r="1.8"/><circle cx="5.5" cy="15.5" r="1.8"/><circle cx="14.5" cy="10" r="1.8"/><path d="M5.5 6.3v7.4M5.5 6.3c0 3 3 3.7 7.2 3.7"/></svg></b><i class="tok a"></i></div>
         <div class="exit"><ul class="bins">
-          <li class="m"><b>169</b>merged</li>
-          <li class="o"><b>159</b>open</li>
-          <li class="x"><b>29</b>closed</li>
+          <li class="m"><b>179</b>merged</li>
+          <li class="o"><b>181</b>open</li>
+          <li class="x"><b>30</b>closed</li>
         </ul></div>
         <p class="what">They merge, close, ask for changes or stay silent. Each result becomes a ledger row.</p>
       </li>
@@ -465,18 +465,18 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
     <div class="line-foot">
       <ul class="funnel">
         <li><b>891</b>candidates recorded</li>
-        <li><b>490</b>stopped before a pull request</li>
+        <li><b>493</b>stopped before a pull request</li>
         <li><b>124</b>sent back by review at least once</li>
-        <li><b>357</b>pull requests opened</li>
+        <li><b>390</b>pull requests opened</li>
       </ul>
       <p class="note">Three stations can take a change off the line. The moving squares show the route, not live work.</p>
     </div>
     <dl class="plate">
       <div><dt>Designed and run by</dt><dd><a href="https://github.com/clean99">clean99</a><small>frontend and full-stack engineer working on AI agents</small></dd></div>
-      <div><dt>Since 2026-10-24</dt><dd>357 opened<small>pull requests in 117 projects</small></dd></div>
-      <div><dt>Merged</dt><dd>169<small>in 46 projects</small></dd></div>
-      <div><dt>Not merged</dt><dd>29 + 159<small>closed + still open</small></dd></div>
-      <div><dt>Snapshot</dt><dd><time datetime="2026-12-25">2026-12-25</time><small>Asia/Singapore date · generated page</small></dd></div>
+      <div><dt>Since 2026-10-24</dt><dd>390 opened<small>pull requests in 117 projects</small></dd></div>
+      <div><dt>Merged</dt><dd>179<small>in 47 projects</small></dd></div>
+      <div><dt>Not merged</dt><dd>30 + 181<small>closed + still open</small></dd></div>
+      <div><dt>Snapshot</dt><dd><time datetime="2026-12-26">2026-12-26</time><small>Asia/Singapore date · generated page</small></dd></div>
     </dl>
   </div>
 </section>
@@ -490,19 +490,19 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
   <ol class="parts">
     <li><span class="k" aria-hidden="true">A</span><h3>Picks work someone asked for</h3>
       <p>A candidate must name who hits the problem, with a source. The CLI reads the issue's live state, and an agent that did not propose the candidate decides whether to build it, propose it to the maintainers first, or drop it.</p>
-      <p class="proof"><b>490</b>of 891 recorded candidates stopped before a pull request.<br><a href="https://github.com/clean99/software-factory/blob/HEAD/lines/oss/roles/value-review.md">value-review role →</a></p></li>
+      <p class="proof"><b>493</b>of 891 recorded candidates stopped before a pull request.<br><a href="https://github.com/clean99/software-factory/blob/HEAD/lines/oss/roles/value-review.md">value-review role →</a></p></li>
     <li><span class="k" aria-hidden="true">B</span><h3>Proves the fix before review</h3>
       <p>The implementer shows its regression test failing on the old commit and passing on the new one. Proof commands run through the CLI, which signs a receipt: the command, its exit status, an output hash and the commits.</p>
-      <p class="proof"><b>33,375</b>signed receipts on record.<br><a href="https://github.com/clean99/software-factory#what-decides-whether-something-ships">how receipts work →</a></p></li>
+      <p class="proof"><b>33,388</b>signed receipts on record.<br><a href="https://github.com/clean99/software-factory#what-decides-whether-something-ships">how receipts work →</a></p></li>
     <li><span class="k" aria-hidden="true">C</span><h3>Reviews with a second agent</h3>
       <p>The reviewer did not write the change. It answers a fixed list of risk classes, the ways earlier changes failed, each with a receipt or the reason it does not apply. A second failed round ends in takeover or the shelf, not a third try.</p>
       <p class="proof"><b>124</b>candidates sent back at least once before anything shipped.<br><a href="https://github.com/clean99/software-factory/blob/HEAD/lines/oss/risk-classes.json">risk classes →</a></p></li>
     <li><span class="k" aria-hidden="true">D</span><h3>Lets code decide what ships</h3>
       <p>The next action is computed from files, receipts and saved GitHub state, so a session that loses its context cannot skip a step. The release gate refuses a push when any review or approval no longer matches the commit, and scans everything outbound.</p>
-      <p class="proof"><b>2,155</b>tests on the factory&#x27;s own code.<br><a href="https://github.com/clean99/software-factory/tree/HEAD/tests">tests →</a></p></li>
+      <p class="proof"><span class="none">Not recorded in this snapshot.</span><br><a href="https://github.com/clean99/software-factory/tree/HEAD/tests">tests →</a></p></li>
     <li><span class="k" aria-hidden="true">E</span><h3>Says what it is</h3>
-      <p>From 2026-11-20 each new pull request ends with a line saying this pipeline prepared it. Projects that ban or restrict AI contributions are not candidates, and a maintainer can take a project off the list with one issue.</p>
-      <p class="proof"><b>25</b>of the 129 descriptions written before that date disclosed AI use; 104 did not.<br><a href="https://github.com/clean99/software-factory#for-maintainers">for maintainers →</a></p></li>
+      <p>This site, the source and the profile say that a pipeline runs the account. A pull request says so where the project asks for a disclosure. Projects that ban or restrict AI contributions are not candidates, and a maintainer can take a project off the list with one issue.</p>
+      <p class="proof"><b>25</b>of the 129 descriptions written by 2026-11-20 disclosed AI use because the project asked; 104 did not.<br><a href="https://github.com/clean99/software-factory#for-maintainers">for maintainers →</a></p></li>
     <li><span class="k" aria-hidden="true">F</span><h3>Changes when it is wrong</h3>
       <p>Every closure and every rework gets one recorded reason, and most reasons name the station that should have caught it. The reason becomes a lesson routed to that role, a check in the gate, or a past case a model must read correctly before it is given a role.</p>
       <p class="proof"><b>10</b>recorded changes, each tied to the failure behind it.<br><a href="#changes">the log ↓</a></p></li>
@@ -516,31 +516,32 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
   <p class="sub">Two rates on one cohort: pull requests opened at least 14 days before the snapshot, by UTC date. Closed and unanswered ones stay in the first denominator.</p>
   <div class="nums">
     <div class="rates">
-      <div class="rate merged"><div class="v">55<sup>%</sup></div><h3>Merge rate</h3><p class="frac">136 of 248 pull requests opened on or before 2026-12-12</p><p class="by">Maintainers decide this. The factory moves it only through what it chooses to work on.</p></div>
-      <div class="rate"><div class="v">74<sup>%</sup></div><h3>Merged without rework</h3><p class="frac">100 of 136 merges with a complete history</p><p class="by">No change request, no fix pushed after opening, no repair by a maintainer. The factory&#x27;s build and review decide this, along with how strictly each project reviews.</p></div>
+      <div class="rate merged"><div class="v">55<sup>%</sup></div><h3>Merge rate</h3><p class="frac">137 of 248 pull requests opened on or before 2026-12-12</p><p class="by">Maintainers decide this. The factory moves it only through what it chooses to work on.</p></div>
+      <div class="rate"><div class="v">73<sup>%</sup></div><h3>Merged without rework</h3><p class="frac">100 of 137 merges with a complete history</p><p class="by">No change request, no fix pushed after opening, no repair by a maintainer. The factory&#x27;s build and review decide this, along with how strictly each project reviews.</p></div>
     </div>
     <div>
       <figure class="fig">
         <figcaption><b>Where the cohort stands</b><span>248 pull requests · snapshot 2026-12-26</span></figcaption>
-        <div class="bar" role="img" aria-label="Of 248 pull requests: 100 merged without rework, 36 merged after rework, 19 closed without merge, 93 still open"><i class="s1" style="flex:100"></i><i class="s2" style="flex:36"></i><i class="s3" style="flex:19"></i><i class="s4" style="flex:93"></i></div>
+        <div class="bar" role="img" aria-label="Of 248 pull requests: 100 merged without rework, 37 merged after rework, 19 closed without merge, 92 still open"><i class="s1" style="flex:100"></i><i class="s2" style="flex:37"></i><i class="s3" style="flex:19"></i><i class="s4" style="flex:92"></i></div>
         <ul class="legend">
           <li class="s1"><b>100</b>merged, no rework</li>
-          <li class="s2"><b>36</b>merged after rework</li>
+          <li class="s2"><b>37</b>merged after rework</li>
           <li class="s3"><b>19</b>closed, not merged</li>
-          <li class="s4"><b>93</b>still open</li>
+          <li class="s4"><b>92</b>still open</li>
         </ul>
       </figure>
       <figure class="fig">
         <figcaption><b>Each day, last 28 days</b><span>dated by when it happened · Asia/Singapore dates</span></figcaption>
         <div class="strip" style="--n:28">
-<div class="strip-lab"><b>164</b>opened</div><div class="days o" role="img" aria-label="Opened per day from 2026-11-28 to 2026-12-25: 164 in the window, at most 41 in one day."><i class="z" style="--h:0;--d:0" title="2026-11-28: 0 opened"></i><i class="z" style="--h:0;--d:1" title="2026-11-29: 0 opened"></i><i style="--h:24;--d:2" title="2026-11-30: 10 opened"></i><i class="z" style="--h:0;--d:3" title="2026-12-01: 0 opened"></i><i style="--h:7;--d:4" title="2026-12-02: 3 opened"></i><i style="--h:17;--d:5" title="2026-12-03: 7 opened"></i><i style="--h:10;--d:6" title="2026-12-04: 4 opened"></i><i style="--h:5;--d:7" title="2026-12-05: 2 opened"></i><i style="--h:10;--d:8" title="2026-12-06: 4 opened"></i><i style="--h:17;--d:9" title="2026-12-07: 7 opened"></i><i style="--h:2;--d:10" title="2026-12-08: 1 opened"></i><i class="z" style="--h:0;--d:11" title="2026-12-09: 0 opened"></i><i class="z" style="--h:0;--d:12" title="2026-12-10: 0 opened"></i><i style="--h:12;--d:13" title="2026-12-11: 5 opened"></i><i style="--h:27;--d:14" title="2026-12-12: 11 opened"></i><i style="--h:12;--d:15" title="2026-12-13: 5 opened"></i><i style="--h:7;--d:16" title="2026-12-14: 3 opened"></i><i class="z" style="--h:0;--d:17" title="2026-12-15: 0 opened"></i><i class="z" style="--h:0;--d:18" title="2026-12-16: 0 opened"></i><i style="--h:2;--d:19" title="2026-12-17: 1 opened"></i><i style="--h:7;--d:20" title="2026-12-18: 3 opened"></i><i style="--h:7;--d:21" title="2026-12-19: 3 opened"></i><i style="--h:7;--d:22" title="2026-12-20: 3 opened"></i><i style="--h:7;--d:23" title="2026-12-21: 3 opened"></i><i style="--h:12;--d:24" title="2026-12-22: 5 opened"></i><i style="--h:59;--d:25" title="2026-12-23: 24 opened"></i><i style="--h:46;--d:26" title="2026-12-24: 19 opened"></i><i class="today" style="--h:100;--d:27" title="2026-12-25: 41 opened"></i></div>
-<div class="strip-lab"><b>61</b>merged</div><div class="days m" role="img" aria-label="Merged per day from 2026-11-28 to 2026-12-25: 61 in the window, at most 9 in one day."><i style="--h:5;--d:0" title="2026-11-28: 2 merged"></i><i class="z" style="--h:0;--d:1" title="2026-11-29: 0 merged"></i><i style="--h:2;--d:2" title="2026-11-30: 1 merged"></i><i style="--h:5;--d:3" title="2026-12-01: 2 merged"></i><i style="--h:5;--d:4" title="2026-12-02: 2 merged"></i><i style="--h:7;--d:5" title="2026-12-03: 3 merged"></i><i style="--h:5;--d:6" title="2026-12-04: 2 merged"></i><i style="--h:2;--d:7" title="2026-12-05: 1 merged"></i><i style="--h:5;--d:8" title="2026-12-06: 2 merged"></i><i class="z" style="--h:0;--d:9" title="2026-12-07: 0 merged"></i><i style="--h:2;--d:10" title="2026-12-08: 1 merged"></i><i style="--h:7;--d:11" title="2026-12-09: 3 merged"></i><i class="z" style="--h:0;--d:12" title="2026-12-10: 0 merged"></i><i style="--h:5;--d:13" title="2026-12-11: 2 merged"></i><i class="z" style="--h:0;--d:14" title="2026-12-12: 0 merged"></i><i style="--h:10;--d:15" title="2026-12-13: 4 merged"></i><i style="--h:2;--d:16" title="2026-12-14: 1 merged"></i><i style="--h:5;--d:17" title="2026-12-15: 2 merged"></i><i class="z" style="--h:0;--d:18" title="2026-12-16: 0 merged"></i><i style="--h:2;--d:19" title="2026-12-17: 1 merged"></i><i style="--h:2;--d:20" title="2026-12-18: 1 merged"></i><i style="--h:5;--d:21" title="2026-12-19: 2 merged"></i><i style="--h:5;--d:22" title="2026-12-20: 2 merged"></i><i style="--h:2;--d:23" title="2026-12-21: 1 merged"></i><i style="--h:5;--d:24" title="2026-12-22: 2 merged"></i><i style="--h:22;--d:25" title="2026-12-23: 9 merged"></i><i style="--h:17;--d:26" title="2026-12-24: 7 merged"></i><i class="today" style="--h:20;--d:27" title="2026-12-25: 8 merged"></i></div>
-<div class="strip-lab"><b>19</b>closed</div><div class="days x" role="img" aria-label="Closed per day from 2026-11-28 to 2026-12-25: 19 in the window, at most 5 in one day."><i class="z" style="--h:0;--d:0" title="2026-11-28: 0 closed"></i><i class="z" style="--h:0;--d:1" title="2026-11-29: 0 closed"></i><i class="z" style="--h:0;--d:2" title="2026-11-30: 0 closed"></i><i class="z" style="--h:0;--d:3" title="2026-12-01: 0 closed"></i><i class="z" style="--h:0;--d:4" title="2026-12-02: 0 closed"></i><i class="z" style="--h:0;--d:5" title="2026-12-03: 0 closed"></i><i class="z" style="--h:0;--d:6" title="2026-12-04: 0 closed"></i><i class="z" style="--h:0;--d:7" title="2026-12-05: 0 closed"></i><i style="--h:2;--d:8" title="2026-12-06: 1 closed"></i><i style="--h:5;--d:9" title="2026-12-07: 2 closed"></i><i style="--h:2;--d:10" title="2026-12-08: 1 closed"></i><i class="z" style="--h:0;--d:11" title="2026-12-09: 0 closed"></i><i class="z" style="--h:0;--d:12" title="2026-12-10: 0 closed"></i><i class="z" style="--h:0;--d:13" title="2026-12-11: 0 closed"></i><i class="z" style="--h:0;--d:14" title="2026-12-12: 0 closed"></i><i style="--h:2;--d:15" title="2026-12-13: 1 closed"></i><i class="z" style="--h:0;--d:16" title="2026-12-14: 0 closed"></i><i class="z" style="--h:0;--d:17" title="2026-12-15: 0 closed"></i><i class="z" style="--h:0;--d:18" title="2026-12-16: 0 closed"></i><i class="z" style="--h:0;--d:19" title="2026-12-17: 0 closed"></i><i class="z" style="--h:0;--d:20" title="2026-12-18: 0 closed"></i><i style="--h:2;--d:21" title="2026-12-19: 1 closed"></i><i class="z" style="--h:0;--d:22" title="2026-12-20: 0 closed"></i><i style="--h:2;--d:23" title="2026-12-21: 1 closed"></i><i style="--h:2;--d:24" title="2026-12-22: 1 closed"></i><i style="--h:5;--d:25" title="2026-12-23: 2 closed"></i><i style="--h:10;--d:26" title="2026-12-24: 4 closed"></i><i class="today" style="--h:12;--d:27" title="2026-12-25: 5 closed"></i></div>
-<div class="axis" aria-hidden="true"><span>28 Nov</span><span></span><span></span><span></span><span></span><span></span><span></span><span>5 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span><span>12 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span><span>19 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<div class="strip-lab"><b>197</b>opened</div><div class="days o" role="img" aria-label="Opened per day from 2026-11-29 to 2026-12-26: 197 in the window, at most 60 in one day."><i class="z" style="--h:0;--d:0" title="2026-11-29: 0 opened"></i><i style="--h:17;--d:1" title="2026-11-30: 10 opened"></i><i class="z" style="--h:0;--d:2" title="2026-12-01: 0 opened"></i><i style="--h:5;--d:3" title="2026-12-02: 3 opened"></i><i style="--h:12;--d:4" title="2026-12-03: 7 opened"></i><i style="--h:7;--d:5" title="2026-12-04: 4 opened"></i><i style="--h:3;--d:6" title="2026-12-05: 2 opened"></i><i style="--h:7;--d:7" title="2026-12-06: 4 opened"></i><i style="--h:12;--d:8" title="2026-12-07: 7 opened"></i><i style="--h:2;--d:9" title="2026-12-08: 1 opened"></i><i class="z" style="--h:0;--d:10" title="2026-12-09: 0 opened"></i><i class="z" style="--h:0;--d:11" title="2026-12-10: 0 opened"></i><i style="--h:8;--d:12" title="2026-12-11: 5 opened"></i><i style="--h:18;--d:13" title="2026-12-12: 11 opened"></i><i style="--h:8;--d:14" title="2026-12-13: 5 opened"></i><i style="--h:5;--d:15" title="2026-12-14: 3 opened"></i><i class="z" style="--h:0;--d:16" title="2026-12-15: 0 opened"></i><i class="z" style="--h:0;--d:17" title="2026-12-16: 0 opened"></i><i style="--h:2;--d:18" title="2026-12-17: 1 opened"></i><i style="--h:5;--d:19" title="2026-12-18: 3 opened"></i><i style="--h:5;--d:20" title="2026-12-19: 3 opened"></i><i style="--h:5;--d:21" title="2026-12-20: 3 opened"></i><i style="--h:5;--d:22" title="2026-12-21: 3 opened"></i><i style="--h:8;--d:23" title="2026-12-22: 5 opened"></i><i style="--h:40;--d:24" title="2026-12-23: 24 opened"></i><i style="--h:32;--d:25" title="2026-12-24: 19 opened"></i><i style="--h:100;--d:26" title="2026-12-25: 60 opened"></i><i class="today" style="--h:23;--d:27" title="2026-12-26: 14 opened"></i></div>
+<div class="strip-lab"><b>69</b>merged</div><div class="days m" role="img" aria-label="Merged per day from 2026-11-29 to 2026-12-26: 69 in the window, at most 11 in one day."><i class="z" style="--h:0;--d:0" title="2026-11-29: 0 merged"></i><i style="--h:2;--d:1" title="2026-11-30: 1 merged"></i><i style="--h:3;--d:2" title="2026-12-01: 2 merged"></i><i style="--h:3;--d:3" title="2026-12-02: 2 merged"></i><i style="--h:5;--d:4" title="2026-12-03: 3 merged"></i><i style="--h:3;--d:5" title="2026-12-04: 2 merged"></i><i style="--h:2;--d:6" title="2026-12-05: 1 merged"></i><i style="--h:3;--d:7" title="2026-12-06: 2 merged"></i><i class="z" style="--h:0;--d:8" title="2026-12-07: 0 merged"></i><i style="--h:2;--d:9" title="2026-12-08: 1 merged"></i><i style="--h:5;--d:10" title="2026-12-09: 3 merged"></i><i class="z" style="--h:0;--d:11" title="2026-12-10: 0 merged"></i><i style="--h:3;--d:12" title="2026-12-11: 2 merged"></i><i class="z" style="--h:0;--d:13" title="2026-12-12: 0 merged"></i><i style="--h:7;--d:14" title="2026-12-13: 4 merged"></i><i style="--h:2;--d:15" title="2026-12-14: 1 merged"></i><i style="--h:3;--d:16" title="2026-12-15: 2 merged"></i><i class="z" style="--h:0;--d:17" title="2026-12-16: 0 merged"></i><i style="--h:2;--d:18" title="2026-12-17: 1 merged"></i><i style="--h:2;--d:19" title="2026-12-18: 1 merged"></i><i style="--h:3;--d:20" title="2026-12-19: 2 merged"></i><i style="--h:3;--d:21" title="2026-12-20: 2 merged"></i><i style="--h:2;--d:22" title="2026-12-21: 1 merged"></i><i style="--h:3;--d:23" title="2026-12-22: 2 merged"></i><i style="--h:15;--d:24" title="2026-12-23: 9 merged"></i><i style="--h:12;--d:25" title="2026-12-24: 7 merged"></i><i style="--h:18;--d:26" title="2026-12-25: 11 merged"></i><i class="today" style="--h:12;--d:27" title="2026-12-26: 7 merged"></i></div>
+<div class="strip-lab"><b>20</b>closed</div><div class="days x" role="img" aria-label="Closed per day from 2026-11-29 to 2026-12-26: 20 in the window, at most 5 in one day."><i class="z" style="--h:0;--d:0" title="2026-11-29: 0 closed"></i><i class="z" style="--h:0;--d:1" title="2026-11-30: 0 closed"></i><i class="z" style="--h:0;--d:2" title="2026-12-01: 0 closed"></i><i class="z" style="--h:0;--d:3" title="2026-12-02: 0 closed"></i><i class="z" style="--h:0;--d:4" title="2026-12-03: 0 closed"></i><i class="z" style="--h:0;--d:5" title="2026-12-04: 0 closed"></i><i class="z" style="--h:0;--d:6" title="2026-12-05: 0 closed"></i><i style="--h:2;--d:7" title="2026-12-06: 1 closed"></i><i style="--h:3;--d:8" title="2026-12-07: 2 closed"></i><i style="--h:2;--d:9" title="2026-12-08: 1 closed"></i><i class="z" style="--h:0;--d:10" title="2026-12-09: 0 closed"></i><i class="z" style="--h:0;--d:11" title="2026-12-10: 0 closed"></i><i class="z" style="--h:0;--d:12" title="2026-12-11: 0 closed"></i><i class="z" style="--h:0;--d:13" title="2026-12-12: 0 closed"></i><i style="--h:2;--d:14" title="2026-12-13: 1 closed"></i><i class="z" style="--h:0;--d:15" title="2026-12-14: 0 closed"></i><i class="z" style="--h:0;--d:16" title="2026-12-15: 0 closed"></i><i class="z" style="--h:0;--d:17" title="2026-12-16: 0 closed"></i><i class="z" style="--h:0;--d:18" title="2026-12-17: 0 closed"></i><i class="z" style="--h:0;--d:19" title="2026-12-18: 0 closed"></i><i style="--h:2;--d:20" title="2026-12-19: 1 closed"></i><i class="z" style="--h:0;--d:21" title="2026-12-20: 0 closed"></i><i style="--h:2;--d:22" title="2026-12-21: 1 closed"></i><i style="--h:2;--d:23" title="2026-12-22: 1 closed"></i><i style="--h:3;--d:24" title="2026-12-23: 2 closed"></i><i style="--h:7;--d:25" title="2026-12-24: 4 closed"></i><i style="--h:8;--d:26" title="2026-12-25: 5 closed"></i><i class="today" style="--h:2;--d:27" title="2026-12-26: 1 closed"></i></div>
+<div class="axis" aria-hidden="true"><span>29 Nov</span><span></span><span></span><span></span><span></span><span></span><span></span><span>6 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span><span>13 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span><span>20 Dec</span><span></span><span></span><span></span><span></span><span></span><span></span></div>
         </div>
-        <p class="today-line"><b>2026-12-25, up to the snapshot:</b> 41 opened · 8 merged · 5 closed. <b>Since 2026-10-24:</b> 357 opened · 169 merged · 29 closed without merge · 159 open. Checked against GitHub at 2026-12-25 19:36 (Asia/Singapore).</p>
+        <p class="today-line"><b>2026-12-26, up to the snapshot:</b> 14 opened · 7 merged · 1 closed. <b>Since 2026-10-24:</b> 390 opened · 179 merged · 30 closed without merge · 181 open. Checked against GitHub at 2026-12-26 10:04 (Asia/Singapore).</p>
         <details><summary>Daily values</summary><table><thead><tr><th scope="col">Date</th><th scope="col">Opened</th><th scope="col">Merged</th><th scope="col">Closed</th></tr></thead><tbody>
-<tr><td class="date">2026-12-25</td><td class="num">41</td><td class="num">8</td><td class="num">5</td></tr>
+<tr><td class="date">2026-12-26</td><td class="num">14</td><td class="num">7</td><td class="num">1</td></tr>
+<tr><td class="date">2026-12-25</td><td class="num">60</td><td class="num">11</td><td class="num">5</td></tr>
 <tr><td class="date">2026-12-24</td><td class="num">19</td><td class="num">7</td><td class="num">4</td></tr>
 <tr><td class="date">2026-12-23</td><td class="num">24</td><td class="num">9</td><td class="num">2</td></tr>
 <tr><td class="date">2026-12-22</td><td class="num">5</td><td class="num">2</td><td class="num">1</td></tr>
@@ -567,7 +568,6 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
 <tr><td class="date">2026-12-01</td><td class="num">0</td><td class="num">2</td><td class="num">0</td></tr>
 <tr><td class="date">2026-11-30</td><td class="num">10</td><td class="num">1</td><td class="num">0</td></tr>
 <tr><td class="date">2026-11-29</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
-<tr><td class="date">2026-11-28</td><td class="num">0</td><td class="num">2</td><td class="num">0</td></tr>
         </tbody></table></details>
       </figure>
       <p class="fine">A day with zeros is a valid day: the factory does not open a pull request to fill a column. How long maintainers take to answer is their time, so it is not measured. <a href="https://github.com/clean99/software-factory/blob/HEAD/docs/metrics.md">Definitions and limits</a> · <a href="board.html">every pull request and its reason</a></p>
@@ -609,7 +609,7 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
   <div class="about">
     <div>
       <p>I'm Clean (<a href="https://github.com/clean99">clean99</a>), a frontend and full-stack engineer working on AI agents: how they get context, how their changes get verified, and how people work with them.</p>
-      <p>I design the factory and decide its policy: which projects are off limits, what counts as a contribution worth making, when it must say it is automated. I do not read each pull request before it ships. That is the part I built the gate for.</p>
+      <p>I design the factory and decide its policy: which projects are off limits, what counts as a contribution worth making, when a pull request discloses AI use. I do not read each pull request before it ships. That is the part I built the gate for.</p>
       <table class="roles">
         <thead><tr><th scope="col">Who</th><th scope="col">Decides</th><th scope="col">Does not</th></tr></thead>
         <tbody>
@@ -633,7 +633,7 @@ blockquote + cite{display:block;margin-top:.1rem;font:500 .68rem/1.5 var(--mono)
 
 <footer class="wrap foot">
   <span>Software Factory · public snapshot · schema 4</span>
-  <span>Generated <time id="generated" datetime="2026-12-26T01:36:47+00:00">2026-12-26 01:36 UTC</time></span>
+  <span>Generated <time id="generated" datetime="2026-12-26T02:13:51+00:00">2026-12-26 02:13 UTC</time></span>
   <span>No live requests · no tracking · no private records</span>
 </footer>
 </body>

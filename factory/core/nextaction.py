@@ -555,7 +555,7 @@ def owed_feedback(row):
     if row.get("item"):
         item = local_item(row["item"])
         with evidence_file(item.file("follow.json")):
-            if follow_replied(item, events):
+            if follow_replied(item, events, row):
                 return []
     return [e["key"] for e in events]
 
@@ -967,10 +967,10 @@ def follow_prepared(item, events, head):
                 and item.file(result["source"]).stat().st_mtime_ns >= inputs_at)
 
 
-def settled_without_reply(item, data):
-    """A recorded no-reply disposition settles feedback only while the published head is unchanged. The published head is
-    our last push, or the commit a maintainer pushed after it: `pushed_head` never names their commit, so the live head
-    of the last sweep does (node-saml #531, 2026-12-26). Our branch may hold no unpushed work in either case."""
+def settled_without_reply(item, data, row=None):
+    """A recorded no-reply disposition settles feedback only while the published head is unchanged and our branch holds no
+    unpushed work. The published head is our last push, or the commit a maintainer pushed after it: `pushed_head` never
+    names their commit, so the head the last sweep saw does (node-saml #531, 2026-12-26)."""
     if data.get("reply_required") is not False or data.get("reply_file") or data.get("replies"):
         return False
     requests = data.get("requests") or []
@@ -981,16 +981,27 @@ def settled_without_reply(item, data):
         head = item.head_sha()
     except (CommandError, OSError, KeyError):
         return False
-    if not head or head != item.meta.get("pushed_head"):
+    pushed = item.meta.get("pushed_head")
+    if not head or not data.get("head"):
         return False
-    return data.get("head") == head or bool(data.get("head")) and data["head"] == observed_head(item)
+    if data["head"] == head == pushed:
+        return True
+    observed = observed_head(item, row)
+    return data["head"] == observed and head in (pushed, observed)
 
 
-def observed_head(item):
-    """The head of the item's PR at the last sweep, or None."""
+def observed_head(item, row=None):
+    """The head of the item's PR at the last sweep, or None when our own last push is newer than that sweep. A sweep that
+    has not saved its rows yet passes its own row."""
     url = item.meta.get("pr_url")
-    row = next((r for r in ledger.load() if r.get("url") == url), None) if url else None
-    return (row or {}).get("head_sha")
+    if row is None and url:
+        row = next((r for r in ledger.load() if r.get("url") == url), None)
+    if not row:
+        return None
+    pushed_at, seen_at = item.meta.get("pushed_at"), row.get("last_check")
+    if pushed_at and (not seen_at or parse_iso(seen_at) <= parse_iso(pushed_at)):
+        return None
+    return row.get("head_sha")
 
 
 def posted_at(item, name, thread, newest):
@@ -1020,13 +1031,13 @@ def posted_at(item, name, thread, newest):
     return max(times, default=None)
 
 
-def follow_replied(item, events):
+def follow_replied(item, events, row=None):
     data = object_data(item.file("follow.json"))
     if not {e["key"] for e in events}.issubset(set(data.get("event_keys", []))):
         return False
     newest = max(parse_iso(e["at"]) for e in events)
     # Where a person is wanted the owner has the question in their mail; their reply goes out from there.
-    if settled_without_reply(item, data) or mailbus.asked_owner(item.meta.get("pr_url") or "", newest):
+    if settled_without_reply(item, data, row) or mailbus.asked_owner(item.meta.get("pr_url") or "", newest):
         return True
     # Every destination must be posted; a failed or missing post keeps the feedback owed.
     posted = [posted_at(item, name, thread, newest) for name, thread in reply_destinations(data)]
@@ -1265,7 +1276,7 @@ def history_action(at):
     if not path.resolve().is_relative_to((ROOT / "ledger").resolve()):
         return action("repair", "history-cache", ["location", str(path)], "Repair the saved history location",
                       f"The saved history beside the ledger ({path}) is outside this checkout's ledger directory, where bin/factory metrics history writes; "
-                      "the public pages and the profile header would read a different file than the refresh writes.",
+                      "the public pages would read a different file than the refresh writes.",
                       ["Move the ledger under ledger/ and point ledger_file there, keeping its contents; then run bin/factory next."],
                       "The ledger and its saved history are under this checkout's ledger directory.")
     try:
@@ -1274,7 +1285,7 @@ def history_action(at):
         relative = path.relative_to(ROOT)
         copy = quarantine(at, "pr-history").with_suffix(".json")
         return action("repair", "history-cache", ["unreadable", str(relative)], "Repair the saved pull request history",
-                      f"{relative} cannot be read by bin/factory metrics history, which refuses to overwrite it; the refresh and the profile header wait for it.",
+                      f"{relative} cannot be read by bin/factory metrics history, which refuses to overwrite it; the refresh waits for it.",
                       [shlex.join(["mkdir", "-p", str(copy.parent)]), shlex.join(["cp", str(relative), str(copy)]),
                        shlex.join(["git", "restore", "--source=HEAD", "--", str(relative)]),
                        "If the committed copy is unreadable too, remove the working file instead; bin/factory metrics history then starts a new cache. Run bin/factory next for the refresh."],
@@ -1288,7 +1299,7 @@ def history_action(at):
     stamp = attempt.isoformat() if attempt is not None else None
     relative = path.relative_to(ROOT)
     entry = action("records", "history", stamp, "Refresh saved pull request history",
-                   f"Last attempt: {stamp or 'never'}; public counts, daily activity and the profile header come from this saved observation.",
+                   f"Last attempt: {stamp or 'never'}; public counts, daily activity and the profile card come from this saved observation.",
                    [command("metrics", "history", "--cache", relative), command("commit", "-m", "Refresh saved pull request history", "--path", relative),
                     "Exit 3 from the refresh means GitHub could not be read completely: the cache keeps the last successful counts and records the attempt, so commit it either way."],
                    "The saved GitHub observation was attempted within the last twelve hours.")
@@ -1353,7 +1364,7 @@ def profile_header_action(profile):
         checkout = pathlib.Path(profile).parent
         if not checkout.exists():
             return action("records", "profile-header", "checkout", "Restore the profile checkout",
-                          "The profile checkout is missing; restore it before comparing its published header with the retained snapshot.",
+                          "The profile checkout is missing; restore it before comparing the published page with the ledger.",
                           [command("sync", "profile", "--readme", profile)],
                           "The profile checkout exists with an origin/main README.")
         if not (checkout / ".git").exists():
@@ -1365,21 +1376,17 @@ def profile_header_action(profile):
                           "The profile checkout is a Git clone with an origin/main README; the moved directory stays under workspace/quarantine for inspection.")
         text = run(["git", "-C", str(checkout), "show", "refs/remotes/origin/main:README.md"],
                    env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=5).stdout
-        current = profile_readme.block(text, profile_readme.PORTFOLIO_START, profile_readme.PORTFOLIO_END)
-        if current is None:
-            return None
-        user = CONFIG["github_user"]
-        expected = "\n" + profile_readme.portfolio(profile_readme.ledger_rows(user), user)
+        expected = profile_readme.render_readme(text)
     except (CommandError, *ITEM_ERRORS):
         return None
-    if current == expected:
+    if text == expected:
         return None
-    return action("records", "profile-header", expected, "Refresh profile header",
-                  "The published profile header differs from the current retained public snapshot; no merge receipt is owed for this refresh.",
+    return action("records", "profile-header", expected, "Refresh the profile page",
+                  "The published profile page differs from what the generator writes: a top project changed, or its merged count or rank did.",
                   [shlex.join(["git", "-C", str(checkout), "pull", "--ff-only"]),
                    command("sync", "profile", "--readme", profile, "--write"), command("profile-check", "--readme", profile),
-                   'Scan, commit and push the profile repository as docs/repairs.md#profile-repository describes with commit message "Refresh profile header"; verify the remote commit.'],
-                  "The profile checkout's origin/main README carries the generator's header for the current retained snapshot.", role="record")
+                   'Scan, commit and push the profile repository as docs/repairs.md#profile-repository describes with commit message "Refresh the top projects"; verify the remote commit.'],
+                  "The profile checkout's origin/main README equals the generator's output.", role="record")
 
 
 def record_actions(rows, at, load_item):
@@ -1415,28 +1422,13 @@ def record_actions(rows, at, load_item):
         if not urls:
             continue
         urls = sorted(set(urls))
-        if dest == "profile":
-            commands = ["Edit the matching groups[].repos[] entries in lines/oss/profile-groups.json before generation: "
-                        "update each repo's blurb to describe the newly accepted work, not just its count; add a repo entry if absent. "
-                        "For join_previous, check the shared blurb; for outside_block, update the hand-maintained README entry instead.",
-                        command("sync", "profile", "--readme", profile),
-                        "Review the preview against the accepted PRs: every new contribution must be described accurately; preserve older contributions.",
-                        command("sync", "profile", "--readme", profile, "--write"),
-                        command("profile-check", "--readme", profile),
-                        "Scan, commit and push the profile repository as docs/repairs.md#profile-repository describes; verify the remote commit."]
-        elif dest == "teach":
+        if dest == "teach":
             commands = [command("sync", "interview", "--write"), "Review the generated contribution tables; preserve existing teaching text.", *teaching]
         else:
             commands = [command("sync", "notebook", "--out", "workspace/record-outbox"),
                         "Read the small Private notebook status note and its sha; write through the connector, then read back. Preserve the historical career note."]
-        if dest == "profile":
-            source = profile
-        elif dest == "teach":
-            source = "docs/interview"
-        else:
-            source = "<read-back note file>"
-        label = ["--ref", "<commit>"] if dest == "profile" else []
-        commands.append(command("sync", "mark", dest, "--file", source, *label))
+        source = "docs/interview" if dest == "teach" else "<read-back note file>"
+        commands.append(command("sync", "mark", dest, "--file", source))
         if dest == "notebook":
             commands.append("If the connector is unreachable, record the actual reason instead of a completed receipt:")
             if len(urls) <= 5:
@@ -1450,17 +1442,15 @@ def record_actions(rows, at, load_item):
     if audits:
         result.append(action("records", "audit", sorted(audits, key=lambda x: x[:2]), "Audit legacy receipts",
                              "Legacy recorded_at/unverified receipts are not new publication work.",
-                             [command("sync", "audit", "--clear-missing", "--readme", profile, "--interview-dir", ROOT / "docs/interview", "--notebook-file", "<read-back status note>"),
+                             [command("sync", "audit", "--clear-missing", "--interview-dir", ROOT / "docs/interview", "--notebook-file", "<read-back status note>"),
                               "Supply the current destination texts; --clear-missing removes only absent unverified receipts and preserves every other receipt."],
                              "No unverified destination receipts remain; absent destinations become ordinary records actions."))
     history = history_action(at)
     if history:
         result.append(history)
-    waits = {("records", "profile"), ("records", "history"), ("repair", "history-cache")}
-    if not any((entry["kind"], entry["target"]) in waits for entry in result):
-        header = profile_header_action(profile)
-        if header:
-            result.append(header)
+    header = profile_header_action(profile)
+    if header:
+        result.append(header)
     return result
 
 
@@ -2419,9 +2409,8 @@ def actions(observe=True, include_release=True):
             return scope != "feedback" and target == issue_url
         result = [entry for entry in result if related(entry)]
     unique = {entry["id"]: entry for entry in result if not acknowledged(entry)}
-    # Close-of-session records: refresh the saved history, then publish the profile once from it.
-    history_pending = any(entry["kind"] == "records" and entry["target"] == "history" for entry in unique.values())
-    closing = {"history": 1, "profile": 2, "profile-header": 3} if history_pending else {"profile-header": 3}
+    # Close-of-session records: the profile page last, after the merges this session recorded.
+    closing = {"history": 1, "profile-header": 2}
 
     def order(entry):
         if entry["kind"] == "records" and entry["target"] in closing:

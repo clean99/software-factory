@@ -195,17 +195,13 @@ class NextActions(unittest.TestCase):
             responses.update({"symbolic-ref": "feature", "rev-list": NEXT_HEAD})
             self.assertEqual(self.actions("push"), [])
 
-    def test_all_record_destinations_precede_scouting_and_explain_profile_edits(self):
+    def test_all_record_destinations_precede_scouting(self):
         self.row(status="merged")
         self.lanes = ["o/r"]
         self.plan["repo_slots"] = [{"repo": "o/r"}]
         actions = self.actions()
         kinds = [a["kind"] for a in actions]
         self.assertLess(max(i for i, kind in enumerate(kinds) if kind == "records"), kinds.index("wave"))
-        profile = next(a for a in actions if a["kind"] == "records" and a["target"] == "profile")
-        self.assertIn("groups[].repos[]", profile["commands"][0])
-        self.assertIn("blurb", profile["commands"][0])
-        self.assertTrue(any("profile-check --readme" in c for c in profile["commands"]))
 
     def test_old_silence_lesson_does_not_cover_later_closing_feedback(self):
         row = self.row(status="closed", closed_at="2026-11-10T12:00:00Z", lesson="L-001")
@@ -1600,9 +1596,22 @@ class NextActions(unittest.TestCase):
         item.meta["head"] = LATER  # our branch holds a commit that is not pushed
         item.save()
         self.assertFalse(nextaction.follow_replied(item, [event]))
+        item.meta["head"] = THEIRS  # fast-forwarded to the maintainer's commit: nothing unpushed
+        item.save()
+        self.assertTrue(nextaction.follow_replied(item, [event]))
         item.meta["head"] = HEAD
         item.save()
-        write_json(self.ledger, [{**row, "head_sha": LATER}])  # the maintainer pushed again after the disposition
+        fresh = {**row, "head_sha": LATER}  # the running sweep saw a newer commit and has not saved it yet
+        self.assertEqual(nextaction.owed_feedback(row), [])
+        self.assertEqual(nextaction.owed_feedback(fresh), [event["key"]])
+        before, after = (self.clock - dt.timedelta(minutes=5)).isoformat(), (self.clock + dt.timedelta(minutes=5)).isoformat()
+        item.meta["pushed_at"] = self.clock.isoformat()
+        item.save()
+        for seen, settled in ((before, False), (None, False), (after, True)):  # a sweep before our own push proves nothing
+            with self.subTest(seen=seen):
+                write_json(self.ledger, [{**row, "last_check": seen}])
+                self.assertEqual(nextaction.follow_replied(item, [event]), settled)
+        write_json(self.ledger, [{**fresh, "last_check": after}])  # the maintainer pushed again after the disposition
         self.assertFalse(nextaction.follow_replied(item, [event]))
         self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
 
@@ -1634,12 +1643,14 @@ class NextActions(unittest.TestCase):
                 write_json(item.file("follow.json"), {**saved, **change})
                 self.assertFalse(nextaction.follow_replied(item, [event]))
                 self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
-        item.meta["pushed_head"] = OTHER
+        item.meta["pushed_head"] = OTHER  # the PR is still at our last push; the commit on our branch is not pushed
         item.save()
+        write_json(self.ledger, [{**row, "head_sha": OTHER}])
         write_json(item.file("follow.json"), saved)
         self.assertFalse(nextaction.follow_replied(item, [event]))
         item.meta["pushed_head"] = HEAD
         item.save()
+        write_json(self.ledger, [row])
         self.assertTrue(nextaction.follow_replied(item, [event]))
         self.assertIsNone(self.wave())
         self.assertEqual(self.actions("ship") + self.actions("coordinator-review"), [])
@@ -2048,10 +2059,10 @@ class NextActions(unittest.TestCase):
     def test_records_destinations_deferral_and_legacy_audit(self):
         row = self.row(status="merged", merged_at=self.clock.isoformat())
         records = self.actions("records")
-        self.assertEqual([a["target"] for a in records], ["profile", "teach", "notebook"])
+        self.assertEqual([a["target"] for a in records], ["teach", "notebook"])
         self.assertNotIn("brief record", " ".join(c for a in records for c in a["commands"]))
         real = {"at": self.clock.isoformat(), "ref": "commit", "sha256": "1" * 64}
-        receipts = {"profile": real, "teach": real, "notebook": {"at": self.clock.isoformat(), "deferred": "connector unavailable"}}
+        receipts = {"teach": real, "notebook": {"at": self.clock.isoformat(), "deferred": "connector unavailable"}}
         write_json(self.ledger, [{**row, "records": receipts}])
         self.assertEqual(self.actions("records"), [])
         self.clock += dt.timedelta(hours=12)
@@ -2062,23 +2073,20 @@ class NextActions(unittest.TestCase):
         self.assertEqual(self.actions("records"), [])
         write_json(self.ledger, [{**row, "recorded_at": self.clock.isoformat()}])
         self.assertEqual([a["target"] for a in self.actions("records")], ["audit"])
-        write_json(self.ledger, [{**row, "records": {d: real for d in ("profile", "teach", "notebook")}}])
+        write_json(self.ledger, [{**row, "records": {d: real for d in ("teach", "notebook")}}])
         self.assertEqual(self.actions("records"), [])
 
     def test_records_print_one_file_capture_command_per_destination(self):
         rows = [self.row(number=number, status="merged", merged_at=self.clock.isoformat()) for number in (1, 2)]
         actions = self.actions("records")
-        profile = self.root / "repos/fixture-owner__fixture-owner/README.md"
-        files = {"profile": str(profile), "teach": "docs/interview", "notebook": "<read-back note file>"}
+        files = {"teach": "docs/interview", "notebook": "<read-back note file>"}
+        self.assertEqual([entry["target"] for entry in actions], list(files))
         for entry in actions:
             dest = entry["target"]
             marks = [shlex.split(text) for text in entry["commands"] if text.startswith("bin/factory sync mark ")]
             captures = [args for args in marks if "--deferred" not in args]
             self.assertEqual(len(captures), 1, dest)
-            expected = ["bin/factory", "sync", "mark", dest, "--file", files[dest]]
-            if dest == "profile":
-                expected += ["--ref", "<commit>"]
-            self.assertEqual(captures[0], expected)
+            self.assertEqual(captures[0], ["bin/factory", "sync", "mark", dest, "--file", files[dest]])
             deferrals = [args for args in marks if "--deferred" in args]
             self.assertEqual([args[4] for args in deferrals], [row["url"] for row in rows] if dest == "notebook" else [])
 
@@ -2099,7 +2107,7 @@ class NextActions(unittest.TestCase):
                 self.assertEqual(entry["title"], "Refresh saved pull request history")
                 self.assertTrue(entry["observation"])
                 self.assertIn(stamp or "never", entry["why"])
-                self.assertIn("public counts, daily activity and the profile header", entry["why"])
+                self.assertIn("public counts, daily activity and the profile card", entry["why"])
                 self.assertEqual(entry["commands"], [
                     "bin/factory metrics history --cache ledger/pr-history.json",
                     "bin/factory commit -m 'Refresh saved pull request history' --path ledger/pr-history.json",
@@ -2126,9 +2134,8 @@ class NextActions(unittest.TestCase):
         for content in (b"{", b"\xff", b"null", b"[]", b"{}", b'{"schema_version": 2, "prs": {}}', b'{"schema_version": 1, "prs": []}'):
             with self.subTest(content=content):
                 path.write_bytes(content)
-                with patch.object(profile_readme, "portfolio", side_effect=AssertionError("header waits for a readable history")):
-                    entry, = self.actions("repair")
-                    self.assertEqual(self.actions("records"), [])
+                entry, = self.actions("repair")
+                self.assertEqual([record["target"] for record in self.actions("records")], ["profile-header"])
                 self.assertEqual(entry["id"], nextaction.identifier("repair", "history-cache", ["unreadable", "ledger/pr-history.json"]))
                 self.assertEqual(entry["title"], "Repair the saved pull request history")
                 copy = self.root / f"workspace/quarantine/pr-history-{stamp}.json"
@@ -2138,7 +2145,7 @@ class NextActions(unittest.TestCase):
                     "git restore --source=HEAD -- ledger/pr-history.json"])
                 self.assertEqual(path.read_bytes(), content)
         path.unlink()
-        self.assertEqual([entry["target"] for entry in self.actions("records")], ["history"])
+        self.assertEqual([entry["target"] for entry in self.actions("records")], ["history", "profile-header"])
         self.assertEqual(self.actions("repair"), [])
 
     def test_history_outside_the_ledger_directory_asks_for_a_location_repair(self):
@@ -2200,8 +2207,7 @@ class NextActions(unittest.TestCase):
         self.assertNotEqual(second["id"], first["id"])
         self.assertEqual(nextaction.history_action(self.clock)["id"], second["id"])
 
-    def test_history_deferral_lasts_twelve_hours_without_unlocking_header(self):
-        self.profile()
+    def test_history_deferral_lasts_twelve_hours(self):
         self.ledger.with_name("pr-history.json").unlink()
         entry, = self.actions("records")
         self.assertEqual(entry["target"], "history")
@@ -2228,11 +2234,12 @@ class NextActions(unittest.TestCase):
         path = pathlib.Path(CONFIG["repos_dir"]) / (CONFIG["github_user"] + "__" + CONFIG["github_user"]) / "README.md"
         path.parent.mkdir(parents=True)
         self.profile_git(path, "init", "-b", "main")
-        path.write_text("# Manual\n" + profile_readme.PORTFOLIO_START + "\nstale header\n" + profile_readme.PORTFOLIO_END + "\n")
+        path.write_text("# Manual\n" + profile_readme.PORTFOLIO_START + "\nstale card\n" + profile_readme.PORTFOLIO_END + "\n"
+                        + profile_readme.START + "\nstale table\n" + profile_readme.END + "\n")
         self.save_profile(path)
         settings = self.root / "lines/oss/profile-highlights.json"
         settings.parent.mkdir(parents=True)
-        write_json(settings, {"active_contributor": {"minimum_merged": 5, "limit": 6}, "selected": []})
+        write_json(settings, {"top": 5})
         write_json(self.ledger.with_name("pr-history.json"), {
             "schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat()}})
         return path
@@ -2250,14 +2257,14 @@ class NextActions(unittest.TestCase):
                 f"git -C {shlex.quote(str(profile.parent))} pull --ff-only",
                 f"bin/factory sync profile --readme {shlex.quote(str(profile))} --write",
                 f"bin/factory profile-check --readme {shlex.quote(str(profile))}",
-                'Scan, commit and push the profile repository as docs/repairs.md#profile-repository describes with commit message "Refresh profile header"; verify the remote commit.'])
-            self.assertEqual(entry["done_when"], "The profile checkout's origin/main README carries the generator's header for the current retained snapshot.")
+                'Scan, commit and push the profile repository as docs/repairs.md#profile-repository describes with commit message "Refresh the top projects"; verify the remote commit.'])
+            self.assertEqual(entry["done_when"], "The profile checkout's origin/main README equals the generator's output.")
             self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
 
     def test_profile_header_closes_only_after_origin_main_moves(self):
         profile = self.profile()
         first, = self.actions("records")
-        text = profile_readme.render_readme(profile.read_text(), [], {"groups": []}, CONFIG["github_user"])
+        text = profile_readme.render_readme(profile.read_text(), [], CONFIG["github_user"])
         profile.write_text(text)
         self.assertEqual(self.actions("records"), [first])
         head = self.save_profile(profile, published=False)
@@ -2269,35 +2276,17 @@ class NextActions(unittest.TestCase):
         self.clock += dt.timedelta(hours=13)
         self.assertIsNone(nextaction.profile_header_action(profile))
         self.assertEqual([entry["target"] for entry in self.actions("records")], ["history"])
-        write_json(self.ledger.with_name("pr-history.json"), {
-            "schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat()}})
-        entry, = self.actions("records")
+        receipt = {"at": self.clock.isoformat(), "ref": "commit", "sha256": "1" * 64}
+        self.row(status="merged", records={dest: receipt for dest in ("teach", "notebook")})
+        entry = self.actions("records")[-1]
         self.assertEqual(entry["target"], "profile-header")
         self.assertNotEqual(entry["id"], first["id"])
-
-    def test_profile_header_comparison_preserves_whitespace_like_profile_check(self):
-        profile = self.profile()
-        intro = "\n" + profile_readme.portfolio([], CONFIG["github_user"])
-        with patch.object(profile_readme, "load_groups", return_value={"groups": []}):
-            for content in (intro, intro.lstrip("\n"), intro + "\n", intro + " "):
-                with self.subTest(content=content[-20:]):
-                    text = "# Manual\n" + profile_readme.PORTFOLIO_START + content + profile_readme.PORTFOLIO_END + "\n"
-                    profile.write_text(text)
-                    self.save_profile(profile)
-                    expected = bool(profile_readme.check(text, CONFIG["github_user"])["portfolio_mismatch"])
-                    self.assertEqual(bool(self.actions("records")), expected)
-
-    def test_profile_merge_receipts_suppress_a_separate_header_refresh(self):
-        self.profile()
-        self.row(status="merged", merged_at=self.clock.isoformat())
-        with patch.object(profile_readme, "portfolio", side_effect=AssertionError("merge action already rewrites header")):
-            self.assertEqual([entry["target"] for entry in self.actions("records")], ["profile", "teach", "notebook"])
 
     def test_profile_header_refresh_ignores_missing_or_malformed_published_markers(self):
         profile = self.profile()
         start, end = profile_readme.PORTFOLIO_START, profile_readme.PORTFOLIO_END
-        for text in ("# Manual\n", start, end, end + start, start + start + end):
-            with self.subTest(text=text), patch.object(profile_readme, "portfolio", side_effect=AssertionError("no valid header")):
+        for text in ("# Manual\n", start, end, end + start, start + start + end, start + end):
+            with self.subTest(text=text):
                 profile.write_text(text)
                 self.save_profile(profile)
                 self.assertEqual(self.actions("records"), [])
@@ -2382,21 +2371,20 @@ class NextActions(unittest.TestCase):
         profile = self.profile()
         first, = self.actions("records")
         self.assertEqual(self.actions("records")[0]["id"], first["id"])
-        profile.write_text("# Different manual text\n" + profile.read_text().replace("stale header", "other stale header"))
+        profile.write_text("# Different manual text\n" + profile.read_text().replace("stale table", "other stale table"))
         self.clock += dt.timedelta(hours=1)
         self.assertEqual(self.actions("records")[0]["id"], first["id"])
         self.clock += dt.timedelta(hours=23)
         self.assertEqual(nextaction.profile_header_action(profile)["id"], first["id"])
-        write_json(self.ledger.with_name("pr-history.json"), {
-            "schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat()}})
-        second, = self.actions("records")
+        self.row(status="merged")
+        second = nextaction.profile_header_action(profile)
         self.assertNotEqual(second["id"], first["id"])
-        self.assertEqual(self.actions("records")[0]["id"], second["id"])
+        self.assertEqual(nextaction.profile_header_action(profile)["id"], second["id"])
 
     def test_profile_header_follows_merge_records_ci_review_and_ship(self):
         self.profile()
         receipt = {"at": self.clock.isoformat(), "ref": "commit", "sha256": "1" * 64}
-        self.row(status="merged", records={"profile": receipt})
+        self.row(status="merged")
         self.review(self.item("review", "needs_coordinator_review"))
         self.item("ready", "ship_ready")
         self.event("ci-failing", {"url": "https://github.com/o/r/pull/2", "repo": "o/r", "number": 2},
@@ -2405,8 +2393,8 @@ class NextActions(unittest.TestCase):
         self.assertEqual([entry["kind"] for entry in entries], [
             "ci-triage", "coordinator-review", "ship", "records", "records", "records", "report"])
         self.assertEqual([entry["target"] for entry in entries if entry["kind"] == "records"], ["teach", "notebook", "profile-header"])
-        write_json(self.ledger, [{**read_json(self.ledger)[0], "records": {"profile": {"unverified": True}}}])
-        self.assertEqual([entry["target"] for entry in self.actions("records")], ["teach", "notebook", "audit", "profile-header"])
+        write_json(self.ledger, [{**read_json(self.ledger)[0], "records": {"teach": {"unverified": True}}}])
+        self.assertEqual([entry["target"] for entry in self.actions("records")], ["notebook", "audit", "profile-header"])
 
     def test_profile_header_refresh_yields_to_feedback_and_review_waves(self):
         self.profile()
@@ -2427,21 +2415,6 @@ class NextActions(unittest.TestCase):
         self.ledger.with_name("followup-events.jsonl").unlink()
         self.assertEqual([entry["kind"] for entry in self.actions()], ["wave", "records", "report"])
 
-    def test_history_refresh_suppresses_header_until_an_attempt_is_saved(self):
-        self.profile()
-        path = self.ledger.with_name("pr-history.json")
-        for cache in (None, {"schema_version": 1, "prs": {}}, {"schema_version": 1, "prs": {}, "reconciliation": {"checked_at": "invalid"}},
-                      {"schema_version": 1, "prs": {}, "reconciliation": {"checked_at": (self.clock - dt.timedelta(hours=13)).isoformat()}}):
-            with self.subTest(cache=cache):
-                if cache is None:
-                    path.unlink()
-                else:
-                    write_json(path, cache)
-                with patch.object(profile_readme, "portfolio", side_effect=AssertionError("history must be attempted first")):
-                    self.assertEqual([entry["target"] for entry in self.actions("records")], ["history"])
-        write_json(path, {"schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat(), "error": "transport_error"}})
-        self.assertEqual([entry["target"] for entry in self.actions("records")], ["profile-header"])
-
     def test_history_then_header_close_after_waves_release_commit_and_measure(self):
         self.clock = dt.datetime(2026, 11, 8, 16, tzinfo=dt.timezone.utc)
         self.profile()
@@ -2451,8 +2424,8 @@ class NextActions(unittest.TestCase):
         release = nextaction.action("release", "idle", [], "Release", "", [], "")
         with patch.object(nextaction, "release_action", return_value=release):
             entries = self.actions()
-            self.assertEqual([entry["kind"] for entry in entries], ["wave", "release", "commit", "measure", "records", "report"])
-            self.assertEqual(entries[-2]["target"], "history")
+            self.assertEqual([entry["kind"] for entry in entries], ["wave", "release", "commit", "measure", "records", "records", "report"])
+            self.assertEqual([entry["target"] for entry in entries[-3:-1]], ["history", "profile-header"])
             write_json(self.ledger.with_name("pr-history.json"), {"schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat()}})
             entries = self.actions()
             self.assertEqual([entry["kind"] for entry in entries], ["wave", "release", "commit", "measure", "records", "report"])
@@ -2463,29 +2436,17 @@ class NextActions(unittest.TestCase):
             self.assertEqual([entry["kind"] for entry in entries], ["wave", "release", "commit", "measure", "records", "records", "report"])
             self.assertEqual([entry["target"] for entry in entries[-3:-1]], ["history", "profile-header"])
 
-    def test_profile_merge_record_waits_for_the_history_refresh_and_publishes_once(self):
-        self.profile()
-        self.row(status="merged", merged_at=self.clock.isoformat())
-        self.ledger.with_name("pr-history.json").unlink()
-        entries = self.actions()
-        records = [entry["target"] for entry in entries if entry["kind"] == "records"]
-        self.assertEqual(records, ["teach", "notebook", "history", "profile"])
-        self.assertEqual(entries[-1]["kind"], "report")
-        write_json(self.ledger.with_name("pr-history.json"), {"schema_version": 1, "prs": {}, "reconciliation": {"checked_at": self.clock.isoformat()}})
-        records = [entry["target"] for entry in self.actions() if entry["kind"] == "records"]
-        self.assertEqual(records, ["profile", "teach", "notebook"])
-
     def test_broken_profile_projection_does_not_hide_other_record_work(self):
         self.profile()
         receipt = {"at": self.clock.isoformat(), "ref": "commit", "sha256": "1" * 64}
-        self.row(status="merged", records={"profile": receipt})
-        with patch.object(profile_readme, "portfolio", side_effect=ValueError("invalid highlights")):
+        self.row(status="merged")
+        with patch.object(profile_readme, "load_settings", side_effect=ValueError("invalid settings")):
             self.assertEqual([entry["target"] for entry in self.actions("records")], ["teach", "notebook"])
 
     def test_invalid_profile_destinations_do_not_hide_pending_ci_or_merge_records(self):
         self.profile()
         receipt = {"at": self.clock.isoformat(), "ref": "commit", "sha256": "1" * 64}
-        self.row(status="merged", records={"profile": receipt})
+        self.row(status="merged")
         self.event("ci-failing", {"url": "https://github.com/o/r/pull/2", "repo": "o/r", "number": 2},
                    {"jobs": [{"name": "test"}]})
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
@@ -2515,8 +2476,8 @@ class NextActions(unittest.TestCase):
 
     def test_empty_digest_does_not_close_records_actions(self):
         receipt = {"at": self.clock.isoformat(), "ref": "typed", "sha256": ""}
-        self.row(status="merged", records={dest: receipt for dest in ("profile", "teach", "notebook")})
-        self.assertEqual([entry["target"] for entry in self.actions("records")], ["profile", "teach", "notebook"])
+        self.row(status="merged", records={dest: receipt for dest in ("teach", "notebook")})
+        self.assertEqual([entry["target"] for entry in self.actions("records")], ["teach", "notebook"])
 
     def test_teaching_brief_only_for_recorded_new_insight(self):
         item = self.item("merged", status="merged")
@@ -2740,7 +2701,7 @@ class NextActions(unittest.TestCase):
         self.row(status="merged", merged_at=self.clock.isoformat())
         self.status = " M tracked.txt\0"
         kinds = [a["kind"] for a in self.actions()]
-        self.assertEqual(kinds, ["disk", "coordinator-review", "ship", "records", "records", "records", "wave", "commit", "report"])
+        self.assertEqual(kinds, ["disk", "coordinator-review", "ship", "records", "records", "wave", "commit", "report"])
         for entry in self.actions():
             self.assertEqual(set(entry), {"id", "kind", "role", "title", "why", "commands", "brief", "done_when", "target"})
 
@@ -3127,7 +3088,7 @@ class NextActions(unittest.TestCase):
         self.row(status="merged", recorded_at=self.clock.isoformat())
         audit = self.actions("records")[0]
         self.assertEqual(audit["target"], "audit")
-        for flag in ("--clear-missing", "--readme", "--interview-dir", "--notebook-file"):
+        for flag in ("--clear-missing", "--interview-dir", "--notebook-file"):
             self.assertIn(flag, audit["commands"][0])
 
     def test_lessons_routing_is_observable_ordered_and_bound_to_all_problems(self):

@@ -7,7 +7,6 @@ import hashlib
 import json
 import pathlib
 import re
-import shlex
 import sys
 from urllib.parse import quote
 
@@ -16,7 +15,7 @@ from factory.core.repos import canonical
 from factory.oss import profile_readme, retro
 from factory.util import CONFIG, ROOT, clone_dir, iso, now, parse_iso, path_from_config
 
-DESTINATIONS = ("profile", "teach", "notebook")
+DESTINATIONS = ("teach", "notebook")
 INDEX_START = "<!-- factory:index:start -->"
 INDEX_END = "<!-- factory:index:end -->"
 REFERENCE = re.compile(r"(?P<url>\b[a-z][a-z0-9+.-]*://[^\s<>]+)"
@@ -68,7 +67,7 @@ def destination_texts(value):
 
 def mark(destination, url=None, *, file=None, ref=None, deferred=None):
     if destination not in DESTINATIONS:
-        raise ValueError("choose profile, teach or notebook")
+        raise ValueError("choose teach or notebook")
     if (file is None) == (deferred is None):
         raise ValueError("supply --file with the read-back destination text, or --deferred with a Private notebook retry reason, not both")
     if deferred is not None and (destination != "notebook" or not url or not deferred.strip() or ref is not None):
@@ -78,7 +77,6 @@ def mark(destination, url=None, *, file=None, ref=None, deferred=None):
     with path_from_config("ledger_file").with_suffix(".records.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         rows = ledger.load()
-        merged_counts = profile_readme.merged_counts(rows)
         if url is not None:
             row = ledger.find(rows, url)
             if row is None:
@@ -92,7 +90,7 @@ def mark(destination, url=None, *, file=None, ref=None, deferred=None):
                 receipt["deferred"] = deferred
             else:
                 found = next(((source, digest) for source, text, digest in texts
-                              if destination_mentioned(text, row, destination, merged_counts)), None)
+                              if mentioned(text, row)), None)
                 if found is None:
                     if url is not None:
                         raise ValueError(f"{file} does not mention {url}; pass --file with the destination text that records this PR")
@@ -199,17 +197,15 @@ def local_output(path, content, write=False):
                                          fromfile=str(path), tofile=str(path) + " (generated)")), end="")
 
 
-def profile(readme=None, write=False, metrics=None):
+def profile(readme=None, write=False):
     repo = f"{CONFIG['github_user']}/{CONFIG['github_user']}"
     checkout = clone_dir(repo)
     default = checkout / "README.md"
     path = pathlib.Path(readme) if readme else default
     if not checkout.exists() and path.resolve() == default.resolve():
         clones.ensure_repo(repo)
-    text = profile_readme.read(path)
-    data = profile_readme.published_snapshot(metrics) if metrics else None
-    rendered = profile_readme.render_readme(text, data=data)
-    result = profile_readme.check(rendered, CONFIG["github_user"], data=data)
+    rendered = profile_readme.render_readme(profile_readme.read(path))
+    result = profile_readme.check(rendered, CONFIG["github_user"])
     if not result["ok"]:
         raise ValueError("profile check failed; repair the README before writing: " + json.dumps(result))
     local_output(path, rendered, write)
@@ -322,15 +318,6 @@ def mentioned(text, row):
     return False
 
 
-def destination_mentioned(text, row, destination, merged_counts):
-    if destination == "profile":
-        repo = canonical(row["repo"])
-        counts = profile_readme.aggregate_counts(text, repo, CONFIG["github_user"])
-        if counts:
-            return row["status"] == "merged" and all(n == merged_counts[repo.lower()] for n in counts)
-    return mentioned(text, row)
-
-
 def audit_receipt(destination, url, digest):
     with path_from_config("ledger_file").with_suffix(".records.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -346,20 +333,18 @@ def audit_receipt(destination, url, digest):
         return True
 
 
-def audit(interview_dir=None, readme=None, notebook_file=None, clear_missing=False):
+def audit(interview_dir=None, notebook_file=None, clear_missing=False):
     sources = {}
-    for dest, value in (("profile", readme), ("teach", interview_dir), ("notebook", notebook_file)):
+    for dest, value in (("teach", interview_dir), ("notebook", notebook_file)):
         if value is None:
             continue
         sources[dest] = destination_texts(value)
     changes, missing, cleared = [], [], []
-    rows = ledger.load()
-    merged_counts = profile_readme.merged_counts(rows)
-    for row in rows:
+    for row in ledger.load():
         for dest, texts in sources.items():
             if not unverified(records(row).get(dest)):
                 continue
-            found = next((digest for _, text, digest in texts if destination_mentioned(text, row, dest, merged_counts)), None)
+            found = next((digest for _, text, digest in texts if mentioned(text, row)), None)
             entry = {"destination": dest, "url": row["url"]}
             if found:
                 if audit_receipt(dest, row["url"], found):
@@ -372,19 +357,10 @@ def audit(interview_dir=None, readme=None, notebook_file=None, clear_missing=Fal
             "skipped": [d for d in DESTINATIONS if d not in sources]}
 
 
-def missing_references(destination, urls, file):
-    rows = ledger.load()
-    by_url = {row["url"]: row for row in rows}
-    merged_counts = profile_readme.merged_counts(rows)
+def missing_references(urls, file):
+    by_url = {row["url"]: row for row in ledger.load()}
     for url in urls:
-        row = by_url[url]
-        repo = canonical(row["repo"])
-        message = f'{url}: add {url} or "{repo} #{row["number"]}" on one line to {file}'
-        if destination == "profile":
-            aggregate = profile_readme.merged_url(repo, CONFIG["github_user"])
-            message += f", or [{repo}]({aggregate}) ({merged_counts[repo.lower()]})"
-            message += f"; bin/factory sync profile --readme {shlex.quote(str(file))} --write regenerates the block"
-        yield message
+        yield f'{url}: add {url} or "{canonical(by_url[url]["repo"])} #{by_url[url]["number"]}" on one line to {file}'
 
 
 def command(args):
@@ -392,7 +368,7 @@ def command(args):
         if args.sync_command == "status":
             print(json.dumps(status(), indent=2))
         elif args.sync_command == "profile":
-            profile(args.readme, args.write, args.metrics)
+            profile(args.readme, args.write)
         elif args.sync_command == "interview":
             interview(args.write)
         elif args.sync_command == "notebook":
@@ -401,11 +377,11 @@ def command(args):
             result = mark(args.destination, args.url, file=args.file, ref=args.ref, deferred=args.deferred)
             print(json.dumps(records(result)[args.destination] if args.url is not None else result, indent=2))
             if args.url is None and result["missing"]:
-                for message in missing_references(args.destination, result["missing"], args.file):
+                for message in missing_references(result["missing"], args.file):
                     print(message, file=sys.stderr)
                 return 1
         elif args.sync_command == "audit":
-            print(json.dumps(audit(args.interview_dir, args.readme, args.notebook_file, args.clear_missing), indent=2))
+            print(json.dumps(audit(args.interview_dir, args.notebook_file, args.clear_missing), indent=2))
         elif args.sync_command == "retro":
             result = retro.report(CONFIG["github_user"], args.since, write=args.write)
             print(json.dumps(result, indent=2))
@@ -418,10 +394,9 @@ def register(sub):
     parser = sub.add_parser("sync", help="derive local records and track destination receipts; never publishes")
     commands = parser.add_subparsers(dest="sync_command", required=True)
     commands.add_parser("status", help="list merged PRs still owed to each destination").set_defaults(fn=command)
-    p = commands.add_parser("profile", help="diff the local profile's merged block; never pushes")
+    p = commands.add_parser("profile", help="diff the generated card and top projects of the local profile; never pushes")
     p.add_argument("--readme")
     p.add_argument("--write", action="store_true")
-    p.add_argument("--metrics", help="published site metrics.json; the card repeats that snapshot")
     p.set_defaults(fn=command)
     p = commands.add_parser("interview", help="diff generated contribution tables and the index")
     p.add_argument("--write", action="store_true")
@@ -439,7 +414,6 @@ def register(sub):
     p.set_defaults(fn=command)
     p = commands.add_parser("audit", help="verify legacy receipts against explicitly supplied text")
     p.add_argument("--interview-dir")
-    p.add_argument("--readme")
     p.add_argument("--notebook-file")
     p.add_argument("--clear-missing", action="store_true", help="remove absent unverified receipts only for supplied destinations")
     p.set_defaults(fn=command)

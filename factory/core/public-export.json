@@ -351,7 +351,7 @@
     ".gitignore": "workspace/\nruns/\n.factory.local.json\n.receipt-key*\n__pycache__/\n*.pyc\nshift-logs/\n.shift-*.json\n*.lock\n",
     "ledger/prs.json": "[]\n",
     "lines/oss/profile-groups.json": "{\"groups\": []}\n",
-    "lines/oss/profile-highlights.json": "{\"active_contributor\": {\"minimum_merged\": 5, \"limit\": 6}, \"selected\": []}\n",
+    "lines/oss/profile-highlights.json": "{\"top\": 5}\n",
     "lines/oss/lanes.json": "{\"depth\": [], \"explore\": []}\n",
     "lessons/LESSONS.md": "# Lessons\n\nPrivate operational records are not part of this snapshot. Add local lessons with `bin/factory lessons add`.\n",
     ".github/workflows/pages.yml": "name: Dashboard\n\non:\n  push:\n    branches: [main]\n    paths: [\"site/**\"]\n  workflow_dispatch:\n\npermissions:\n  contents: read\n  pages: write\n  id-token: write\n\nconcurrency:\n  group: pages\n  cancel-in-progress: true\n\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/configure-pages@v5\n      - uses: actions/upload-pages-artifact@v3\n        with:\n          path: site\n      - id: deployment\n        uses: actions/deploy-pages@v4\n",

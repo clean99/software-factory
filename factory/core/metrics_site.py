@@ -51,15 +51,10 @@ BELT_Y, PITCH, FIRST_X, SPEED = 196, 116, 84, 120
 BIN_Y, LOOP_Y, SORT_X, BOARD_X = 318, 262, 846, 866
 ROWS = {"merged": (132, "good"), "open": (BELT_Y, "flow"), "closed": (260, "off")}
 
-STEPS = [
-    ("scout", "reads a problem someone reported"),
-    ("select", "asks who hits it and whether the project wants a fix"),
-    ("build", "writes the fix and a test that fails without it"),
-    ("verify", "a second agent tries to break it"),
-    ("gate", "reruns the proof, scans, binds the exact commit"),
-    ("ship", "opens the pull request and says it is automated"),
-]
-STEP_SECONDS = 2
+# The profile card's line: what the factory does, and at its end what a maintainer does.
+STEPS = ("scout", "select", "build", "verify", "gate", "ship")
+CARD_SECONDS = 10.5  # one change's way along that line
+
 
 def escape(value):
     return html.escape(str(value), quote=True)
@@ -869,100 +864,89 @@ def board(data, theme):
     return "\n".join(out) + "\n"
 
 
-def stats(data):
-    cohort = data["cohort"]
-    merge_rate, clean_rate = figure_rates(data)
-    return [
-        (count_text(data["merged_total"]), "merged pull requests", f"in {count_text(data['merged_projects'])} projects since {data['since']}"),
-        (merge_rate[0], "merge rate",
-         f"{count_text(merge_rate[1])} of {count_text(merge_rate[2])} opened 14+ days ago"),
-        (clean_rate[0], "merged without rework", f"{count_text(clean_rate[1])} of {count_text(clean_rate[2])} merges"),
-    ]
+def card_date(value):
+    """A date as the card prints it, such as "Oct 24"; anything else stays as it is."""
+    try:
+        date = dt.date.fromisoformat(value)
+    except ValueError:
+        return value
+    return f"{date:%b} {date.day}"
+
+
+def span(content, size, fill, weight=400, gap=0):
+    return f'<tspan font-size="{size}" font-weight="{weight}" fill="{fill}" dx="{gap}">{escape(content)}</tspan>'
+
+
+def text_line(x, y, *spans, anchor="start"):
+    return f'<text x="{x:g}" y="{y:g}" text-anchor="{anchor}">{"".join(spans)}</text>'
+
+
+def card_line(c, start, end, y):
+    """The line from scout to merged, its stops, and three changes on their way."""
+    left, right = start + 8, end - 8
+    pitch = (right - left) / len(STEPS)
+    out = [f'<path d="M{left} {y}H{right}" stroke="{c["edge"]}" stroke-width="2"/>',
+           f'<path d="M{left} {y}H{right - pitch:.1f}" stroke="{c["flow"]}" stroke-width="2" opacity=".35"/>']
+    for index, step in enumerate(STEPS):
+        x = left + index * pitch
+        out.append(f'<circle cx="{x:.1f}" cy="{y}" r="6" fill="{c["panel"]}" stroke="{c["flow"]}" stroke-width="2"/>')
+        out.append(text_line(x if index else start, y + 32, span(step, 13, c["muted"]), anchor="middle" if index else "start"))
+    out.append(f'<circle cx="{right}" cy="{y}" r="9" fill="{c["good"]}"/>')
+    out.append(f'<path d="M{right - 3.4:.1f} {y + .3:.1f}l2.4 2.5 4.6-5" fill="none" stroke="{c["panel"]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>')
+    out.append(text_line(end, y + 32, span("merged", 13, c["ink"], 600), anchor="end"))
+    for index in range(3):
+        timing = f'dur="{CARD_SECONDS}s" begin="-{index * CARD_SECONDS / 3:.2f}s" repeatCount="indefinite"'
+        out.append(f'<g class="moving"><rect x="-5" y="-5" width="10" height="10" rx="2.5" fill="{c["flow"]}">'
+                   f'<animate attributeName="fill" values="{c["flow"]};{c["flow"]};{c["good"]};{c["good"]}" keyTimes="0;.86;.95;1" {timing}/></rect>'
+                   f'<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.03;.96;1" {timing}/>'
+                   f'<animateMotion path="M{left} {y}H{right}" {timing}/></g>')
+    return out
 
 
 def banner(data, theme, compact=False):
+    """The profile card: what maintainers merged, the two rates, and the way of a change from scout to merged."""
     c = THEMES[theme]
-    width, height = (440, 466) if compact else (880, 308)
-    pad = 22 if compact else 28
-    total = len(STEPS) * STEP_SECONDS
+    width, height, pad = (440, 284, 24) if compact else (880, 262, 36)
+    merged, projects = count_text(data["merged_total"]), count_text(data["merged_projects"])
+    merge_rate, clean_rate = figure_rates(data)
     cohort = data["cohort"]
-    label = (f"This account's upstream contributions are run by Software Factory. Snapshot {data['as_of']}: {count_text(data['merged_total'])} merged pull "
-             f"requests in {count_text(data['merged_projects'])} projects since {data['since']}. Of {count_text(cohort['n'])} opened at least "
-             f"{cohort['maturity_days']} days ago, {count_text(cohort['merged'])} merged, {count_text(cohort['merged_no_rework'])} of them "
-             "without rework. Steps: scout, select, build, verify, gate, ship.")
+    label = (f"Software Factory, an agent pipeline. Snapshot {data['as_of']}: {merged} pull requests merged in {projects} open-source "
+             f"projects since {data['since']}. Of {count_text(cohort['n'])} opened at least {cohort['maturity_days']} days ago, "
+             f"{count_text(cohort['merged'])} merged, {count_text(cohort['merged_no_rework'])} of them without rework. "
+             f"Steps: {', '.join(STEPS)}, merged.")
     label += missing_counts(data, ("merged_total", "merged_projects"), ("n", "merged", "merged_no_rework"))
-    uid = f"{theme}{'c' if compact else 'w'}"
+
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{escape(label)}">',
         f"<title>{escape(label)}</title>",
-        "<style>"
-        f".mono{{font-family:{MONO}}}.sans{{font-family:{SANS}}}"
-        f".row{{animation:row {total}s linear infinite;opacity:.42}}"
-        f".mark{{animation:mark {total}s linear infinite;opacity:0}}"
-        f"@keyframes row{{0%,{100 / len(STEPS):.2f}%{{opacity:1}}{100 / len(STEPS) + 2:.2f}%,100%{{opacity:.42}}}}"
-        f"@keyframes mark{{0%,{100 / len(STEPS):.2f}%{{opacity:1}}{100 / len(STEPS) + 2:.2f}%,100%{{opacity:0}}}}"
-        ".belt{animation:belt .7s linear infinite}@keyframes belt{to{stroke-dashoffset:-16}}"
-        ".blink{animation:blink 1.2s steps(2,start) infinite}@keyframes blink{to{visibility:hidden}}"
-        "@media (prefers-reduced-motion: reduce){.row,.mark,.belt,.blink{animation:none}.row{opacity:1}.mark{opacity:1}.moving{display:none}}"
-        "</style>",
-        f'<defs><pattern id="g-{uid}" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="{c["grid"]}" stroke-width="1"/></pattern></defs>',
+        f"<style>text{{font-family:{SANS};font-variant-numeric:tabular-nums}}.count{{letter-spacing:-2px}}@media (prefers-reduced-motion: reduce){{.moving{{display:none}}}}</style>",
         f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="{c["panel"]}" stroke="{c["edge"]}"/>',
-        f'<rect x="1" y="1" width="{width - 2}" height="{height - 2}" rx="12" fill="url(#g-{uid})"/>',
-        f'<circle cx="{pad + 5}" cy="33" r="5" fill="{c["flow"]}"/>',
-        f'<text class="mono" x="{pad + 18}" y="38" font-size="13" font-weight="700" letter-spacing="1.4" fill="{c["ink"]}">RUN BY SOFTWARE FACTORY</text>',
     ]
+    ink, muted = c["ink"], c["muted"]
+    top = 38 if compact else 46
+    name, motto = span("Software Factory", 15, ink, 600), "an agent pipeline I design and operate"
     if compact:
-        out.append(f'<text class="sans" x="{pad}" y="60" font-size="12" fill="{c["muted"]}">Agents open the upstream pull requests, issues and replies.</text>')
-        out.append(f'<text class="mono" x="{width - pad}" y="38" font-size="10" letter-spacing="1" fill="{c["muted"]}" text-anchor="end">{escape(data["as_of"])}</text>')
+        out += [text_line(pad, top, name), text_line(pad, top + 21, span(motto, 13, muted))]
     else:
-        out.append(f'<text class="mono" x="{width - pad}" y="38" font-size="11.5" letter-spacing="1.2" fill="{c["muted"]}" text-anchor="end">SNAPSHOT {escape(data["as_of"])}</text>')
-        out.append(f'<text class="sans" x="{pad}" y="62" font-size="13" fill="{c["muted"]}">An agent pipeline opens this account\'s upstream pull requests, issues and replies. I design it and set its rules.</text>')
-    # Numbers.
-    numbers = stats(data)
-    top = 112 if compact else 124
-    column = (width - 2 * pad) / (1 if compact else len(numbers))
-    for index, (value, name, detail) in enumerate(numbers):
-        x = pad if compact else pad + index * column
-        y = top + (index * 62 if compact else 0)
-        size = 30 if compact else 40
-        out.append(f'<text class="mono" x="{x:.0f}" y="{y}" font-size="{size}" font-weight="700" letter-spacing="-1" fill="{c["good"] if index == 0 else c["ink"]}">{escape(value)}</text>')
-        if compact:
-            out.append(f'<text class="sans" x="{x + 120:.0f}" y="{y - 12}" font-size="13" font-weight="600" fill="{c["ink"]}">{escape(name)}</text>')
-            out.append(f'<text class="sans" x="{x + 120:.0f}" y="{y + 5}" font-size="11.5" fill="{c["muted"]}">{escape(detail)}</text>')
-        else:
-            out.append(f'<text class="sans" x="{x:.0f}" y="{y + 22}" font-size="13" font-weight="600" fill="{c["ink"]}">{escape(name)}</text>')
-            out.append(f'<text class="sans" x="{x:.0f}" y="{y + 39}" font-size="11.5" fill="{c["muted"]}">{escape(detail)}</text>')
-    # What the factory does, one step lit at a time.
-    first = (top + 3 * 62 - 16) if compact else 192
-    row_h = 22 if compact else 21
-    columns = 1 if compact else 2
-    per_column = len(STEPS) if compact else 3
-    out.append(f'<path d="M{pad} {first - 18}H{width - pad}" stroke="{c["edge"]}" stroke-width="1"/>')
-    for index, (name, text) in enumerate(STEPS):
-        col, line = divmod(index, per_column)
-        x = pad + col * (width - 2 * pad) / columns
-        y = first + line * row_h + 6
-        delay = index * STEP_SECONDS
-        out.append(f'<text class="mono mark" x="{x:.0f}" y="{y}" font-size="12" font-weight="700" fill="{c["flow"]}" style="animation-delay:{delay}s">&gt;</text>')
-        out.append(f'<g class="row" style="animation-delay:{delay}s"><text class="mono" x="{x + 14:.0f}" y="{y}" font-size="12" font-weight="700" letter-spacing=".6" fill="{c["ink"]}">{name}</text>'
-                   f'<text class="sans" x="{x + 70:.0f}" y="{y}" font-size="12" fill="{c["ink"]}">{escape(text)}</text></g>')
-    # A short belt along the bottom.
-    belt_y = height - 30
-    out.append(f'<path d="M{pad} {belt_y}H{width - pad}" stroke="{c["belt"]}" stroke-width="12" stroke-linecap="round" opacity=".25"/>')
-    out.append(f'<path class="belt" d="M{pad} {belt_y}H{width - pad}" stroke="{c["belt"]}" stroke-width="2" stroke-dasharray="6 10"/>')
-    travel = width - 2 * pad - 12
-    seconds = round(travel / 110, 2)
-    for k in range(4 if compact else 7):
-        offset = round(k * seconds / (4 if compact else 7), 2)
-        timing = f'dur="{seconds}s" begin="-{offset}s" repeatCount="indefinite"'
-        end = c["good"] if k % 4 else c["belt"]
-        out.append(f'<rect class="moving" x="-5" y="-5" width="10" height="10" rx="2.5" fill="{c["flow"]}">'
-                   f'<animateMotion path="M{pad + 6} {belt_y}H{pad + 6 + travel}" {timing}/>'
-                   f'<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.05;0.92;1" {timing}/>'
-                   f'<animate attributeName="fill" values="{c["flow"]};{c["flow"]};{end};{end}" keyTimes="0;0.7;0.8;1" {timing}/></rect>')
+        out.append(text_line(pad, top, name, span(motto, 14, muted, gap=10)))
+    out.append(text_line(width - pad, top, span(f"as of {card_date(data['as_of'])}", 13, muted), anchor="end"))
+    # The merged count is the one large number; its caption starts after the last digit.
+    size, base = (52, 126) if compact else (60, 122)
+    caption = pad + round(size * .56) * len(merged) + 20
+    since = f"in {projects} {'' if compact else 'open-source '}projects since {card_date(data['since'])}"
+    out += [f'<text class="count" x="{pad - 3}" y="{base}" font-size="{size}" font-weight="700" fill="{c["good"]}">{escape(merged)}</text>',
+            text_line(caption, base - 24, span("pull requests merged", 17, ink, 600)),
+            text_line(caption, base - 1, span(since, 14, muted))]
+    rates = ((merge_rate[0], "merge rate"), (clean_rate[0], "without rework"))
+    if compact:
+        for x, (value, meaning) in zip((pad, width / 2), rates):
+            out.append(text_line(x, base + 48, span(value, 20, ink, 600), span(meaning, 14, muted, gap=7)))
+    else:
+        for x, (value, meaning) in zip((638, 746), rates):
+            out += [text_line(x, base - 24, span(value, 24, ink, 600)), text_line(x, base - 1, span(meaning, 14, muted))]
+    out += card_line(c, pad, width - pad, height - 66)
     out.append("</svg>")
     return "\n".join(out) + "\n"
-
 
 
 GATE_FIGURE_WIDTH, GATE_FIGURE_HEIGHT = 960, 420

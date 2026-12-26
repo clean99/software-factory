@@ -11,7 +11,7 @@ The factory stops presenting its work as hand-written. Contributions are openly 
 - Where a project's rules ask contributors to disclose AI use, the pull request description discloses it. Elsewhere the description carries no factory footer or pipeline link (owner, 2026-11-27); asked directly where a contribution came from, the factory answers truthfully and never claims human authorship or review. Commits keep each project's own conventions.
 - A project whose rules ban or restrict AI-generated contributions is not a candidate. Where a project asks for a disclosure in a set format, the factory uses that format.
 - Pull requests opened before 2026-11-20 are left as they are.
-- The GitHub profile says plainly that the account is automated, shows the generated status card and daily activity, and links the factory's home page, source and status board.
+- The GitHub profile says plainly that the account's contributions are run by the factory, shows the status card and the five projects with the most merged pull requests, and links the factory's home page, source and status board (owner, 2026-12-26: only the top five, each with a link to our pull requests).
 
 The owner talks about how the factory is engineered: architecture, gates, review independence, evaluation, cost, running on cheaper models, failure modes and their fixes. Individual pull requests are evidence, not the story.
 
@@ -29,7 +29,7 @@ The owner talks about how the factory is engineered: architecture, gates, review
 | Public factory repository | The factory's code, tests, schedules, docs, lessons and metrics, exported from this private repository after a leak scan. Records that carry personal data stay here. |
 | Home page | The landing page at `public.dashboard_url`, explaining the factory through its process, outcomes and evidence. |
 | Status board | `board.html` beside the landing page, built from the metrics and published with the public repository. The public snapshot is refreshed after daily sessions, not from unreviewed weekly changes. |
-| GitHub profile | A plain statement that the account's pull requests are automated, a generated text status card, daily activity and links to the home page, source and status board. The factory is the only pinned repository. |
+| GitHub profile | A plain statement that the factory runs the account's contributions, the status card, the top five projects and links to the home page, source and status board. The factory is the only pinned repository. |
 
 ## Metrics
 

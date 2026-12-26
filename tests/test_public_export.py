@@ -259,7 +259,7 @@ class PublicExportTests(unittest.TestCase):
         for name in links:
             self.assertTrue((self.out / name.split('#', 1)[0]).is_file(), name)
         self.assertEqual(json.loads((self.out / 'lines/oss/profile-highlights.json').read_text()),
-                         {'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': []})
+                         {'top': 5})
         self.assertEqual({p.stem for p in (self.out / 'tests').glob('test_*.py')}, set(rules['tests']['included']))
 
     def test_readme_daily_placeholders_use_the_retained_local_day(self):
@@ -320,11 +320,10 @@ class PublicExportTests(unittest.TestCase):
         self.config["public"]["disclosure_since"] = "2026-11-20"
         projected = public.public_config(self.config)
         self.assertEqual(projected["public"], self.config["public"])
-        with patch.dict(public.CONFIG, projected, clear=True), patch.object(profile_readme, 'load_highlights', return_value={
-                'active_contributor': {'minimum_merged': 5, 'limit': 6}, 'selected': []}):
+        with patch.dict(public.CONFIG, projected, clear=True):
             url = "https://github.com/" + projected["public"]["repository"]
             self.assertIn(url, disclosure.default_line())
-            self.assertIn(url, profile_readme.portfolio([], "fixture-owner"))
+            self.assertIn(f'href="{projected["public"]["dashboard_url"]}"', profile_readme.card())
             self.assertEqual(metrics.public_links(projected)["repository"], url)
         self.assertNotIn("portfolio", projected)
         self.assertNotIn("public_repository", projected)

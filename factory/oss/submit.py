@@ -318,7 +318,7 @@ def update_existing(item, pr, dry_run=False):
     reason = remote_changed(item, head) or inputs_changed(item, head, text)
     if reason:
         return {"ok": False, "reason": reason, "url": pr["url"]}
-    meta.update(status="submitted", updated_at=iso(), pushed_head=head)
+    meta.update(status="submitted", updated_at=iso(), pushed_head=head, pushed_at=iso())
     item.save()
     return {"ok": True, "url": pr["url"], "updated": True, "from": remote_head, "to": head, "forced": bool(remote_head and not fast_forward)}
 

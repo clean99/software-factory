@@ -73,8 +73,8 @@ Rules in force as of 2026-12-15. [Decisions](decisions.md) preserves the dated s
 ## Records
 
 - Keep the ledger authoritative for PR outcomes and never bulk-rewrite item status to match it (2026-11-10).
-- Update the profile immediately when a merge is observed rather than holding it for the end of the shift (2026-11-07).
-- Keep a destination receipt for profile, teaching and knowledge records; deferred or unverified work remains owed, and teaching work does not delay a ready profile update (2026-11-10).
+- The profile page shows only the status card, the owner's own lines and the five projects with the most merged PRs, each with a link to our PRs there. It is refreshed when that table changes; an ordinary merge needs no profile work (2026-12-26).
+- Keep a destination receipt for teaching and knowledge records; deferred or unverified work remains owed. The profile page needs none (2026-12-26).
 - Record closed-but-adopted contributions as `adopted_in` on their ledger rows; only actual merges count in merge metrics (2026-11-10).
 - Present merged work and released projects with concrete user impact, grouped by area and repository, without star-count padding or private identity details (2026-11-02).
 - Capture lessons from closed or silent PRs and meaningful maintainer feedback, then route them to checks, role briefs, repository cards or procedures rather than asking every worker to read the history (2026-11-10).
