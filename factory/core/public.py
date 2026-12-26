@@ -419,7 +419,8 @@ def validate_history(clone, rules, config):
                     continue
                 header, name = entry.split("\t", 1)
                 mode, kind, oid = header.split()
-                if not public_path(name, rules):
+                # A file that was public and is gone since stays in the history, which is scanned like any other.
+                if not public_path(name, rules) and name not in rules.get("retired", []):
                     raise ValueError(f"unlisted public path in snapshot history: {name}")
                 if mode not in {"100644", "100755"} or kind != "blob":
                     raise ValueError("public history contains a symlink or submodule")

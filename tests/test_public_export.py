@@ -642,6 +642,25 @@ class PublicExportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unlisted public path"):
                     public.snapshot_plan(self.out, clone=fixture, config=self.config)
 
+    def test_a_retired_file_may_stay_in_history_but_not_return(self):
+        self.assertTrue(self.export()["ok"])
+        name = "factory/gone.py"
+        self.rules["retired"] = [name]
+        fixture = self.repository("retired", public.SNAPSHOT_MARKER)
+        path = fixture / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+        self.git(fixture, "add", name)
+        self.git(fixture, "commit", "-m", public.SNAPSHOT_MARKER)
+        path.unlink()
+        self.git(fixture, "add", "--all")
+        self.git(fixture, "commit", "-m", public.SNAPSHOT_MARKER)
+        self.assertTrue(public.snapshot_plan(self.out, clone=fixture, config=self.config)["ok"])
+        (self.out / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.out / name).write_text("{}\n")
+        with self.assertRaisesRegex(ValueError, "unlisted public path"):
+            public.snapshot_plan(self.out, clone=fixture, config=self.config)
+
     def test_current_snapshot_rejects_unlisted_paths(self):
         self.assertTrue(self.export()["ok"])
         (self.out / "unreviewed.txt").write_text("Ordinary synthetic notes\n")

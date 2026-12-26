@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-26T02:21:43+00:00",
+  "generated_at": "2026-12-26T02:29:55+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-26T02:04:40+00:00",
@@ -535,7 +535,7 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 551,
+        "covered": 553,
         "total": 894
       },
       "reason": null,
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 605
+        "total": 606
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 16010.6,
+      "value": 16013.5,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 563,
-        "total": 605
+        "covered": 564,
+        "total": 606
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 49230,
+      "value": 49278,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 563,
-        "total": 605
+        "covered": 564,
+        "total": 606
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -685,44 +685,44 @@
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 605,
-        "total": 605
+        "covered": 606,
+        "total": 606
       },
       "reason": null,
       "note": null,
-      "numerator": 485,
-      "denominator": 605,
+      "numerator": 486,
+      "denominator": 606,
       "since": "2026-11-12"
     },
     "factory_test_count": {
       "label": "Factory test count",
       "group": "Factory health",
-      "value": 2155,
+      "value": null,
       "unit": "count",
-      "status": "tracked",
+      "status": "not_tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
       "source": "Full-suite runner JSON report supplied with --suite-report",
       "coverage": {
-        "covered": 1,
+        "covered": 0,
         "total": 1
       },
-      "reason": null,
-      "note": "Recorded suite passed."
+      "reason": "No valid full-suite report supplied. Capture tests/run_suite.py --json and pass that file with --suite-report.",
+      "note": null
     },
     "factory_test_runtime": {
       "label": "Factory test runtime",
       "group": "Factory health",
-      "value": 352.417,
+      "value": null,
       "unit": "seconds",
-      "status": "tracked",
+      "status": "not_tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
       "source": "Full-suite runner JSON report supplied with --suite-report",
       "coverage": {
-        "covered": 1,
+        "covered": 0,
         "total": 1
       },
-      "reason": null,
-      "note": "Recorded suite passed."
+      "reason": "No valid full-suite report supplied. Capture tests/run_suite.py --json and pass that file with --suite-report.",
+      "note": null
     },
     "factory_defects_found": {
       "label": "Factory defects found",
@@ -763,8 +763,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 322,
-        "total": 322
+        "covered": 327,
+        "total": 327
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -965,7 +965,7 @@
         "large_or_proposal_count": 4,
         "weekly_merge_share": 0.2602,
         "weekly_no_rework_share": 0.6875,
-        "weekly_shift_completion_share": 0.9254,
+        "weekly_shift_completion_share": 0.9256,
         "median_lead_hours": 1.31,
         "lead_time_samples": 123,
         "review_fix_hours": 0.711,
@@ -6326,7 +6326,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 349,
+    "missing_files": 347,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -6336,10 +6336,10 @@
   "population": {
     "prs": 390,
     "items": 894,
-    "shift_summaries": 605,
+    "shift_summaries": 606,
     "projects": 117,
     "merged_projects": 47,
-    "command_receipts": 33393
+    "command_receipts": 33408
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

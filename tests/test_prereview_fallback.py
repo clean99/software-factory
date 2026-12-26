@@ -25,6 +25,12 @@ class FallbackRoutingTests(unittest.TestCase):
             "subagent_model": "sonnet",
             "zone": "Asia/Singapore",
         }
+        # Keep the live shift logs' model hold out of the time-window routing test.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        holder = patch.object(SHIFT, "logs_dir", return_value=pathlib.Path(temporary.name))
+        holder.start()
+        self.addCleanup(holder.stop)
 
     def test_fallback_active_before_deadline_and_reverts_after(self):
         before = dt.datetime(2026, 12, 17, 10, 0, tzinfo=dt.timezone.utc)

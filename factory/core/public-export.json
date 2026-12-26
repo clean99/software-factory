@@ -347,10 +347,12 @@
       }
     ]
   },
+  "retired": [
+    "lines/oss/profile-groups.json"
+  ],
   "generated": {
     ".gitignore": "workspace/\nruns/\n.factory.local.json\n.receipt-key*\n__pycache__/\n*.pyc\nshift-logs/\n.shift-*.json\n*.lock\n",
     "ledger/prs.json": "[]\n",
-    "lines/oss/profile-groups.json": "{\"groups\": []}\n",
     "lines/oss/profile-highlights.json": "{\"top\": 5}\n",
     "lines/oss/lanes.json": "{\"depth\": [], \"explore\": []}\n",
     "lessons/LESSONS.md": "# Lessons\n\nPrivate operational records are not part of this snapshot. Add local lessons with `bin/factory lessons add`.\n",

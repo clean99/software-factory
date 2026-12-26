@@ -99,7 +99,7 @@ A failed issue read prints “Repair the failed observation” and cannot be ack
 The 15-minute event loop writes what it finds wrong with the factory to `workspace/state/incidents.json`, and the shift report in `next` lists it until it is over. Repair it like any other work:
 
 - `stale-worker-lease`: the holder is gone; `bin/factory lease status` names it. Release it only when no worker of that run is alive.
-- `public-publish-failed`: run `bin/factory public publish` as the event loop log (`event-loop.log` in the shift logs) shows it and fix what it reports.
+- `public-publish-failed`: run `bin/factory public publish` as the event loop log (`event-loop.log` in the shift logs) shows it and fix what it reports. A path removed from `public-export.json` while the published snapshot history still contains it fails with `unlisted public path in snapshot history`; list it under `retired` in `public-export.json` so history validation keeps accepting it while new snapshots never export it.
 - `mail-unsent`: a mail to the owner failed or a step for it could not be read; the event loop log names the error, and the queue is kept.
 - `mail-unread`: the replies of the owner cannot be read; `bin/factory mail poll --dry-run` shows the error. Never print the mail settings.
 - `scheduler-down`, `radar-silent`, `consecutive-shift-failures`: read the last lines of the scheduler's log. The owner is asked only after half a day without recovery.
