@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-25T23:26:13+00:00",
+  "generated_at": "2026-12-26T01:36:47+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-25T11:36:07+00:00",
@@ -287,42 +287,42 @@
     "cohort_merge_rate": {
       "label": "Cohort merge rate",
       "group": "Outcome",
-      "value": 0.565,
+      "value": 0.548,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged / all PRs opened on or before the date 14 days before the snapshot date (UTC). Closed and unanswered PRs stay in the denominator; exact timestamps establish opening dates.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 239,
-        "total": 239
+        "covered": 248,
+        "total": 248
       },
       "reason": null,
       "note": "95% Wilson interval assumes independent PRs; repository clustering limits that assumption.",
-      "numerator": 135,
-      "denominator": 239,
+      "numerator": 136,
+      "denominator": 248,
       "interval": [
-        0.5015,
-        0.6262
+        0.4862,
+        0.6091
       ],
-      "open": 87,
-      "closed": 17
+      "open": 93,
+      "closed": 19
     },
     "merged_no_rework_share": {
       "label": "Merged without rework",
       "group": "Outcome",
-      "value": 0.733,
+      "value": 0.735,
       "unit": "percent",
       "status": "tracked",
       "definition": "Merged without rework: merged with no formal change request, no content change pushed by the author after opening, and no repair by a maintainer before merging / merged. Uses cohort merges with complete cached histories. Unclassified maintainer edits count against the share. Maintainer scope changes, refactors, style changes, tests, release notes, bot commits and base merges are recorded and do not count; merge-from-base commits are excluded.",
       "source": "Saved role-only PR history; validated outcome classifications",
       "coverage": {
-        "covered": 135,
-        "total": 135
+        "covered": 136,
+        "total": 136
       },
       "reason": null,
       "note": "Incomplete merged histories are excluded from this denominator and reduce coverage. Commit dates proxy ordinary push times; force-push times are exact.",
-      "numerator": 99,
-      "denominator": 135,
+      "numerator": 100,
+      "denominator": 136,
       "unclassified_edits": 0
     },
     "decided_merge_rate": {
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 890,
+      "value": 891,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 890,
-        "total": 890
+        "covered": 891,
+        "total": 891
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -505,8 +505,8 @@
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 890,
-        "total": 890
+        "covered": 891,
+        "total": 891
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 884,
-        "total": 890
+        "covered": 885,
+        "total": 891
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 550,
-        "total": 890
+        "covered": 551,
+        "total": 891
       },
       "reason": null,
       "note": null
@@ -544,14 +544,14 @@
     "sent_back_review": {
       "label": "Sent back by independent review",
       "group": "Filtering",
-      "value": 123,
+      "value": 124,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 461,
-        "total": 890
+        "covered": 462,
+        "total": 891
       },
       "reason": null,
       "note": null
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 598
+        "total": 600
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 15945.3,
+      "value": 15956.3,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 556,
-        "total": 598
+        "covered": 558,
+        "total": 600
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 48933,
+      "value": 48985,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 556,
-        "total": 598
+        "covered": 558,
+        "total": 600
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.799,
+      "value": 0.8,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 598,
-        "total": 598
+        "covered": 600,
+        "total": 600
       },
       "reason": null,
       "note": null,
-      "numerator": 478,
-      "denominator": 598,
+      "numerator": 480,
+      "denominator": 600,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -965,7 +965,7 @@
         "large_or_proposal_count": 4,
         "weekly_merge_share": 0.2623,
         "weekly_no_rework_share": 0.4375,
-        "weekly_shift_completion_share": 0.9243,
+        "weekly_shift_completion_share": 0.9246,
         "median_lead_hours": 1.309,
         "lead_time_samples": 122,
         "review_fix_hours": 0.711,
@@ -986,23 +986,23 @@
   },
   "rolling_30d": {
     "window_days": 30,
-    "as_of": "2026-12-25",
-    "since": "2026-11-25",
-    "opened": 215,
-    "merged": 66,
-    "merged_no_rework": 41,
+    "as_of": "2026-12-26",
+    "since": "2026-11-26",
+    "opened": 201,
+    "merged": 61,
+    "merged_no_rework": 37,
     "closed": 17,
-    "open": 132,
-    "decided_merge_rate": 0.7952,
+    "open": 123,
+    "decided_merge_rate": 0.7821,
     "matured_window_days": 45,
-    "matured_since": "2026-11-10",
-    "matured_cutoff": "2026-12-11",
-    "matured_n": 114,
+    "matured_since": "2026-11-11",
+    "matured_cutoff": "2026-12-12",
+    "matured_n": 122,
     "matured_merged": 34,
     "matured_no_rework": 28,
-    "matured_closed": 5,
-    "matured_open": 75,
-    "matured_merge_rate": 0.2982,
+    "matured_closed": 7,
+    "matured_open": 81,
+    "matured_merge_rate": 0.2787,
     "matured_no_rework_rate": 0.8235
   },
   "milestones": [
@@ -1025,19 +1025,19 @@
   "cohort": {
     "maturity_days": 14,
     "min_sample": 20,
-    "as_of": "2026-12-25",
-    "cutoff": "2026-12-11",
-    "n": 239,
+    "as_of": "2026-12-26",
+    "cutoff": "2026-12-12",
+    "n": 248,
     "first_opened": "2026-10-24",
-    "last_opened": "2026-12-11",
-    "merged": 135,
-    "merged_no_rework": 99,
+    "last_opened": "2026-12-12",
+    "merged": 136,
+    "merged_no_rework": 100,
     "merged_reworked": 36,
     "merged_unverified": 0,
     "maintainer_edits_neutral": 22,
-    "closed": 17,
-    "open": 87,
-    "excluded_recent": 150,
+    "closed": 19,
+    "open": 93,
+    "excluded_recent": 141,
     "excluded_undated": 0
   },
   "by_repository": [
@@ -1147,12 +1147,12 @@
     },
     {
       "repository": "other",
-      "repositories": 72,
-      "opened": 119,
-      "merged": 38,
-      "merged_no_rework": 28,
-      "closed": 11,
-      "open": 70
+      "repositories": 77,
+      "opened": 128,
+      "merged": 39,
+      "merged_no_rework": 29,
+      "closed": 13,
+      "open": 76
     }
   ],
   "pull_requests": [
@@ -4031,7 +4031,7 @@
       "opened": "2026-12-10",
       "in_cohort": true,
       "bucket": "open",
-      "reason": "no-reply",
+      "reason": "in-review",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -4113,7 +4113,7 @@
       "repository": "bellard/quickjs",
       "number": 659,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4125,7 +4125,7 @@
       "repository": "bellard/quickjs",
       "number": 660,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "closed",
       "reason": "superseded",
       "flags": [],
@@ -4137,7 +4137,7 @@
       "repository": "dajobe/raptor",
       "number": 99,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "merged_no_rework",
       "reason": null,
       "flags": [],
@@ -4149,7 +4149,7 @@
       "repository": "flydrive-js/core",
       "number": 27,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4161,7 +4161,7 @@
       "repository": "select2/select2",
       "number": 6528,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -4173,7 +4173,7 @@
       "repository": "select2/select2",
       "number": 6530,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -4185,7 +4185,7 @@
       "repository": "shopware/meteor",
       "number": 1571,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "in-review",
       "flags": [],
@@ -4197,7 +4197,7 @@
       "repository": "swisspost/design-system",
       "number": 9081,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "closed",
       "reason": "superseded",
       "flags": [],
@@ -4209,7 +4209,7 @@
       "repository": "trustlab-org/SecureForge",
       "number": 66,
       "opened": "2026-12-12",
-      "in_cohort": false,
+      "in_cohort": true,
       "bucket": "open",
       "reason": "no-reply",
       "flags": [],
@@ -5996,6 +5996,18 @@
     ],
     "closed": [
       {
+        "key": "superseded",
+        "n": 6,
+        "pull_requests": [
+          "https://github.com/assistant-ui/assistant-ui/pull/10160",
+          "https://github.com/bellard/quickjs/pull/660",
+          "https://github.com/effect-ts/effect/pull/11494",
+          "https://github.com/mantinedev/mantine/pull/9512",
+          "https://github.com/oxc-project/oxc/pull/30835",
+          "https://github.com/swisspost/design-system/pull/9081"
+        ]
+      },
+      {
         "key": "no-real-user",
         "n": 4,
         "pull_requests": [
@@ -6003,16 +6015,6 @@
           "https://github.com/postcss/postcss/pull/2182",
           "https://github.com/vercel/ai/pull/24322",
           "https://github.com/withastro/starlight/pull/4314"
-        ]
-      },
-      {
-        "key": "superseded",
-        "n": 4,
-        "pull_requests": [
-          "https://github.com/assistant-ui/assistant-ui/pull/10160",
-          "https://github.com/effect-ts/effect/pull/11494",
-          "https://github.com/mantinedev/mantine/pull/9512",
-          "https://github.com/oxc-project/oxc/pull/30835"
         ]
       },
       {
@@ -6069,17 +6071,19 @@
     "open": [
       {
         "key": "no-reply",
-        "n": 74,
+        "n": 77,
         "pull_requests": [
           "https://github.com/ajaishankar/openapi-typescript-fetch/pull/75",
           "https://github.com/autonumeric/autonumeric/pull/839",
           "https://github.com/autonumeric/autonumeric/pull/840",
+          "https://github.com/bellard/quickjs/pull/659",
           "https://github.com/cline/cline/pull/15325",
           "https://github.com/copilotkit/copilotkit/pull/7979",
           "https://github.com/copilotkit/copilotkit/pull/8777",
           "https://github.com/danthedeckie/simpleeval/pull/216",
           "https://github.com/davidmyersdev/vite-plugin-node-polyfills/pull/165",
           "https://github.com/dip/cmdk/pull/427",
+          "https://github.com/flydrive-js/core/pull/27",
           "https://github.com/gpac/mp4box.js/pull/594",
           "https://github.com/graffle-js/graffle/pull/1508",
           "https://github.com/iarna/iarna-toml/pull/66",
@@ -6096,7 +6100,6 @@
           "https://github.com/mantinedev/mantine/pull/9387",
           "https://github.com/mysqljs/mysql/pull/2593",
           "https://github.com/node-saml/node-saml/pull/530",
-          "https://github.com/node-saml/node-saml/pull/531",
           "https://github.com/npkgz/cli-progress/pull/166",
           "https://github.com/npkgz/cli-progress/pull/167",
           "https://github.com/npkgz/cli-progress/pull/168",
@@ -6118,6 +6121,7 @@
           "https://github.com/samchon/typia/pull/2567",
           "https://github.com/scottrippey/next-router-mock/pull/155",
           "https://github.com/scottrippey/next-router-mock/pull/156",
+          "https://github.com/select2/select2/pull/6530",
           "https://github.com/sidorares/node-mysql2/pull/4726",
           "https://github.com/solidjs/solid-router/pull/747",
           "https://github.com/solidjs/solid-router/pull/754",
@@ -6128,6 +6132,7 @@
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/570",
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/571",
           "https://github.com/sveltejs/prettier-plugin-svelte/pull/572",
+          "https://github.com/trustlab-org/secureforge/pull/66",
           "https://github.com/typestrong/fork-ts-checker-webpack-plugin/pull/913",
           "https://github.com/unovue/shadcn-vue/pull/2034",
           "https://github.com/unovue/shadcn-vue/pull/2035",
@@ -6149,7 +6154,7 @@
       },
       {
         "key": "in-review",
-        "n": 13,
+        "n": 16,
         "pull_requests": [
           "https://github.com/berriai/litellm/pull/48324",
           "https://github.com/csstree/stylelint-validator/pull/65",
@@ -6157,6 +6162,9 @@
           "https://github.com/haraldk/twelvemonkeys/pull/1432",
           "https://github.com/meta/lexical/pull/9677",
           "https://github.com/msgspec/msgspec/pull/1411",
+          "https://github.com/node-saml/node-saml/pull/531",
+          "https://github.com/select2/select2/pull/6528",
+          "https://github.com/shopware/meteor/pull/1571",
           "https://github.com/simonwep/pickr/pull/367",
           "https://github.com/swisspost/design-system/pull/9080",
           "https://github.com/tanstack/virtual/pull/1360",
@@ -6310,11 +6318,11 @@
   },
   "population": {
     "prs": 389,
-    "items": 890,
-    "shift_summaries": 598,
+    "items": 891,
+    "shift_summaries": 600,
     "projects": 117,
     "merged_projects": 46,
-    "command_receipts": 33260
+    "command_receipts": 33375
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

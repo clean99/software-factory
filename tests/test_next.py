@@ -1581,6 +1581,31 @@ class NextActions(unittest.TestCase):
             self.clock += dt.timedelta(minutes=5)
             self.assertFalse(nextaction.follow_replied(item, [event, self.event("maintainer-comment", key="later")]))
 
+    def test_no_reply_disposition_settles_feedback_on_a_head_the_maintainer_pushed(self):
+        THEIRS, LATER = "b" * 40, "c" * 40
+        item = self.item("bot-command", status="submitted", pr_url="https://github.com/o/r/pull/1", pushed_head=HEAD)
+        row = self.row(item=str(item.dir.relative_to(self.root)), head_sha=THEIRS)
+        event = self.event("maintainer-comment", row)
+        saved = {"head": THEIRS, "event_keys": [event["key"]], "reply_file": None, "reply_required": False,
+                 "requests": [{"request": "bot command", "disposition": "not for us", "evidence": ["receipt"]}]}
+        write_json(item.file("follow.json"), saved)
+        self.assertTrue(nextaction.follow_replied(item, [event]))
+        self.assertEqual(nextaction.human_waiting(item, [event]), [])
+        self.assertIsNone(self.wave())
+        for name, change in (("never observed", {"head": LATER}), ("no head recorded", {"head": None})):
+            with self.subTest(name):
+                write_json(item.file("follow.json"), {**saved, **change})
+                self.assertFalse(nextaction.follow_replied(item, [event]))
+        write_json(item.file("follow.json"), saved)
+        item.meta["head"] = LATER  # our branch holds a commit that is not pushed
+        item.save()
+        self.assertFalse(nextaction.follow_replied(item, [event]))
+        item.meta["head"] = HEAD
+        item.save()
+        write_json(self.ledger, [{**row, "head_sha": LATER}])  # the maintainer pushed again after the disposition
+        self.assertFalse(nextaction.follow_replied(item, [event]))
+        self.assertEqual(self.wave()["tasks"][0]["role"], "follow")
+
     def test_a_missing_checkout_does_not_stop_next(self):
         item, event = self.answered()
         with patch.object(Item, "head_sha", side_effect=CommandError("no such branch")):

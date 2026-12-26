@@ -968,7 +968,9 @@ def follow_prepared(item, events, head):
 
 
 def settled_without_reply(item, data):
-    """A recorded no-reply disposition settles feedback only while the published head is unchanged."""
+    """A recorded no-reply disposition settles feedback only while the published head is unchanged. The published head is
+    our last push, or the commit a maintainer pushed after it: `pushed_head` never names their commit, so the live head
+    of the last sweep does (node-saml #531, 2026-12-26). Our branch may hold no unpushed work in either case."""
     if data.get("reply_required") is not False or data.get("reply_file") or data.get("replies"):
         return False
     requests = data.get("requests") or []
@@ -979,7 +981,16 @@ def settled_without_reply(item, data):
         head = item.head_sha()
     except (CommandError, OSError, KeyError):
         return False
-    return bool(head) and data.get("head") == head == item.meta.get("pushed_head")
+    if not head or head != item.meta.get("pushed_head"):
+        return False
+    return data.get("head") == head or bool(data.get("head")) and data["head"] == observed_head(item)
+
+
+def observed_head(item):
+    """The head of the item's PR at the last sweep, or None."""
+    url = item.meta.get("pr_url")
+    row = next((r for r in ledger.load() if r.get("url") == url), None) if url else None
+    return (row or {}).get("head_sha")
 
 
 def posted_at(item, name, thread, newest):
