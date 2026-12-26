@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-26T02:13:51+00:00",
+  "generated_at": "2026-12-26T02:21:43+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-26T02:04:40+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 891,
+      "value": 894,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 891,
-        "total": 891
+        "covered": 894,
+        "total": 894
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -505,8 +505,8 @@
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 891,
-        "total": 891
+        "covered": 894,
+        "total": 894
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 885,
-        "total": 891
+        "covered": 888,
+        "total": 894
       },
       "reason": null,
       "note": null
@@ -536,7 +536,7 @@
       "source": "Item value-review records",
       "coverage": {
         "covered": 551,
-        "total": 891
+        "total": 894
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 462,
-        "total": 891
+        "total": 894
       },
       "reason": null,
       "note": null
@@ -697,32 +697,32 @@
     "factory_test_count": {
       "label": "Factory test count",
       "group": "Factory health",
-      "value": null,
+      "value": 2155,
       "unit": "count",
-      "status": "not_tracked",
+      "status": "tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
       "source": "Full-suite runner JSON report supplied with --suite-report",
       "coverage": {
-        "covered": 0,
+        "covered": 1,
         "total": 1
       },
-      "reason": "No valid full-suite report supplied. Capture tests/run_suite.py --json and pass that file with --suite-report.",
-      "note": null
+      "reason": null,
+      "note": "Recorded suite passed."
     },
     "factory_test_runtime": {
       "label": "Factory test runtime",
       "group": "Factory health",
-      "value": null,
+      "value": 352.417,
       "unit": "seconds",
-      "status": "not_tracked",
+      "status": "tracked",
       "definition": "Test count or wall-clock runtime from the explicitly supplied full-suite runner report; never inferred from source or unrelated item tests.",
       "source": "Full-suite runner JSON report supplied with --suite-report",
       "coverage": {
-        "covered": 0,
+        "covered": 1,
         "total": 1
       },
-      "reason": "No valid full-suite report supplied. Capture tests/run_suite.py --json and pass that file with --suite-report.",
-      "note": null
+      "reason": null,
+      "note": "Recorded suite passed."
     },
     "factory_defects_found": {
       "label": "Factory defects found",
@@ -6326,7 +6326,7 @@
     }
   ],
   "input_quality": {
-    "missing_files": 346,
+    "missing_files": 349,
     "unreadable_files": 1,
     "invalid_pr_rows": 0,
     "duplicate_pr_rows": 0,
@@ -6335,11 +6335,11 @@
   },
   "population": {
     "prs": 390,
-    "items": 891,
+    "items": 894,
     "shift_summaries": 605,
     "projects": 117,
     "merged_projects": 47,
-    "command_receipts": 33388
+    "command_receipts": 33393
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
