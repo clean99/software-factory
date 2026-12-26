@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-12-26T05:36:32+00:00",
+  "generated_at": "2026-12-26T05:40:00+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-26T02:04:40+00:00",
@@ -484,14 +484,14 @@
     "candidates_found": {
       "label": "Recorded candidates",
       "group": "Filtering",
-      "value": 907,
+      "value": 908,
       "unit": "count",
       "status": "partial",
       "definition": "OSS item records persisted under the runs directory; pre-item scouting ideas are not counted.",
       "source": "Item metadata",
       "coverage": {
-        "covered": 907,
-        "total": 907
+        "covered": 908,
+        "total": 908
       },
       "reason": null,
       "note": "This is the persisted candidate population, not all opportunities inspected."
@@ -505,8 +505,8 @@
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
       "source": "Item metadata: status, pr_url; PR ledger item references",
       "coverage": {
-        "covered": 907,
-        "total": 907
+        "covered": 908,
+        "total": 908
       },
       "reason": null,
       "note": null
@@ -520,8 +520,8 @@
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
       "source": "Item qualify records",
       "coverage": {
-        "covered": 901,
-        "total": 907
+        "covered": 902,
+        "total": 908
       },
       "reason": null,
       "note": null
@@ -535,8 +535,8 @@
       "definition": "Candidates with a complete structured value review whose verdict is drop. Legacy prose is not classified.",
       "source": "Item value-review records",
       "coverage": {
-        "covered": 565,
-        "total": 907
+        "covered": 566,
+        "total": 908
       },
       "reason": null,
       "note": null
@@ -551,7 +551,7 @@
       "source": "Item review files and numbered review archives",
       "coverage": {
         "covered": 467,
-        "total": 907
+        "total": 908
       },
       "reason": null,
       "note": null
@@ -6383,11 +6383,11 @@
   },
   "population": {
     "prs": 394,
-    "items": 907,
+    "items": 908,
     "shift_summaries": 615,
     "projects": 117,
     "merged_projects": 49,
-    "command_receipts": 33982
+    "command_receipts": 33995
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
