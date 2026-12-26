@@ -17,7 +17,7 @@ and a public record of what their maintainers did with them.
 <picture><source media="(prefers-color-scheme: dark)" srcset="site/line-dark.svg"><img src="site/line-light.svg" width="960" alt="The factory line: intake, select, build, verify, gate, deliver, outcome. Select, verify and gate can take a change off the line, and outcomes come back as lessons. The current counts are in the next paragraph."></picture>
 </p>
 
-As of 2026-12-26: 390 pull requests opened since 2026-10-24 in 117 projects. 179 merged, 30 closed without merge, 181 still open. I design and operate the factory. Agents do the contributions. Code decides what may ship.
+As of 2026-12-26: 391 pull requests opened since 2026-10-24 in 117 projects. 181 merged, 30 closed without merge, 180 still open. I design and operate the factory. Agents do the contributions. Code decides what may ship.
 
 On 2026-12-26 (Asia/Singapore): 14 opened, 7 merged, 1 closed without merge.
 
