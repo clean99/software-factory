@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-01T22:31:01+00:00",
+  "generated_at": "2027-01-01T22:45:26+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-31T22:40:17+00:00",
@@ -242,7 +242,7 @@
     "prs_merged": {
       "label": "PRs merged",
       "group": "Output",
-      "value": 244,
+      "value": 245,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved merged outcome.",
@@ -257,7 +257,7 @@
     "prs_open": {
       "label": "PRs open",
       "group": "Output",
-      "value": 161,
+      "value": 159,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved open outcome. Open sub-states: awaiting-cla is agreement; otherwise no-reply requires silent status or explicit responded.maintainer=false and responded.community=false, with neither a true human response flag nor in-review/community-review status. A human response flag or in-review/community-review status is in-review; other submissions are unchecked. Source: factory/oss/followup.py:341-351,394-409; factory/oss/submit.py:336-339.",
@@ -272,7 +272,7 @@
     "prs_closed": {
       "label": "PRs closed",
       "group": "Output",
-      "value": 44,
+      "value": 45,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved closed outcome.",
@@ -328,19 +328,19 @@
     "decided_merge_rate": {
       "label": "Merged among decided",
       "group": "Outcome",
-      "value": 0.847,
+      "value": 0.845,
       "unit": "percent",
       "status": "partial",
       "definition": "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.",
       "source": "PR ledger: saved outcomes",
       "coverage": {
-        "covered": 288,
+        "covered": 290,
         "total": 449
       },
       "reason": null,
       "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
-      "numerator": 244,
-      "denominator": 288
+      "numerator": 245,
+      "denominator": 290
     },
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
@@ -416,7 +416,7 @@
       "source": "PR ledger: closed outcomes; follow-up closure events",
       "coverage": {
         "covered": 0,
-        "total": 44
+        "total": 45
       },
       "reason": "Closure reasons are reported separately; no dedicated candidate-selection-miss classification is recorded. Private notes and generic closed events are not interpreted.",
       "note": null
@@ -424,7 +424,7 @@
     "ci_failures_after_submission": {
       "label": "PRs with observed CI failures",
       "group": "Defects",
-      "value": 47,
+      "value": 48,
       "unit": "count",
       "status": "partial",
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
@@ -446,7 +446,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 244
+        "total": 245
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -461,7 +461,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 244
+        "total": 245
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -596,7 +596,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 244
+        "total": 245
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -611,7 +611,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 244
+        "total": 245
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -956,15 +956,15 @@
         "week": "2026-12-21",
         "opened": 170,
         "merged": 67,
-        "cohort_merged": 88,
+        "cohort_merged": 89,
         "cohort_no_rework": 55,
-        "cohort_closed": 18,
-        "cohort_open": 64,
+        "cohort_closed": 19,
+        "cohort_open": 62,
         "history_covered": 170,
         "history_total": 170,
         "large_or_proposal_count": 22,
-        "weekly_merge_share": 0.5176,
-        "weekly_no_rework_share": 0.625,
+        "weekly_merge_share": 0.5235,
+        "weekly_no_rework_share": 0.618,
         "weekly_shift_completion_share": 0.9033,
         "median_lead_hours": 1.232,
         "lead_time_samples": 170,
@@ -975,7 +975,7 @@
       {
         "week": "2026-12-28",
         "opened": 12,
-        "merged": 35,
+        "merged": 36,
         "cohort_merged": 6,
         "cohort_no_rework": 3,
         "cohort_closed": 1,
@@ -999,8 +999,8 @@
         "total": 449
       },
       "merge_dates": {
-        "covered": 244,
-        "total": 244
+        "covered": 245,
+        "total": 245
       }
     }
   },
@@ -1009,11 +1009,11 @@
     "as_of": "2027-01-01",
     "since": "2026-12-02",
     "opened": 243,
-    "merged": 119,
+    "merged": 120,
     "merged_no_rework": 75,
-    "closed": 29,
-    "open": 95,
-    "decided_merge_rate": 0.8041,
+    "closed": 30,
+    "open": 93,
+    "decided_merge_rate": 0.8,
     "matured_window_days": 45,
     "matured_since": "2026-11-17",
     "matured_cutoff": "2026-12-18",
@@ -4782,8 +4782,8 @@
       "number": 3743,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "open",
-      "reason": "no-reply",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -5523,8 +5523,8 @@
       "number": 3965,
       "opened": "2026-12-25",
       "in_cohort": false,
-      "bucket": "open",
-      "reason": "no-reply",
+      "bucket": "closed",
+      "reason": "unclassified",
       "flags": [],
       "evidence": null,
       "edit_class": null
@@ -7134,7 +7134,7 @@
     "items": 1087,
     "shift_summaries": 927,
     "projects": 121,
-    "merged_projects": 62,
+    "merged_projects": 63,
     "command_receipts": 49980
   },
   "methodology": [
