@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-01T04:59:40+00:00",
+  "generated_at": "2027-01-01T05:00:14+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-31T22:40:17+00:00",
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 907
+        "total": 908
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -655,8 +655,8 @@
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 851,
-        "total": 907
+        "covered": 852,
+        "total": 908
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 79540,
+      "value": 79869,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 851,
-        "total": 907
+        "covered": 852,
+        "total": 908
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -679,19 +679,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.807,
+      "value": 0.806,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 907,
-        "total": 907
+        "covered": 908,
+        "total": 908
       },
       "reason": null,
       "note": null,
       "numerator": 732,
-      "denominator": 907,
+      "denominator": 908,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -985,7 +985,7 @@
         "large_or_proposal_count": 1,
         "weekly_merge_share": 0.6,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.8038,
+        "weekly_shift_completion_share": 0.7987,
         "median_lead_hours": 1.029,
         "lead_time_samples": 10,
         "review_fix_hours": null,
@@ -7108,7 +7108,7 @@
   "population": {
     "prs": 447,
     "items": 1082,
-    "shift_summaries": 907,
+    "shift_summaries": 908,
     "projects": 121,
     "merged_projects": 62,
     "command_receipts": 49139
