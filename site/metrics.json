@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-01T22:45:26+00:00",
+  "generated_at": "2027-01-01T23:00:32+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-31T22:40:17+00:00",
@@ -514,7 +514,7 @@
     "dropped_qualify": {
       "label": "Rejected at qualification",
       "group": "Filtering",
-      "value": 115,
+      "value": 116,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with a saved skip verdict. Earlier rejections overwritten by a later check are not recoverable.",
@@ -5524,9 +5524,9 @@
       "opened": "2026-12-25",
       "in_cohort": false,
       "bucket": "closed",
-      "reason": "unclassified",
+      "reason": "superseded",
       "flags": [],
-      "evidence": null,
+      "evidence": "https://github.com/HKUDS/DeepTutor/commit/ea230490c48f29bbd5337ed977e93ac3f7c20c28",
       "edit_class": null
     },
     {
@@ -7135,7 +7135,7 @@
     "shift_summaries": 927,
     "projects": 121,
     "merged_projects": 63,
-    "command_receipts": 49980
+    "command_receipts": 50011
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
