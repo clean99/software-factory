@@ -1,0 +1,18 @@
+{
+  "about": "Every tracked file decides what the factory may do, except these. Sessions write records and proposals; a proposal takes effect with the next release.",
+  "records": [
+    "artifacts/",
+    "docs/handover/",
+    "docs/interview/",
+    "docs/owner-actions.md",
+    "docs/retro/",
+    "ledger/",
+    "output/",
+    "research/",
+    "runs/",
+    "workspace/"
+  ],
+  "proposals": [
+    "lessons/LESSONS.md"
+  ]
+}

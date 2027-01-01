@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 284" width="440" height="284" role="img" aria-label="Software Factory, an agent pipeline. Snapshot 2027-01-01: 244 pull requests merged in 62 open-source projects since 2026-10-24. Of 261 opened at least 14 days ago, 147 merged, 107 of them without rework. Steps: scout, select, build, verify, gate, ship, merged.">
+<title>Software Factory, an agent pipeline. Snapshot 2027-01-01: 244 pull requests merged in 62 open-source projects since 2026-10-24. Of 261 opened at least 14 days ago, 147 merged, 107 of them without rework. Steps: scout, select, build, verify, gate, ship, merged.</title>
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;font-variant-numeric:tabular-nums}.count{letter-spacing:-2px}@media (prefers-reduced-motion: reduce){.moving{display:none}}</style>
+<rect x="0.5" y="0.5" width="439" height="283" rx="12" fill="#0d1117" stroke="#30363d"/>
+<text x="24" y="38" text-anchor="start"><tspan font-size="15" font-weight="600" fill="#e6edf3" dx="0">Software Factory</tspan></text>
+<text x="24" y="59" text-anchor="start"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">an agent pipeline I design and operate</tspan></text>
+<text x="416" y="38" text-anchor="end"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">as of Jan 1</tspan></text>
+<text class="count" x="21" y="126" font-size="52" font-weight="700" fill="#58a6ff">244</text>
+<text x="131" y="102" text-anchor="start"><tspan font-size="17" font-weight="600" fill="#e6edf3" dx="0">pull requests merged</tspan></text>
+<text x="131" y="125" text-anchor="start"><tspan font-size="14" font-weight="400" fill="#8b949e" dx="0">in 62 projects since Oct 24</tspan></text>
+<text x="24" y="174" text-anchor="start"><tspan font-size="20" font-weight="600" fill="#e6edf3" dx="0">56%</tspan><tspan font-size="14" font-weight="400" fill="#8b949e" dx="7">merge rate</tspan></text>
+<text x="220" y="174" text-anchor="start"><tspan font-size="20" font-weight="600" fill="#e6edf3" dx="0">73%</tspan><tspan font-size="14" font-weight="400" fill="#8b949e" dx="7">without rework</tspan></text>
+<path d="M32 218H408" stroke="#30363d" stroke-width="2"/>
+<path d="M32 218H345.3" stroke="#ff8a3d" stroke-width="2" opacity=".35"/>
+<circle cx="32.0" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="24" y="250" text-anchor="start"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">scout</tspan></text>
+<circle cx="94.7" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="94.6667" y="250" text-anchor="middle"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">select</tspan></text>
+<circle cx="157.3" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="157.333" y="250" text-anchor="middle"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">build</tspan></text>
+<circle cx="220.0" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="220" y="250" text-anchor="middle"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">verify</tspan></text>
+<circle cx="282.7" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="282.667" y="250" text-anchor="middle"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">gate</tspan></text>
+<circle cx="345.3" cy="218" r="6" fill="#0d1117" stroke="#ff8a3d" stroke-width="2"/>
+<text x="345.333" y="250" text-anchor="middle"><tspan font-size="13" font-weight="400" fill="#8b949e" dx="0">ship</tspan></text>
+<circle cx="408" cy="218" r="9" fill="#58a6ff"/>
+<path d="M404.6 218.3l2.4 2.5 4.6-5" fill="none" stroke="#0d1117" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="416" y="250" text-anchor="end"><tspan font-size="13" font-weight="600" fill="#e6edf3" dx="0">merged</tspan></text>
+<g class="moving"><rect x="-5" y="-5" width="10" height="10" rx="2.5" fill="#ff8a3d"><animate attributeName="fill" values="#ff8a3d;#ff8a3d;#58a6ff;#58a6ff" keyTimes="0;.86;.95;1" dur="10.5s" begin="-0.00s" repeatCount="indefinite"/></rect><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.03;.96;1" dur="10.5s" begin="-0.00s" repeatCount="indefinite"/><animateMotion path="M32 218H408" dur="10.5s" begin="-0.00s" repeatCount="indefinite"/></g>
+<g class="moving"><rect x="-5" y="-5" width="10" height="10" rx="2.5" fill="#ff8a3d"><animate attributeName="fill" values="#ff8a3d;#ff8a3d;#58a6ff;#58a6ff" keyTimes="0;.86;.95;1" dur="10.5s" begin="-3.50s" repeatCount="indefinite"/></rect><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.03;.96;1" dur="10.5s" begin="-3.50s" repeatCount="indefinite"/><animateMotion path="M32 218H408" dur="10.5s" begin="-3.50s" repeatCount="indefinite"/></g>
+<g class="moving"><rect x="-5" y="-5" width="10" height="10" rx="2.5" fill="#ff8a3d"><animate attributeName="fill" values="#ff8a3d;#ff8a3d;#58a6ff;#58a6ff" keyTimes="0;.86;.95;1" dur="10.5s" begin="-7.00s" repeatCount="indefinite"/></rect><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.03;.96;1" dur="10.5s" begin="-7.00s" repeatCount="indefinite"/><animateMotion path="M32 218H408" dur="10.5s" begin="-7.00s" repeatCount="indefinite"/></g>
+</svg>
