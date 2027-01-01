@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-01T07:30:47+00:00",
+  "generated_at": "2027-01-01T07:40:05+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2026-12-31T22:40:17+00:00",
@@ -469,7 +469,7 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.955,
+      "value": 1.958,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
@@ -544,13 +544,13 @@
     "sent_back_review": {
       "label": "Sent back by independent review",
       "group": "Filtering",
-      "value": 197,
+      "value": 198,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
       "source": "Item review files and numbered review archives",
       "coverage": {
-        "covered": 553,
+        "covered": 554,
         "total": 1085
       },
       "reason": null,
@@ -626,7 +626,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 911
+        "total": 912
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -649,14 +649,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 23065.0,
+      "value": 23181.0,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 854,
-        "total": 911
+        "covered": 855,
+        "total": 912
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -664,14 +664,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 80027,
+      "value": 80320,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 854,
-        "total": 911
+        "covered": 855,
+        "total": 912
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -685,13 +685,13 @@
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 911,
-        "total": 911
+        "covered": 912,
+        "total": 912
       },
       "reason": null,
       "note": null,
-      "numerator": 733,
-      "denominator": 911,
+      "numerator": 734,
+      "denominator": 912,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -985,7 +985,7 @@
         "large_or_proposal_count": 1,
         "weekly_merge_share": 0.5,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.7901,
+        "weekly_shift_completion_share": 0.7914,
         "median_lead_hours": 1.238,
         "lead_time_samples": 12,
         "review_fix_hours": null,
@@ -7132,10 +7132,10 @@
   "population": {
     "prs": 449,
     "items": 1085,
-    "shift_summaries": 911,
+    "shift_summaries": 912,
     "projects": 121,
     "merged_projects": 62,
-    "command_receipts": 49440
+    "command_receipts": 49469
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
