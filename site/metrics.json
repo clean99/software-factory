@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-02T08:01:20+00:00",
+  "generated_at": "2027-01-02T08:03:29+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2027-01-01T23:09:28+00:00",
@@ -503,7 +503,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 639,
+      "value": 638,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
