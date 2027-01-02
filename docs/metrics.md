@@ -13,7 +13,7 @@ The list comes from the factory's ledger. Each time the saved review history is 
 Daily activity is separate from the UTC-date cohort below. It groups events by their `Asia/Singapore` date, using `zoneinfo`, over 28 local dates ending on the last successfully observed date. Empty dates have zero counts. Today is always a partial day, not a completed-day total.
 
 - Opened uses GitHub's creation time (`created_at`, called `createdAt` in GraphQL). An exact ledger `submitted_at` is a fallback when no creation time is saved; it is not assumed to equal GitHub's time. The fallback is saved with the observation so a failed refresh cannot move the opening date.
-- Merged uses `merged_at` (`mergedAt`). Closed without merge uses the final `closed_at` (`closedAt`) of a currently closed, unmerged pull request. A merge never also counts as a closure.
+- Merged uses `merged_at` (`mergedAt`). Closed without merge uses the final `closed_at` (`closedAt`) of a currently closed, unmerged pull request. A merge never also counts as a closure. A closed pull request whose ledger row names a maintainer's commit that carried the change over (`adopted_in`) counts as merged at its `closed_at` (2027-01-02).
 - A reopened pull request that is open now has no terminal event. If it later closes or merges, it contributes one terminal event at that final time. `reopened` counts pull requests with at least one recorded reopen, not the number of reopen events.
 - A cited replacement pair in `ledger/pr-outcomes.json` counts as one contribution: the new pull request adds no opening, and the old one adds no closure. Both pull requests still count separately in the cohort rates.
 
@@ -29,30 +29,30 @@ The work queue asks for a complete refresh at the close of a session whenever th
 
 On 2026-11-21, 97 of 129 ledger submission times were one to three seconds later than GitHub's creation times; none changed the UTC or Singapore date. GitHub supplied the nine closure times absent from the ledger. Four pull requests had reopened and later merged. The replacement check found no same-branch or shared-issue pair among the 15 same-repository pairs where an old closure preceded a new opening.
 
-Merge rate is decided by maintainers. Daily counts do not change its denominator, and waiting time is not a KPI.
+Merge rate is decided by maintainers. A new pull request does not change it until it is merged or closed, and waiting time is not a KPI.
 
 ## Cohort
 
-Rates use only pull requests opened at least 14 days before the snapshot. Membership goes by UTC date: a pull request is in when its opened date is on or before the snapshot date minus 14 days. That makes the cohort reproducible with a GitHub search, and the dashboard links the queries.
+The second rate, the bar and the recorded reasons use only pull requests opened at least 14 days before the snapshot. Membership goes by UTC date: a pull request is in when its opened date is on or before the snapshot date minus 14 days. That makes the cohort reproducible with a GitHub search, and the dashboard links the queries.
 
-- A newer pull request has had little time to be judged. Counting it as "not merged" understates the rate; leaving it out of a "merged or closed" denominator overstates it. A fixed cutoff reduces both distortions. It does not remove them: on 2026-11-20, 19 pull requests past the cutoff were still open, and their outcome can still change the numbers.
+- A newer pull request has had little time to be judged. A fixed cutoff gives every one in the cohort the same time. On 2026-11-20, 19 pull requests past the cutoff were still open, and their outcome can still change the numbers.
 - Why 14: among the 100 pull requests merged by 2026-11-20, the slowest took 11.2 days (median 1.3, 90th percentile 5.6). That describes merges that happened. It is not a claim about how long a maintainer should take.
 - The window is a constant in `factory/core/metrics.py`. If it changes, the dashboard carries a dated note.
-- A pull request still open after the cutoff stays in the merge-rate denominator. If it merges later, it moves to merged. The rate is therefore "merged so far, among pull requests at least 14 days old". It is not "merged within 14 days", and it is not a forecast of the final share.
+- A pull request still open after the cutoff stays in the cohort. If it merges later, it moves to merged.
 - No rate is shown when its own denominator is below 20. Counts are shown instead.
 
 ## The two rates
 
 | Rate | Numerator | Denominator | Who decides it | What the factory can change |
 | --- | --- | --- | --- | --- |
-| Merge rate | Cohort pull requests that merged | Every cohort pull request, including closed and unanswered ones | Maintainers | What it chooses to work on, and where |
+| Merge rate | Every pull request that merged | Every pull request that merged or was closed; those still open are not in it | Maintainers | What it chooses to work on, and where |
 | Merged without rework | Cohort merges with no rework after opening | Cohort merges with a complete saved history | The factory's build and review, and how strictly each project reviews | What it builds and what its own review catches |
 
-The second rate is conditional on a merge. It says nothing about pull requests that were closed or are still open; those are in the merge rate. Withdrawing an open pull request changes neither rate on the day: it was already in the first denominator and outside the second. Compared with reworking it until it merges, withdrawing leaves the merge rate lower and the second rate higher, which is why the second rate is never shown without the first. Showing both makes that selection effect visible; it does not remove it.
+The second rate is conditional on a merge. It says nothing about pull requests that were closed or are still open. Withdrawing an open pull request lowers the merge rate, because it then counts as closed. Compared with reworking it until it merges, withdrawing leaves the merge rate lower and the second rate higher, which is why the second rate is never shown without the first. Showing both makes that selection effect visible; it does not remove it.
 
 Merge rate is shown with a 95% Wilson interval. The interval treats pull requests as independent, which they are not: on 2026-11-20, 63 of 100 merges came from five projects. The dashboard shows the split by project for that reason.
 
-One more share is recorded as "merged among decided": merged / (merged + closed) over all pull requests. It was 90.9% on 2026-11-20. It leaves out every pull request that is still open, so on the same data it reads higher than the merge rate.
+The owner chose this denominator on 2027-01-02. Until then the merge rate was the share of the cohort that had merged, with unanswered pull requests in the denominator; `metrics.json` still has it as `cohort_merge_rate`. The new rate leaves out every pull request that is still open, so on the same data it reads higher: 90.9% on 2026-11-20.
 
 ### Merged without rework
 

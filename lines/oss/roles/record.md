@@ -32,4 +32,4 @@ Read legacy validation.md and review.md (plain reviewer/head/verdict fields) wit
 30 minutes. Save partial drafts and the exact owed destinations before expiry; do not block urgent feedback on teaching prose.
 
 ## Never
-Count closed-but-adopted work as merged. Hand-copy derived counts, rewrite all old teaching sections, mark a destination complete on file existence alone, or turn a single observation into an established global rule. Proposed lessons start candidate and reach briefs and checks only with the owner's next release.
+Count closed work as merged without `adopted_in`, the maintainer's commit that carried it over. Hand-copy derived counts, rewrite all old teaching sections, mark a destination complete on file existence alone, or turn a single observation into an established global rule. Proposed lessons start candidate and reach briefs and checks only with the owner's next release.

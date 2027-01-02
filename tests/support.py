@@ -56,6 +56,12 @@ def messages_just_read(at=None):
     return None
 
 
+def no_lane_record():
+    """Lanes in a test are as their data says: the ledger of the checkout is the real record. Tests of what it changes call
+    no_lane_record.real."""
+    return {}, {}
+
+
 def no_messages(only=None):
     """A radar pass in a test neither reads people's messages nor asks the judge; tests of the store call no_messages.real."""
     return {"threads": 0, "new": [], "owed": 0}
@@ -82,6 +88,12 @@ def person_wrote(url, at, *args, **extra):
     store["messages"][message["id"]] = message
     write_json(messages.path(), store)
     return message
+
+
+def no_test_norm(repo, refresh=False):
+    """A gate in a test does not read what a repository merges; few pull requests to compare with leave the floor. Tests of the record
+    call no_test_norm.real."""
+    return {"at": "2026-12-01T00:00:00+00:00", "prs": []}
 
 
 def recorded_review(item, part="review"):
@@ -123,10 +135,15 @@ def answers(review, coordinator):
 @contextlib.contextmanager
 def isolated_config():
     from factory.core import memguard, privacy, provenance, reviewrun, rulelock, slop
-    from factory.oss import health, messages, radar, records
+    from factory.oss import health, lanes, messages, radar, records, testnorm
 
+    if lanes.evidence is not no_lane_record:
+        no_lane_record.real = lanes.evidence
     if messages.fresh is not messages_just_read:
         messages_just_read.real, no_messages.real, no_messages.path = messages.fresh, messages.run, messages.path
+
+    if testnorm.read is not no_test_norm:
+        no_test_norm.real = testnorm.read
 
     if radar.close_unanswered is not questions_left_open:
         questions_left_open.real = radar.close_unanswered
@@ -174,7 +191,9 @@ def isolated_config():
                 patch.object(slop, "identity_markers", return_value=[]), \
                 patch.object(records, "ROOT", pathlib.Path(home)), \
                 patch.object(health, "merge_recency", active_repository), \
+                patch.object(lanes, "evidence", no_lane_record), \
                 patch.object(radar, "close_unanswered", questions_left_open), \
+                patch.object(testnorm, "read", no_test_norm), \
                 patch.object(memguard, "start"), \
                 patch.object(rulelock, "RELEASE", pathlib.Path(home) / "release"), \
                 patch.object(rulelock, "refusal", rules_as_released), \

@@ -4,7 +4,7 @@ import json
 import re
 import shlex
 
-from factory.core import clones, leases, ledger, lessons, origins, provenance, review, timeline, verdicts
+from factory.core import clones, lean, leases, ledger, lessons, origins, provenance, review, timeline, verdicts
 from factory.util import CONFIG, ROOT, CommandError, Item, clone_dir, now, path_from_config, read_json, run
 
 BUDGET = 16000
@@ -20,12 +20,12 @@ ROLES = (
 DEFAULT_TAGS = {
     "scout": ("selection",),
     "value-review": ("selection", "issue-first"),
-    "implement": ("pr-text",),
-    "review": ("pr-text",),
-    "fix": ("pr-text",),
-    "follow": ("pr-text",),
-    "coordinator-review": ("pr-text",),
-    "takeover": ("pr-text",),
+    "implement": ("pr-text", "lean"),
+    "review": ("pr-text", "lean"),
+    "fix": ("pr-text", "lean"),
+    "follow": ("pr-text", "lean"),
+    "coordinator-review": ("pr-text", "lean"),
+    "takeover": ("pr-text", "lean"),
     "record": (),
 }
 VARIANT = re.compile(r"<!-- (schema2|legacy) -->(.*?)<!-- /\1 -->", re.S)
@@ -254,6 +254,12 @@ def compose(role, item=None, repo=None, pr=None, task=None, asked=None, unfinish
             facts["issue_needed"] = held + ". This holds only a PR without an issue: bring a change that answers one."
     if role == "value-review" and item and origins.asked(item.meta):
         facts["named_case_candidate"] = origins.read(item.meta)
+    if role == "value-review" and item and (rivals := read_json(item.file("rivals.json"))):
+        facts["open_rivals"] = rivals
+    if role == "review" and item:
+        facts.update(lean.unread(item))
+    if role in provenance.AUTHORS:
+        facts["who_wrote_it"] = provenance.SHOWN
     card = _substitute(_variant(_read(directory / "roles" / f"{role}.md"), schema), item, repo, facts.get("head"))
     parts = [
         ("common", _read(directory / "roles/_common.md")),
@@ -406,7 +412,7 @@ def cmd_brief(args):
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc)) from exc
     if item:
-        timeline.mark(item, f"{args.role}-started", **provenance.state(item))
+        timeline.mark(item, f"{args.role}-started", head=provenance.head_of(item))
     if holder:
         leases.record_event("stage-start", holder=holder, role=args.role, item=str(args.item).rstrip("/") if args.item else None,
                             repo=leases.repo_key(item.meta["repo"] if item else args.repo))

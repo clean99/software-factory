@@ -8,8 +8,8 @@
 <text class="mono" x="176" y="38" font-size="12" letter-spacing="1.6" fill="#8b949e">/ RATES</text>
 <text class="mono" x="852" y="38" font-size="12" letter-spacing="1.2" fill="#8b949e" text-anchor="end">SNAPSHOT 2027-01-02</text>
 <text class="mono" x="28" y="72" font-size="11" font-weight="700" letter-spacing="1.2" fill="#8b949e">MERGE RATE</text>
-<text class="mono" x="28" y="126" font-size="52" font-weight="700" letter-spacing="-2" fill="#e6edf3">56%</text>
-<text class="sans" x="178" y="108" font-size="13" font-weight="600" fill="#e6edf3">149 of 265 opened 14+ days ago</text>
+<text class="mono" x="28" y="126" font-size="52" font-weight="700" letter-spacing="-2" fill="#e6edf3">86%</text>
+<text class="sans" x="178" y="108" font-size="13" font-weight="600" fill="#e6edf3">251 of 292 merged or closed</text>
 <text class="sans" x="178" y="126" font-size="11.5" fill="#8b949e">maintainers decide it; selection moves it</text>
 <text class="mono" x="440" y="72" font-size="11" font-weight="700" letter-spacing="1.2" fill="#8b949e">MERGED WITHOUT REWORK</text>
 <text class="mono" x="440" y="126" font-size="52" font-weight="700" letter-spacing="-2" fill="#e6edf3">73%</text>

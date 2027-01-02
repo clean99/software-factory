@@ -14,6 +14,7 @@ MODULES = (
     "factory.core.rulerequests",
     "factory.oss.lanes",
     "factory.oss.sync",
+    "factory.oss.testnorm",
 )
 
 

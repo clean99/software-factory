@@ -30,6 +30,12 @@ def models(entries):
     return list(dict.fromkeys(name for name in named if isinstance(name, str) and name and not name.startswith("<")))
 
 
+def error(path):
+    """The program's own last words when no model answered, such as the router's refusal."""
+    said = [text((row.get("message") or {}).get("content")) for row in rows(path) if row.get("type") == "assistant" and isinstance(row.get("message"), dict)]
+    return next((line for line in reversed(said) if "API Error" in line), "")
+
+
 def text(content):
     """All the words of a message, an input or a result, however they are nested."""
     if isinstance(content, str):
@@ -39,8 +45,8 @@ def text(content):
     return "\n".join(map(text, content)) if isinstance(content, list) else ""
 
 
-def answered(entries):
-    """(row, tool, input, result) of every tool call that succeeded, in order."""
+def answered(entries, failed=False):
+    """(row, tool, input, result, when it ended) of every tool call that succeeded, or of every one, in order."""
     waiting = {}
     for row in entries:
         content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
@@ -54,8 +60,8 @@ def answered(entries):
                 waiting[block.get("id")] = row, block.get("name"), block["input"]
             elif block.get("type") == "tool_result" and block.get("tool_use_id") in waiting:
                 call = waiting.pop(block["tool_use_id"])
-                if block.get("is_error") is not True:
-                    yield *call, text(block.get("content"))
+                if failed or block.get("is_error") is not True:
+                    yield *call, text(block.get("content")), row.get("timestamp")
 
 
 def calls(entries):

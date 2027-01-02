@@ -216,7 +216,7 @@ class StatusCardTests(unittest.TestCase):
         data = projection()
         data["activity"]["totals"].update(opened=129, merged=101, closed_unmerged=10, open=18)
         data["population"]["merged_projects"] = 19
-        data["metrics"]["cohort_merge_rate"].update(numerator=96, denominator=124, value=96 / 124)
+        data["metrics"]["decided_merge_rate"].update(numerator=101, denominator=111, value=101 / 111)
         data["metrics"]["merged_no_rework_share"].update(numerator=68, denominator=96, value=68 / 96)
         for day in data["activity"]["days"]:
             day.update(opened=0, merged=0, closed_unmerged=0)
@@ -229,8 +229,8 @@ class StatusCardTests(unittest.TestCase):
         expected = ("software-factory\nsnapshot 2026-11-21, Asia/Singapore date\n\n"
                     "opened   129  since 2026-10-24\nmerged   101  in 19 projects\n"
                     "closed    10  without merge\nopen      18\n\n"
-                    "merge rate         96/124  77%\nmerged, no rework  68/96   71%\n"
-                    "cohort: opened 14+ days ago (UTC dates)\n\n"
+                    "merge rate         101/111 91%\nmerged, no rework  68/96   71%\n"
+                    "open pull requests are not in the merge rate\n\n"
                     "today    +0 opened  +1 merged  +0 closed\n"
                     "7 days   +0 opened  +4 merged  +0 closed\n")
         card = site.status_card(self.fixture())
@@ -239,7 +239,7 @@ class StatusCardTests(unittest.TestCase):
 
     def test_status_card_small_sample_and_failed_observation(self):
         data = self.fixture()
-        for key in ("cohort_merge_rate", "merged_no_rework_share"):
+        for key in ("decided_merge_rate", "merged_no_rework_share"):
             data["metrics"][key].update(value=None, numerator=7, denominator=9)
         data["activity"]["observation"] = {"ok": False, "checked_at": "2026-11-20T17:01:00Z"}
         card = site.status_card(data)

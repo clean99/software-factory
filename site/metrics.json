@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-02T07:43:58+00:00",
+  "generated_at": "2027-01-02T08:01:20+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2027-01-01T23:09:28+00:00",
@@ -13,8 +13,8 @@
     "today": {
       "date": "2027-01-02",
       "opened": 0,
-      "merged": 1,
-      "closed_unmerged": 2,
+      "merged": 2,
+      "closed_unmerged": 1,
       "partial": true
     },
     "days": [
@@ -135,20 +135,20 @@
       {
         "date": "2026-12-25",
         "opened": 60,
-        "merged": 11,
-        "closed_unmerged": 5
+        "merged": 12,
+        "closed_unmerged": 4
       },
       {
         "date": "2026-12-26",
         "opened": 31,
-        "merged": 15,
-        "closed_unmerged": 1
+        "merged": 16,
+        "closed_unmerged": 0
       },
       {
         "date": "2026-12-27",
         "opened": 30,
-        "merged": 20,
-        "closed_unmerged": 8
+        "merged": 21,
+        "closed_unmerged": 7
       },
       {
         "date": "2026-12-28",
@@ -165,8 +165,8 @@
       {
         "date": "2026-12-30",
         "opened": 0,
-        "merged": 7,
-        "closed_unmerged": 1
+        "merged": 8,
+        "closed_unmerged": 0
       },
       {
         "date": "2026-12-31",
@@ -183,18 +183,18 @@
       {
         "date": "2027-01-02",
         "opened": 0,
-        "merged": 1,
-        "closed_unmerged": 2
+        "merged": 2,
+        "closed_unmerged": 1
       }
     ],
     "window_days": 28,
     "totals": {
       "opened": 449,
-      "merged": 245,
-      "closed_unmerged": 46,
+      "merged": 250,
+      "closed_unmerged": 41,
       "open": 158,
       "first_opened_local_date": "2026-10-25",
-      "projects_with_merges": 63
+      "projects_with_merges": 64
     },
     "missing": {
       "opened_at": 0,
@@ -242,7 +242,7 @@
     "prs_merged": {
       "label": "PRs merged",
       "group": "Output",
-      "value": 246,
+      "value": 251,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved merged outcome.",
@@ -272,7 +272,7 @@
     "prs_closed": {
       "label": "PRs closed",
       "group": "Output",
-      "value": 46,
+      "value": 41,
       "unit": "count",
       "status": "tracked",
       "definition": "Distinct PRs with a saved closed outcome.",
@@ -326,9 +326,9 @@
       "unclassified_edits": 0
     },
     "decided_merge_rate": {
-      "label": "Merged among decided",
+      "label": "Merge rate",
       "group": "Outcome",
-      "value": 0.842,
+      "value": 0.86,
       "unit": "percent",
       "status": "partial",
       "definition": "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.",
@@ -338,9 +338,13 @@
         "total": 451
       },
       "reason": null,
-      "note": "Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.",
-      "numerator": 246,
-      "denominator": 292
+      "note": "Leaves out pull requests that still wait for a maintainer, so on the same data it reads higher than the cohort merge rate.",
+      "numerator": 251,
+      "denominator": 292,
+      "interval": [
+        0.8151,
+        0.8948
+      ]
     },
     "fixes_pushed_after_review": {
       "label": "PRs with fixes pushed after review",
@@ -416,7 +420,7 @@
       "source": "PR ledger: closed outcomes; follow-up closure events",
       "coverage": {
         "covered": 0,
-        "total": 46
+        "total": 41
       },
       "reason": "Closure reasons are reported separately; no dedicated candidate-selection-miss classification is recorded. Private notes and generic closed events are not interpreted.",
       "note": null
@@ -446,7 +450,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 246
+        "total": 251
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -461,7 +465,7 @@
       "source": "Follow-up events; PR ledger",
       "coverage": {
         "covered": 0,
-        "total": 246
+        "total": 251
       },
       "reason": "Follow-up stops observing merged PRs; no post-merge incident registry exists. Red/green test reverts are not production reverts.",
       "note": null
@@ -596,7 +600,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 246
+        "total": 251
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -611,7 +615,7 @@
       "source": "Shift summaries; item command receipts",
       "coverage": {
         "covered": 0,
-        "total": 246
+        "total": 251
       },
       "reason": "Shift telemetry excludes nested workers and has no PR attribution. Command runtime is not agent time; dividing partial recent shifts by lifetime PR outcomes would be misleading.",
       "note": null
@@ -763,8 +767,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 419,
-        "total": 419
+        "covered": 434,
+        "total": 434
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -955,16 +959,16 @@
       {
         "week": "2026-12-21",
         "opened": 170,
-        "merged": 67,
-        "cohort_merged": 90,
+        "merged": 70,
+        "cohort_merged": 95,
         "cohort_no_rework": 56,
-        "cohort_closed": 20,
+        "cohort_closed": 15,
         "cohort_open": 60,
         "history_covered": 170,
         "history_total": 170,
         "large_or_proposal_count": 22,
-        "weekly_merge_share": 0.5294,
-        "weekly_no_rework_share": 0.6222,
+        "weekly_merge_share": 0.5588,
+        "weekly_no_rework_share": 0.5895,
         "weekly_shift_completion_share": 0.9033,
         "median_lead_hours": 1.232,
         "lead_time_samples": 170,
@@ -975,7 +979,7 @@
       {
         "week": "2026-12-28",
         "opened": 14,
-        "merged": 37,
+        "merged": 39,
         "cohort_merged": 6,
         "cohort_no_rework": 3,
         "cohort_closed": 1,
@@ -999,8 +1003,8 @@
         "total": 451
       },
       "merge_dates": {
-        "covered": 246,
-        "total": 246
+        "covered": 251,
+        "total": 251
       }
     }
   },
@@ -1009,11 +1013,11 @@
     "as_of": "2027-01-02",
     "since": "2026-12-03",
     "opened": 243,
-    "merged": 119,
+    "merged": 124,
     "merged_no_rework": 74,
-    "closed": 31,
+    "closed": 26,
     "open": 93,
-    "decided_merge_rate": 0.7933,
+    "decided_merge_rate": 0.8267,
     "matured_window_days": 45,
     "matured_since": "2026-11-18",
     "matured_cutoff": "2026-12-19",
@@ -4877,10 +4881,10 @@
       "number": 5607,
       "opened": "2026-12-23",
       "in_cohort": false,
-      "bucket": "closed",
-      "reason": "superseded",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
-      "evidence": "https://github.com/solidjs/solid/pull/5607#issuecomment-8039821023",
+      "evidence": null,
       "edit_class": null
     },
     {
@@ -5168,10 +5172,10 @@
       "number": 5615,
       "opened": "2026-12-24",
       "in_cohort": false,
-      "bucket": "closed",
-      "reason": "superseded",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
-      "evidence": "https://github.com/solidjs/solid/pull/5672",
+      "evidence": null,
       "edit_class": null
     },
     {
@@ -5531,10 +5535,10 @@
       "number": 3965,
       "opened": "2026-12-25",
       "in_cohort": false,
-      "bucket": "closed",
-      "reason": "superseded",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
-      "evidence": "https://github.com/HKUDS/DeepTutor/commit/ea230490c48f29bbd5337ed977e93ac3f7c20c28",
+      "evidence": null,
       "edit_class": null
     },
     {
@@ -5543,10 +5547,10 @@
       "number": 3971,
       "opened": "2026-12-25",
       "in_cohort": false,
-      "bucket": "closed",
-      "reason": "superseded",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
-      "evidence": "https://github.com/HKUDS/DeepTutor/pull/3971#issuecomment-8217920193",
+      "evidence": null,
       "edit_class": null
     },
     {
@@ -6571,10 +6575,10 @@
       "number": 28033,
       "opened": "2026-12-27",
       "in_cohort": false,
-      "bucket": "closed",
-      "reason": "superseded",
+      "bucket": "merged_unverified",
+      "reason": null,
       "flags": [],
-      "evidence": "https://github.com/radareorg/radare2/commit/7e190725fd63cae0d45178518ebc480780fb931b",
+      "evidence": null,
       "edit_class": null
     },
     {
@@ -7168,12 +7172,13 @@
     "items": 1092,
     "shift_summaries": 938,
     "projects": 121,
-    "merged_projects": 63,
+    "merged_projects": 64,
     "command_receipts": 50600
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
     "The cohort includes PRs opened on or before the date 14 days before the snapshot date (UTC), using exact cached creation timestamps or ledger submission timestamps to establish opening dates. Time of day does not affect membership; undated PRs are excluded and counted.",
+    "A PR that a maintainer carried over in a commit of their own and then closed counts as merged at its closing; its review history stays unverified.",
     "Drafts, closed, withdrawn and unanswered PRs remain in the cohort merge-rate denominator. Later merges move open rows to merged without changing cohort membership.",
     "Rates need at least 20 eligible PRs. The 95% Wilson interval assumes independent PRs; the repository split shows their clustering. Weekly outcomes are counts, not trend claims.",
     "Merged-without-rework uses only cohort merges with complete histories. Missing histories reduce coverage, never count as clean; unclassified maintainer edits count against the share.",

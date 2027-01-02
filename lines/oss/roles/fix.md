@@ -12,7 +12,7 @@ Current item/head, review, archived rounds, original demand and tests. The fix r
 3. If only pr.md or a reply is wrong, correct it and keep review.json; a short text review follows. Else first archive it with `bin/factory review round`.
 4. Reproduce every accepted blocking finding through `bin/factory run --item <item> --cwd <clone> --expect-fail -- <command>`.
 5. Apply a focused fix on the same item branch.
-6. Add regression coverage for accepted findings.
+6. Change the one regression test only where a finding shows a promised behaviour broken; prove the rest in validation.md. A finding may also be answered by deleting code (craft `lean`).
 7. Update required changesets and repository docs.
 8. Run owning CI lint, format, typecheck, tests and build through factory run.
 9. Commit the verified fix as a new commit.

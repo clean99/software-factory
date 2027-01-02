@@ -14,8 +14,9 @@ Item, live threads, diff/tests, demand/validation, verify.md/pr.md, issue/reply 
 5. Expected values never come from what the program printed.
 6. Detached merge-base worktree outside factory and /tmp, own dependencies. `bin/factory run --item "$item" --cwd "$clone" -- <command>`; base: its worktree as cwd, `--expect-fail` before `--` for a red proof. A probe that writes files makes its own folder in the command (`mktemp -d`): the coordinator repeats it unchanged.
 7. Match required_checks to the CI matrix of touched packages, with the exact redgreen.json command/cwd. What the repository's rules ask beside CI goes into repository_checks; not done: fix-needed.
-8. Check pr.md per craft pr-text, replies, checkboxes. Collisions: `bin/factory qualify <target>`.
+8. Check pr.md per craft pr-text, replies not yet posted, checkboxes. The live description and posted replies are no finding. Collisions: `bin/factory qualify <target>`.
 9. Proof inputs: item's `evidence/`, `run` refuses /tmp; remove only your base worktree. Docs-only exemption, rerun adjudication: `docs/repairs.md`.
+10. What could go (craft `lean`)?
 
 ## Produce
 <!-- schema2 -->
@@ -37,4 +38,4 @@ Also `bin/factory gate <item> --mode review`.
 45 minutes. Unfinished: save findings, return "complete": false. Ship only without unresolved blocking/should-fix; drop unsupported demand.
 
 ## Never
-Edit production code, call a problem a nit, count probes as coverage or invent style rules.
+Edit production code, call a defect a nit, count probes as coverage or invent style rules.

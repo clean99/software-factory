@@ -19,7 +19,7 @@ import re
 import sys
 from urllib.parse import quote
 
-from factory.core import ledger
+from factory.core import ledger, reviewer
 from factory.core.repos import canonical
 from factory.oss import followup, lanes, messages, plan, qualify, rivals, seen
 from factory.util import (CONFIG, GH_READ_TIMEOUT, GITHUB_URL, ROOT, CommandError, gh_json, github_paused_until, iso, now, parse_iso,
@@ -550,7 +550,8 @@ def owed(at):
     so the scheduler can give each chosen issue a session of its own. Feedback entries name their `thread` (the pull
     request or the issue of a proposal we posted there), whether work has `begun`, the waiting person's `people_at`
     and `first_seen`, so each thread gets its own session (2026-12-22). Work a live worker or another session holds is left
-    out until the lease ends, and housekeeping or scouting for older candidates never starts a run."""
+    out until the lease ends, and housekeeping or scouting for older candidates never starts a run. What somebody waits for is
+    in it whatever its kind: "held" started nothing, and a maintainer waited 13 hours on ant-design #60524 (2027-01-01)."""
     from factory.core import leases, nextaction
 
     with nextaction.in_every_scope():
@@ -634,9 +635,9 @@ def owed(at):
 
     found = {"feedback": [], "express": [], "contribution": []}
 
-    def feedback_fields(key, thread, people_at="", begun=False):
+    def feedback_fields(key, thread, source, begun):
         return {"thread": f"{thread[0]}#{thread[1]}" if thread else None, "begun": begun,
-                "people_at": message_at(thread, people_at or ""), "first_seen": seen_feedback.get(key) or iso(at)}
+                "people_at": message_at(thread, source.get("people_at") or ""), "messages": source.get("messages") or [], "first_seen": seen_feedback.get(key) or iso(at)}
 
     def add(scope, item, fields=()):
         if scope == "express":
@@ -666,19 +667,19 @@ def owed(at):
             if scope == "feedback":
                 begun = bool(task.get("item")) and (task.get("role") != "follow" or bool(task.get("people")))
                 thread = nextaction.thread_of_target(task.get("item")) if task.get("item") else None
-                item.update(feedback_fields(task["key"], thread, task.get("people_at"), begun))
+                item.update(feedback_fields(task["key"], thread, task, begun))
             add(scope, item, fields)
         if entry["kind"] in FEEDBACK_WAKES:
             people = entry["kind"] in {"message", "proposal-reply"}
             begun = entry["kind"] not in {"ci-triage", "bot-triage", "stale-head", "maintainer-push"}
             item = {"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "item": entry.get("item"), "people": people}
-            item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry.get("people_at"), begun))
+            item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry, begun))
             add("feedback", item)
-        elif entry["kind"] in ITEM_WAKES or cut_off(entry):
+        elif entry["kind"] in ITEM_WAKES or entry.get("people") or cut_off(entry):
             scope = scope_of(entry["target"])
             item = {"key": entry["id"], "kind": entry["kind"], "target": entry["target"], "people": bool(entry.get("people"))}
             if scope == "feedback":
-                item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry.get("people_at"), True))
+                item.update(feedback_fields(entry["id"], nextaction.thread_of_entry(entry), entry, True))
             add(scope, item, express_fields(target=entry["target"]) if scope == "express" else ())
     return found
 
@@ -717,7 +718,7 @@ def tick(progress=None):
             if any(row.get("last_check") for row in ledger.load()):
                 state["threads_cursor"] = iso(at - CURSOR_MAX_AGE + dt.timedelta(hours=1))
         # The judge runs before anything is counted as owed, so that a thank-you starts no session.
-        for part, work in (("messages", lambda: messages.run()), ("seen", lambda: seen.run(state_path().with_name("seen.json"))),
+        for part, work in (("reviewer", reviewer.look), ("messages", lambda: messages.run()), ("seen", lambda: seen.run(state_path().with_name("seen.json"))),
                            ("threads", lambda: refresh(progress, stale=stale_room(), state=state)),
                            ("issues", lambda: [entry["key"] for entry in find_fresh(at, state, ledger.load())]),
                            ("taken", lambda: mark_taken(at, state)),

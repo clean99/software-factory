@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 
-from factory.core import findings, receipts, review, verdicts
+from factory.core import findings, receipts, review, verdicts, words
 from factory.util import CommandError, git, read_json
 
 ROUNDS = 2  # full reviews before the next one closes
@@ -34,6 +34,7 @@ If one of the four fails, the verdict is fix-needed, with a finding that says wh
 that existed before and that the text does not claim to remove is at most a nit. What only publishing can change (the live text
 or the live head is older) counts as settled. Rerun the regression test at this head: `bin/factory rerun --item {item} <id>`;
 `bin/factory receipts --item {item}` lists the receipts, review-round*.json in the item holds the earlier reviews.
+{posted}
 {stands}
 Write {item}/review.json: {{reviewer, complete, kind:"closing", settled:[{{finding, settled:true|false, how}}], sentences:[{{sentence,
 true:true|false, how}}], harm:{{ok, why}}, only_repairs:{{ok, why}}, regression:<receipt id>, findings:[{{severity:blocking|should-fix|nit|style,
@@ -146,7 +147,11 @@ def hold(item):
     """Why the next review cannot start, so that no session is sent to start it."""
     from factory.core import reviewrun
 
-    if verdicts.schema(item) < 2 or reviewrun.recorded(item, "review") or kind(item) != "closing":
+    if verdicts.schema(item) < 2 or reviewrun.recorded(item, "review"):
+        return []
+    if row := words.last(item):
+        return [f"{words.LAST_SAID} {why}" for why in words.left(item, row)]
+    if kind(item) != "closing":
         return []
     return [f"the next review closes the rounds and needs an outcome for every finding in coordinator-review.json: {why}" for why in refusal(item)]
 
@@ -169,11 +174,12 @@ def sentences(text):
 
 
 def changed_sentences(item, record):
-    """(new or changed, gone) sentences of the public text since the recorded review."""
+    """(new or changed, gone) sentences of the public text since the recorded review; what is posted is no longer judged."""
     from factory.core import reviewrun
 
     before, now = sentences(record.get("text") or ""), sentences(reviewrun.public_text(item))
-    return [text for key, text in now.items() if key not in before], [text for key, text in before.items() if key not in now]
+    public = sentences(findings.reply_text(item)).keys() - sentences(words.open_text(item)).keys()
+    return [text for key, text in now.items() if key not in before.keys() | public], [text for key, text in before.items() if key not in now]
 
 
 def difference(item, reviewed):
@@ -212,7 +218,7 @@ def prompt(item):
 
     count = len(full(item))
     return TASK.format(rounds=f"{count} full review{'s' * (count != 1)}", item=item.dir, repo=item.meta["repo"], clone=item.clone, head=item.head_sha(),
-                       reviewed=record["head"], stands=standing_answers(reviews[0][0]), findings=listed(shown), sentences=listed(changed), gone=listed(gone),
+                       reviewed=record["head"], posted=words.told_posted(item), stands=standing_answers(reviews[0][0]), findings=listed(shown), sentences=listed(changed), gone=listed(gone),
                        diff=difference(item, record["head"]))
 
 

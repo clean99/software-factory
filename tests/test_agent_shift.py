@@ -1276,6 +1276,17 @@ class Schedule(unittest.TestCase):
             self.assertIn("--forward-subagent-text", command)
             self.assertEqual(env["TZ"], "Asia/Singapore")
 
+    def test_an_opus_session_may_name_the_scout_model_and_finding_leads_runs_on_it(self):
+        scout, spec = agent_shift.CONFIG["scout_model"], self.config["kinds"]["daily"]
+        settings, env = agent_shift.routing(spec, 1)
+        self.assertEqual(settings["availableModels"], ["opus", scout])
+        self.assertEqual((env["CLAUDE_CODE_SUBAGENT_MODEL"], env["FACTORY_SCOUT_MODEL"]), ("opus", scout))
+        self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", env)
+        with patch.dict(os.environ, {"FACTORY_FALLBACK_AUTH_TOKEN": "local", "FACTORY_FALLBACK_SMALL_MODEL": "small"}):
+            command, env = agent_shift.session_command(spec, 1, "find", "rules", models=agent_shift.finding_models(spec))
+        self.assertEqual(command[command.index("--model") + 1], scout)
+        self.assertEqual((env["CLAUDE_CODE_SUBAGENT_MODEL"], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], env["ANTHROPIC_AUTH_TOKEN"]), (scout, "small", "local"))
+
     def test_abandoned_run_is_failed_without_relaunch_and_locked_run_is_left_alone(self):
         record = self.claim("daily")
         agent_shift.transition(self.logs, record, "running")

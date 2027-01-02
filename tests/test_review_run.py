@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from support import recorded_review, setup_module
 from test_findings import Case
 from factory import cli
-from factory.core import clones, gate, leases, nextaction, provenance, receipts, review, reviewrun, verdicts
+from factory.core import clones, gate, leases, nextaction, provenance, receipts, review, reviewer, reviewrun, verdicts
 from factory.util import read_json
 
 SOL, OPUS, DEEPSEEK = "claude-gpt-6-2-sol-ap-max[1m]", "opus", "claude-deepseek-v4-1-flash-1214-ap-max[1m]"
@@ -46,10 +46,11 @@ class RunCase(Case):
         super().setUp()
         for mocker in (patch.object(reviewrun, "missing", recorded_review.missing), patch.object(reviewrun, "problem", recorded_review.problem),
                        patch.object(receipts, "valid", side_effect=lambda row: VALID(row) if isinstance(row, dict) and "part" in row else bool(row)),
-                       patch.object(clones, "ensure"), patch.object(reviewrun.timeline, "mark"),
+                       patch.object(clones, "ensure"), patch.object(reviewrun.timeline, "mark"), patch.object(reviewer, "answers", return_value=False),
                        patch("factory.core.briefs.compose", return_value="BRIEF of the reviewer")):
             mocker.start()
             self.addCleanup(mocker.stop)
+        self.addCleanup(reviewer.path().unlink, missing_ok=True)
         self.fake = self.root / "fake"
         self.fake.mkdir()
         (self.fake / "claude").write_text(CLAUDE)
@@ -62,7 +63,7 @@ class RunCase(Case):
         self.authors((OPUS, "implement"))
 
     def authors(self, *rows):
-        self.write("provenance.json", [{"role": role, "agent": f"agent-{role}", "model": model} for model, role in rows])
+        self.write("provenance.json", [{"role": role, "agent": f"agent-{role}", "model": model, "wrote": [self.head]} for model, role in rows])
 
     def plan(self, *steps):
         (self.fake / "plan.json").write_text(json.dumps(steps))
@@ -146,7 +147,7 @@ class Independence(RunCase):
         self.record()
         self.item.meta.update(pr_url="https://github.com/example/repo/pull/2", pushed_head=self.base, submitted_at="2026-12-26T12:00:00Z")
         rows = [{"role": "implement", "agent": "a", "model": DEEPSEEK}, {"role": "follow", "agent": "b", "model": SOL, "at": "2026-12-26T11:00:00Z"},
-                {"role": "fix", "agent": "c", "model": OPUS, "at": "2026-12-27T11:00:00Z"}]
+                {"role": "fix", "agent": "c", "model": OPUS, "at": "2026-12-27T11:00:00Z", "wrote": [self.head]}]
         self.write("provenance.json", rows)
         self.assertEqual(reviewrun.problem(self.item), "")
         self.assertEqual(provenance.rows(self.item), rows, "the history stays")
@@ -156,7 +157,7 @@ class Independence(RunCase):
     def test_the_gate_names_the_recorded_reviewer(self):
         """laravel-debugbar #2135: Sol had reviewed, and the gate named DeepSeek from the first round's row."""
         self.record()
-        self.write("provenance.json", [{"role": "implement", "agent": "a", "model": OPUS}, {"role": "review", "agent": "b", "model": DEEPSEEK}])
+        self.write("provenance.json", [{"role": "implement", "agent": "a", "model": OPUS, "wrote": [self.head]}, {"role": "review", "agent": "b", "model": DEEPSEEK}])
         rep = gate.Report()
         gate.independent_review_checks(self.item, rep, self.head)
         row = next(row for row in rep.rows if row["check"] == "independent review")
@@ -198,9 +199,9 @@ class Sessions(RunCase):
     def test_when_the_reviewer_model_is_unavailable_the_item_waits(self):
         self.plan({"exit": 1}, {"exit": 1})
         code, shown = self.run_review()
-        self.assertEqual((code, shown["state"], shown["verdict"], shown["complete"]), (75, "waits", "deferred", False))
-        self.assertIn("no other model reviews in its place", shown["summary"])
-        self.assertEqual(len(self.prompts()), 2)
+        self.assertEqual((code, shown["state"], shown["complete"]), (75, "waits", False))
+        self.assertIn("goes on by itself", shown["summary"])
+        self.assertEqual(len(self.prompts()), 1)
 
     def test_an_answer_by_another_model_does_not_count(self):
         self.plan({"model": OPUS, "write": self.writes()})
@@ -290,6 +291,7 @@ class TextOnly(RunCase):
         self.plan({"model": SOL, "write": self.writes()})
         self.run_review()
         self.item.file("pr.md").write_text("# Fix the parser\n\nThe parser drops a second title.\n\nFixes #1\n")
+        self.authors((OPUS, "implement"))
         for path in self.fake.glob("prompt-*"):
             path.unlink()
 

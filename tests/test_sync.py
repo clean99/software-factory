@@ -107,6 +107,19 @@ class Receipts(Workspace):
             self.assertFalse(sync.complete(r))
         self.assertNotIn("records", ledger.load()[0])
 
+    def test_a_change_that_was_carried_over_is_owed_and_counted_like_a_merge(self):
+        """The board counted 249 accepted pull requests and these records 246 (2027-01-02)."""
+        adopted = row(5, status="closed", merged_at=None, closed_at="2026-11-03T00:00:00Z", adopted_in="https://github.com/o/r/commit/abc")
+        self.save([row(4), adopted, row(6, status="closed", adopted_in=None)])
+        self.assertIn(adopted["url"], sync.status()["notebook"])
+        rows = list(map(ledger.counted, ledger.load()))
+        self.assertEqual((sync.counts(rows)["merged"], sync.counts(rows)["closed"]), (2, 1))
+        sync.write_notebook(self.root / "out")
+        self.assertIn("2 merged / 0 open / 1 closed", "".join(path.read_text() for path in (self.root / "out").glob("*.md")))
+        note = self.root / "note.md"
+        note.write_text(adopted["url"] + "\n")
+        self.assertEqual([entry["url"] for entry in sync.mark("teach", file=note)["marked"]], [adopted["url"]])
+
     def test_real_receipts_need_fields_and_deferred_is_not_complete(self):
         for receipt in ({}, {"at": "today"}, {"at": "today", "ref": "checked"},
                         {**RECEIPT, "deferred": "later"}, {**RECEIPT, "unverified": True}, None):

@@ -7,7 +7,7 @@ false), and the coordinator records an outcome for every finding and for every l
 """
 import re
 
-from factory.core import receipts, review, slop, verdicts
+from factory.core import receipts, review, slop, verdicts, words
 from factory.util import ROOT, CommandError, git, now, read_json, run
 
 PROTOCOL = 2  # written by `review stamp`; an archived round without it is older than these rules
@@ -236,11 +236,16 @@ def rounds(item, data):
             yield f"round{re.sub(r'[^0-9]', '', path.stem)}:", old
 
 
-def open_findings(item, data):
+def all_findings(item, data):
     """{id: (finding, reviewed head)}; an id is the number in review.json, or round<N>:<number>."""
     return {f"{prefix}{index}": (review._object(finding), record.get("head"))
             for prefix, record in rounds(item, data)
             for index, finding in enumerate(record.get("findings") or [], 1)}
+
+
+def open_findings(item, data):
+    """Those that are owed an outcome; nobody can change a text that is posted (2027-01-02)."""
+    return {name: row for name, row in all_findings(item, data).items() if not words.on_posted_reply(item, row[0])}
 
 
 def destinations(follow):
@@ -264,10 +269,10 @@ def reply_text(item, places=False):
 
 
 def published(item, head):
-    """Everything of ours that will stand in public: the PR text, the replies and the lines the diff adds."""
+    """Everything of ours that will go out: the PR text, the drafted replies and the lines the diff adds."""
     added = "\n".join(line[1:] for line in git(item.clone, "diff", f"{item.merge_base()}..{head}", check=False).splitlines()
                       if line.startswith("+") and not line.startswith("+++"))
-    return plain(claimed(verdicts.markdown_text(item.file("pr.md"))) + "\n" + reply_text(item) + "\n" + added)
+    return plain(claimed(words.open_text(item)) + "\n" + added)
 
 
 def told(item, sentence):
@@ -354,12 +359,12 @@ def outcome_problem(item, row, finding, reviewed, head, archived=False):
 def outcomes(item, data, record, problems):
     """Every finding has one outcome that holds."""
     head = data.get("head") or ""
-    owed = open_findings(item, record)
+    known, owed = all_findings(item, record), open_findings(item, record)
     rows = {}
     for row in review._list(data, "outcomes", "coordinator-review", problems):
         row = review._object(row)
         name = str(row.get("finding"))
-        if name not in owed or name in rows:
+        if name not in known or name in rows:
             problems.append(f"coordinator-review.outcomes names finding {name}, which is unknown or already answered.")
         rows.setdefault(name, row)
     for name, (finding, reviewed) in owed.items():

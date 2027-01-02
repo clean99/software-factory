@@ -93,7 +93,7 @@ def scan(repo, revisions, *, names=(), allow=(), binary_reviewed=False, item_dir
                 continue
             size = int(git(repo, "cat-file", "-s", oid))
             total += size
-            if size > 20_000_000 or total > 100_000_000:
+            if size > 40_000_000 or total > 100_000_000:
                 return found + ["outgoing content too large; privacy scan incomplete"]
             data = git(repo, "cat-file", "blob", oid)
             suffix = pathlib.Path(filename).suffix.lower()

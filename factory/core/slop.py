@@ -545,7 +545,7 @@ def follows_convention(path, tracked):
 
 
 def check(item):
-    from factory.core import prtext
+    from factory.core import lean, prtext, words
     from factory.oss import lanes
     from factory.oss.submit import owner_prose
 
@@ -562,7 +562,7 @@ def check(item):
         fails.append("branch has no changes against its merge base")
 
     touched_test = False
-    tracked = None
+    tracked, new_comments = None, []
     for path, d in files.items():
         is_test = bool(TEST_PATH.search(path))
         is_doc = bool(DOC_PATH.search(path))
@@ -611,15 +611,13 @@ def check(item):
             if comment:
                 if DIRECTIVE.search(comment):
                     warns.append(f"{path}: lint/type directive added: {s[:100]}")
-                elif is_test or in_inline_tests:
-                    stats["test_comments"] += 1
                 elif replaced.get(h, 0) > 0:
                     replaced[h] -= 1
                     warns.append(f"{path}: edited an existing comment: {s[:100]}")
                 else:
-                    stats["src_comments"] += 1
-                    if not meta.get("comment_justification"):
-                        fails.append(f"{path}: new comment in source: {s[:100]}")
+                    stats["test_comments" if is_test or in_inline_tests else "src_comments"] += 1
+                    if not (is_test or in_inline_tests or h in replaced):  # a longer version of an old one is uncertain
+                        new_comments.append((path, at, s, comment))
                 for rx, why in HARD_AI_TELLS + CODE_ATTRIBUTION:
                     if rx.search(comment):
                         fails.append(f"{path}: {why} in comment: {comment[:100]}")
@@ -631,23 +629,18 @@ def check(item):
     weak = weak_tests(files, clone=clone, ref=branch)
     stats["weak_test_files"] = len(weak)
     fails.extend(weak)
-
-    if stats["test_comments"] > 3:
-        warns.append(f"{stats['test_comments']} new comment lines in tests; keep only what the test name cannot say")
+    fails.extend(lean.refusals(item, files, base, new_comments))
 
     size = stats["added"] + stats["removed"]
     src = stats.get("src_lines", 0)
-    tests = stats.get("test_lines", 0)
     hard_cap = limits["max_diff_lines_large"] if meta.get("kind") == "large" else limits["max_diff_lines"]
     if src > hard_cap:
         fails.append(f"{src} changed source lines (cap {hard_cap}); split it, or mark kind=large with maintainer buy-in")
     elif src > limits["warn_diff_lines"]:
         warns.append(f"{src} changed source lines; make sure every line serves the issue")
-    if tests > limits.get("warn_test_lines", 1200):
-        warns.append(f"{tests} changed test lines; keep fixtures shared and tests focused on the behaviour")
 
-    if not touched_test and not meta.get("no_test_reason"):
-        fails.append("no test file changed; add a regression test or set no_test_reason")
+    if not touched_test and not meta.get("no_test_reason") and not lean.proven(item):
+        fails.append("no test file changed: add the one test that is red without the fix, or prove it with a probe in evidence/ (docs/repairs.md, Tests the gate refuses)")
 
     ws = git(clone, "diff", "--check", f"{base}..{branch}", check=False)
     if ws:
@@ -702,6 +695,7 @@ def check(item):
     else:
         fails.append("pr.md missing")
 
+    fails += words.too_long(item)
     if len(soft) > limits["max_soft_slop_hits"]:
         fails.append(f"{len(soft)} filler/AI-style phrases (cap {limits['max_soft_slop_hits']}); rewrite plainly")
     elif soft:

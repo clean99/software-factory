@@ -899,13 +899,21 @@ def run(kind, args, cwd=None, item_dir=None, *, wrapper=False):
 
 
 def note_published_text(args, cwd, item):
-    """After a body edit the text of pr.md is the public one, and its author is history."""
+    """When GitHub shows the body that was sent, the text of pr.md is the public one, and its author is history."""
     from factory.core import provenance
 
     opts, words = options(args)
     files = [value for key, value in opts if key in {"--body-file", "-F"}]
     if words[:2] == ["pr", "edit"] and files and files[0] != "-":
-        provenance.text_published(item, read_file(cwd / files[0]).decode("utf-8"))
+        body = read_file(cwd / files[0]).decode("utf-8")
+        try:
+            live = gh_json("pr", "view", item.meta["pr_url"], "--json", "body", timeout=GH_READ_TIMEOUT)["body"]
+        except (CommandError, OSError, ValueError, KeyError, TypeError) as error:
+            live = f"not read: {error}"
+        if words_of(live) == words_of(body):
+            provenance.text_published(item, body)
+        else:
+            print("GitHub does not show the new description yet, so it stays owed; run the same edit again", file=sys.stderr)
 
 
 def main(kind, args):

@@ -95,7 +95,7 @@ def answer(path, field):
 
 
 def session(spec, kind, repo, folder, text):
-    """Run one session to its end; the fallback models take over when the subscription refuses, as in a shift."""
+    """Run one session to its end, on the model that finds leads."""
     if fault := agent_shift.rules_fault(agent_shift.logs_dir()):
         raise ValueError(fault)
     logs = agent_shift.logs_dir() / f"search-{now():%Y%m%d-%H%M%S}-{kind}-{key_of(repo)}"
@@ -103,7 +103,7 @@ def session(spec, kind, repo, folder, text):
     router, port = agent_shift.start_router(spec)
     try:
         memguard.wait_for_room()
-        command, env = agent_shift.session_command(spec, port, text, SYSTEM, ultracode=False)
+        command, env = agent_shift.session_command(spec, port, text, SYSTEM, ultracode=False, models=agent_shift.finding_models(spec))
         transcript = logs / "transcript.jsonl"
         with transcript.open("a") as out:
             process = subprocess.Popen(command, cwd=folder, env={**env, "FACTORY_SCOPE": "search"}, stdin=subprocess.DEVNULL, stdout=out,

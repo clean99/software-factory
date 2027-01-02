@@ -59,7 +59,7 @@ class MetricsTests(unittest.TestCase):
     def test_every_contract_metric_has_a_definition_source_coverage_and_status(self):
         rows = self.report()["metrics"]
         expected = {
-            "prs_opened": 4, "prs_merged": 2, "prs_open": 1, "prs_closed": 1, "decided_merge_rate": .667,
+            "prs_opened": 4, "prs_merged": 2, "prs_open": 1, "prs_closed": 1,
             "candidates_stopped_before_publish": 0, "median_lead_hours": 24,
             "ci_failures_after_submission": 1, "independent_review_rounds_per_pr": 1.333,
             "candidates_found": 4, "dropped_qualify": 1, "dropped_value": 1, "sent_back_review": 1,
@@ -69,7 +69,7 @@ class MetricsTests(unittest.TestCase):
         for key, value in expected.items():
             with self.subTest(key=key):
                 self.assertEqual(rows[key]["value"], value)
-        untracked = {"cohort_merge_rate", "merged_no_rework_share", "review_fix_hours", "fixes_pushed_after_review", "candidate_selection_misses",
+        untracked = {"decided_merge_rate", "cohort_merge_rate", "merged_no_rework_share", "review_fix_hours", "fixes_pushed_after_review", "candidate_selection_misses",
                      "fixes_pushed_before_review",
                      "post_merge_reverts", "post_merge_regressions", "agent_minutes_per_pr", "tool_calls_per_pr",
                      "agent_minutes_per_merge", "tool_calls_per_merge", "unattended_shifts", "owner_interventions",
@@ -217,7 +217,7 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(metrics_site.fact_values(result['metrics'])['SHIFTS_DETAIL'],
                          'session summaries kept since 2026-01-23; a clean exit is not a finished queue')
         self.assertEqual(result['metrics']['decided_merge_rate']['note'],
-                         'Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.')
+                         'Leaves out pull requests that still wait for a maintainer, so on the same data it reads higher than the cohort merge rate.')
 
     def test_entire_output_passes_existing_privacy_and_leak_scanners(self):
         data = snapshot()
@@ -506,6 +506,17 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(sum(r["closed_unmerged"] for r in days.values()), 1)
         self.assertEqual(result["totals"], {"opened": 2, "merged": 1, "closed_unmerged": 1, "open": 0,
                                            "first_opened_local_date": "2026-01-02", "projects_with_merges": 1})
+
+    def test_a_change_carried_over_by_a_maintainer_counts_as_merged_when_it_closed(self):
+        row = pr(1, "closed", submitted="2026-01-02T00:00:00Z", closed_at="2026-01-04T10:00:00Z", adopted_in="https://github.com/example/project/commit/abc")
+        saved = {"schema_version": 1, "prs": {row["url"]: {"status": "available", "state": "closed", "created_at": "2026-01-02T00:00:00Z",
+                                                            "closed_at": "2026-01-04T10:00:00Z", "merged_at": None, "fetched_at": NOW.isoformat()}}}
+        for history in (None, saved):
+            with self.subTest(cached=bool(history)):
+                result = self.project([row], history=history)
+                self.assertEqual((result["totals"]["merged"], result["totals"]["closed_unmerged"]), (1, 0))
+                self.assertEqual({r["date"]: r["merged"] for r in result["days"]}["2026-01-04"], 1)
+        self.assertEqual(metrics.compute({"prs": [row]}, CONFIG, NOW)["cohort"]["merged"], 1)
 
     def test_missing_times_do_not_borrow_submission_or_last_check(self):
         result = self.project([pr(1, submitted=None, merged=None, last_check=NOW.isoformat()),
@@ -940,7 +951,7 @@ class MetricsSiteTests(unittest.TestCase):
         self.assertEqual(metrics_site.rate_text(data['cohort_merge_rate']), '92%')
         self.assertEqual(metrics_site.rate_text(data['merged_no_rework_share']), '91%')
         self.assertEqual(metrics_site.rate_detail(data['cohort_merge_rate'], merge=True),
-                         '22 of 24 merged · 95% interval 74 to 98%')
+                         '22 of 24 merged, open ones not counted · 95% interval 74 to 98%')
         self.assertEqual(metrics_site.rate_detail(data['merged_no_rework_share']),
                          '20 of 22 merges: no change request, no fix from the factory, no repair by a maintainer')
 
@@ -1096,9 +1107,9 @@ class MetricsSiteTests(unittest.TestCase):
     def test_figure_rates_respect_each_sample(self):
         data = self.report()
         data['metrics']['merged_no_rework_share'].update(value=None, numerator=18, denominator=19)
-        self.assertEqual(metrics_site.figure_rates(metrics_site.figure_data(data)), [('92%', 22, 24), ('18 of 19', 18, 19)])
+        self.assertEqual(metrics_site.figure_rates(metrics_site.figure_data(data)), [('96%', 22, 23), ('18 of 19', 18, 19)])
         data = metrics.compute(snapshot(), CONFIG, NOW)
-        self.assertEqual(metrics_site.figure_rates(metrics_site.figure_data(data)), [('2 of 4', 2, 4), ('0 of 0', 0, 0)])
+        self.assertEqual(metrics_site.figure_rates(metrics_site.figure_data(data)), [('2 of 3', 2, 3), ('0 of 0', 0, 0)])
 
     def test_figures_use_projection_values_and_share_the_line_accessible_name(self):
         data = self.report()

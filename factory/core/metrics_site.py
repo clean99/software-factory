@@ -108,7 +108,7 @@ def figure_data(data):
             **{key: metrics['prs_' + key]["value"] for key in ("opened", "merged", "closed", "open")},
             "merged_total": metrics["prs_merged"]["value"], "merged_projects": data["population"]["merged_projects"],
             "cohort": data["cohort"],
-            "rates": [metrics[key] for key in ("cohort_merge_rate", "merged_no_rework_share")]}
+            "rates": [metrics[key] for key in ("decided_merge_rate", "merged_no_rework_share")]}
 
 
 def count_text(value):
@@ -136,7 +136,7 @@ def rate_detail(row, merge=False):
     if not merge:
         return counts + " merges: no change request, no fix from the factory, no repair by a maintainer"
     lower, upper = row["interval"]
-    return counts + f" merged · 95% interval {lower * 100:.0f} to {upper * 100:.0f}%"
+    return counts + f" merged, open ones not counted · 95% interval {lower * 100:.0f} to {upper * 100:.0f}%"
 
 
 def date_ticks(count):
@@ -517,7 +517,7 @@ def render(data, config=None):
     user, links, values = page_values(data, CONFIG if config is None else config)
     metrics, cohort, population = data["metrics"], data["cohort"], data["population"]
     activity, counts, days = daily(data)
-    merge, clean = metrics["cohort_merge_rate"], metrics["merged_no_rework_share"]
+    merge, clean = metrics["decided_merge_rate"], metrics["merged_no_rework_share"]
     title, cards = evidence_cards(data["pull_requests"])
     stopped, found = metrics["candidates_stopped_before_publish"]["value"], metrics["candidates_found"]["value"]
     values.update({
@@ -532,7 +532,7 @@ def render(data, config=None):
         "PROOF_CHANGES": proof(len(data["improvements"]) or None, 'recorded changes, each tied to the failure behind it.'),
         "RATES": '\n'.join((
             rate_block(merge, " merged", "Merge rate",
-                       f'{count_text(merge["numerator"])} of {count_text(merge["denominator"])} pull requests opened on or before {cohort["cutoff"]}',
+                       f'{count_text(merge["numerator"])} of {count_text(merge["denominator"])} pull requests merged or closed; {count_text(counts["open"])} still open are not counted',
                        "Maintainers decide this. The factory moves it only through what it chooses to work on."),
             rate_block(clean, "", "Merged without rework",
                        f'{count_text(clean["numerator"])} of {count_text(clean["denominator"])} merges with a complete history',
@@ -604,7 +604,7 @@ def render_board(data, config=None):
     query = f'is:pr author:{user} -user:{user} created:{first}..{cohort["cutoff"]}'
     searches = ' · '.join(link('https://github.com/search?' + urlencode({"q": query + suffix, "type": "pullrequests"}), label)
                           for label, suffix in (("opened", ""), ("merged", " is:merged"), ("closed", " is:closed is:unmerged"), ("still open", " is:open")))
-    merge, clean = metrics["cohort_merge_rate"], metrics["merged_no_rework_share"]
+    merge, clean = metrics["decided_merge_rate"], metrics["merged_no_rework_share"]
     neutral = cohort["maintainer_edits_neutral"]
     values.update({
         "TOTAL": escape(metrics["prs_opened"]["value"]),
@@ -658,11 +658,11 @@ def status_card(data):
              f"merged  {count_text(counts['merged']):>4}  in {data['population']['merged_projects']} projects",
              f"closed  {count_text(counts['closed']):>4}  without merge",
              f"open    {count_text(counts['open']):>4}", ""]
-    for label, key in (("merge rate", "cohort_merge_rate"), ("merged, no rework", "merged_no_rework_share")):
+    for label, key in (("merge rate", "decided_merge_rate"), ("merged, no rework", "merged_no_rework_share")):
         row = metrics[key]
         pair = f"{count_text(row['numerator'])}/{count_text(row['denominator'])}"
         lines.append(f"{label:<19}{pair:<7} " + (f"{row['value'] * 100:.0f}%" if row["value"] is not None else f"n<{cohort['min_sample']}"))
-    lines.append(f"cohort: opened {cohort['maturity_days']}+ days ago (UTC dates)")
+    lines.append("open pull requests are not in the merge rate")
     if days:
         lines += ["", *card_counts("today", days[-1:]), *card_counts("7 days", days[-7:])]
     observation = activity.get("observation") if isinstance(activity.get("observation"), dict) else {}
@@ -830,7 +830,7 @@ def board(data, theme):
     ]
     half = (width - 2 * pad) / 2
     tiles = [
-        (merge_rate[0], "MERGE RATE", f"{count_text(merge_rate[1])} of {count_text(merge_rate[2])} opened 14+ days ago",
+        (merge_rate[0], "MERGE RATE", f"{count_text(merge_rate[1])} of {count_text(merge_rate[2])} merged or closed",
          "maintainers decide it; selection moves it"),
         (clean_rate[0], "MERGED WITHOUT REWORK", f"{count_text(clean_rate[1])} of {count_text(clean_rate[2])} merges",
          "no change request, fix or maintainer repair"),

@@ -46,14 +46,16 @@ def pr_text_sha256(item):
     path = item.file("pr.md")
     if not path.exists():
         return None
-    text = path.read_text()
-    meta = item.meta
-    number = meta.get("issue")
+    return hashlib.sha256(own_issue(item, path.read_text()).encode()).hexdigest()
+
+
+def own_issue(item, text):
+    meta, number = item.meta, item.meta.get("issue")
     if meta.get("issue_first") == "issue" and str(number or "").isdigit():
         repo = re.escape(str(meta.get("repo") or ""))
         text = re.sub(rf"https://github\.com/{repo}/issues/{number}(?![\w/])", "#ISSUE", text, flags=re.I)
         text = re.sub(rf"(?<![\w/])#{number}(?!\d)", "#ISSUE", text)
-    return hashlib.sha256(text.encode()).hexdigest()
+    return text
 
 
 def markdown_text(path):

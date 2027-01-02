@@ -13,7 +13,7 @@ Item, timeline, all review-round files, last review, demand/value decision, curr
 4. Write the repair decision or park reason with a reopening condition in takeover.json, then record it with `bin/factory review takeover --item <item> --head <head>`.
 5. First archive the review with `bin/factory review round`. After two full reviews the next only closes: every finding needs its outcome in coordinator-review.json, and only repairs pass. Another approach, named as `approach` in item.json, gets one full review per publication.
 6. Implement the bounded repair on the existing branch.
-7. Add regression coverage for the missed contract.
+7. Let the one regression test cover the missed contract; take out what the repair no longer needs (craft `lean`).
 8. Update required changesets and repository docs.
 9. Run owning CI checks through factory run.
 10. Update test metadata.

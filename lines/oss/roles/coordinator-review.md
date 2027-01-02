@@ -9,7 +9,7 @@ Your own work: provenance comes from your session's transcript (docs/repairs.md#
 
 ## Steps
 1. Read the diff from the merge base end to end before any rerun, including surrounding paths.
-2. Read all changed tests and pr.md against the repository template and disclosure rule.
+2. Read all changed tests (could one go? craft `lean`) and pr.md against the repository template and disclosure rule.
 3. Read demand and original sources to decide whether the change is wanted.
 4. Reproduce the key defect on base and its repair at head through factory run.
 5. Rerun the redgreen.json command at its recorded cwd with `bin/factory rerun --item <item> <receipt-id>`; on schema 2 it must be in required_checks when red→green applies.

@@ -87,8 +87,10 @@ LATER_TIMEOUT = 180  # the look at other pull requests, which stops by itself af
 TRIAGE_TIMEOUT = 90
 # Sessions whose transcript changed within this time are asked first when a rule was changed.
 RULES_SUSPECT_SECONDS = 6 * 3600
-# The same owed work starts at most this many runs a day; after that it waits for the next timed slot.
+# The same owed work starts at most this many runs a day; after that it waits for the next timed slot. Where a person waits it
+# goes on, an hour after the last run and then after twice as long each time.
 EVENT_TRIES = 2
+EVENT_AGAIN = dt.timedelta(hours=1)
 EVENT_WINDOW = dt.timedelta(hours=24)
 # Continuation segments: a run cut at its deadline, or stopped by a GitHub quota pause, continues later under the
 # same logical run (key suffix -sN, same run start) instead of a new run that would rescout.
@@ -158,7 +160,8 @@ REASONS = {
     "message": "有人写了消息，还没有回答", "proposal-reply": "有人回复了我们的提案", "ci-triage": "CI 失败，要判断是不是我们的问题",
     "bot-triage": "机器人写了评论，要判断要不要改", "stale-head": "PR 分支上的提交和我们的记录不一致", "maintainer-push": "PR 分支上有别人推的提交",
     "follow": "PR 上有反馈、冲突或 CI 失败要处理", "fix": "评审意见要改", "review": "改动等独立评审", "coordinator-review": "评审已完成，等协调者复核",
-    "ship": "更新或回复已经准备好，等发布", "takeover": "条目多轮没有通过，等接手", "propose": "提案等发出",
+    "ship": "更新或回复已经准备好，等发布", "takeover": "条目多轮没有通过，或几班都没做完，等接手并换一种做法", "propose": "提案等发出",
+    "held": "条目停住了，要先解决列出的原因", "repair": "条目的记录或检出坏了，要修",
 }
 PEOPLE_WAIT = "有人在等：他们的消息发出后一小时内要改完、推送并回复。"
 EVENT_NOTES = {
@@ -925,11 +928,23 @@ def effective_models(spec, at=None):
     return {"main": main, "subagent": subagent, "small": small, "effort": effort, "fallback": fallback}
 
 
-def routing(spec, port):
-    models = effective_models(spec)
+def finding_models(spec):
+    """The models of work that only finds leads: the daily search and the triage of new issues run on `scout_model`, like the
+    scouts of a wave, so that the allowance of Opus is left for code and answers (owner, 2027-01-02)."""
+    scout = CONFIG.get("scout_model")
+    if not scout:
+        return effective_models(spec)
+    small = (os.environ.get("FACTORY_FALLBACK_SMALL_MODEL") or "").strip() or scout
+    effort = (os.environ.get("FACTORY_FALLBACK_EFFORT") or "").strip() or "high"
+    return {"main": scout, "subagent": scout, "small": small, "effort": effort, "fallback": True}
+
+
+def routing(spec, port, models=None):
+    models = models or effective_models(spec)
     main, subagent, small, effort = models["main"], models["subagent"], models["small"], models["effort"]
     runtime = runtime_config()
-    available = list(dict.fromkeys([main, subagent, small])) if models["fallback"] else list(dict.fromkeys([main, subagent]))
+    scout = CONFIG.get("scout_model")
+    available = list(dict.fromkeys(filter(None, [main, subagent, models["fallback"] and small, scout])))
     settings = {"model": main, "effortLevel": effort, "fastMode": False, "ultracode": not models["fallback"],
                 "enableWorkflows": True, "workflowKeywordTriggerEnabled": True, "availableModels": available}
     base_url = (os.environ.get("FACTORY_ROUTER_URL") or "").strip().rstrip("/") or f"http://127.0.0.1:{port}"
@@ -944,6 +959,8 @@ def routing(spec, port):
            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
            # What a session notes there would steer every later session without a release (2026-12-27); it proposes a lesson instead.
            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+    if scout:  # for the wave arguments of `next`: only a session behind this router can name that model
+        env["FACTORY_SCOUT_MODEL"] = scout
     pre_flag = (os.environ.get("FACTORY_PRE_SUBMIT_REVIEW") or "").strip().lower()
     pre_disabled = pre_flag in {"0", "false", "off"}
     if models["fallback"]:
@@ -1001,9 +1018,9 @@ def close_router(router):
         router.stdout.close()
 
 
-def session_command(spec, port, prompt, system, probe=False, ultracode=True):
-    models = effective_models(spec)
-    settings, env = routing(spec, port)
+def session_command(spec, port, prompt, system, probe=False, ultracode=True, models=None):
+    models = models or effective_models(spec)
+    settings, env = routing(spec, port, models)
     settings["ultracode"] = settings["ultracode"] and ultracode
     if env.get("FACTORY_PRE_SUBMIT_REVIEW") == "1" and not probe:
         system = (system + " " if system else "") + (
@@ -1948,14 +1965,15 @@ def triage(spec, issues):
     unusable answer raises, and the same issues come back with the next pass."""
     router, port = start_router(spec)
     try:
-        settings, env = routing(spec, port)
+        models = finding_models(spec)
+        settings, env = routing(spec, port, models)
         # A yes or no needs little thought: at the sessions' high effort three issues took over 180 seconds, at low 27.
         settings.update(effortLevel="low", ultracode=False)
         env["CLAUDE_EFFORT"] = "low"
         listed = [{key: issue.get(key) for key in ("key", "repo", "title", "association", "labels", "body")} for issue in issues]
         with tempfile.TemporaryDirectory(prefix="triage-") as scratch:
             result = subprocess.run([runtime_config()["claude"], "-p", TRIAGE_PROMPT.format(issues=json.dumps(listed, ensure_ascii=False)),
-                                     "--model", effective_models(spec)["subagent"], "--effort", "low", "--settings", json.dumps(settings),
+                                     "--model", models["subagent"], "--effort", "low", "--settings", json.dumps(settings),
                                      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--safe-mode", "--tools", "",
                                      "--permission-mode", "dontAsk", "--max-turns", "1", "--no-session-persistence", "--disable-slash-commands",
                                      "--output-format", "json", "--system-prompt", "You answer with one JSON object and nothing else."],
@@ -1980,6 +1998,27 @@ def started_for(entries):
             "why": "；".join(dict.fromkeys(REASONS.get(entry.get("kind"), f"{entry.get('kind')} {entry.get('target')}") for entry in entries))}
 
 
+def worth_a_run(entries, recent, now):
+    """The keys of the owed work that may start another run now, and the messages that make it due. What ran before the reviewer model was
+    back does not count. Where a person waits, each message has its own tries: the step has another name after each of them."""
+    from factory.core import reviewer
+
+    due, recovered = [], reviewer.ended()
+    recent = [record for record in recent if not recovered or dt.datetime.fromisoformat(record["claimed_at"]) >= recovered]
+    for entry in entries:
+        for name in entry.get("messages") or [entry["key"]]:
+            runs = [record for record in recent if name in record.get("owed", ())]
+            again = EVENT_AGAIN * 2 ** max(len(runs) - EVENT_TRIES, 0)
+            if len(runs) < EVENT_TRIES or entry.get("people") and now - max(dt.datetime.fromisoformat(record["updated_at"]) for record in runs) >= again:
+                due += [entry["key"], name]
+    return list(dict.fromkeys(due))
+
+
+def tried_enough(entries):
+    return (f"the same work already started {EVENT_TRIES} runs in 24 hours; "
+            + ("a person waits, so the next one starts later" if any(entry.get("people") for entry in entries) else "it waits for the next timed run"))
+
+
 def event_run(directory, config, kind, entries, now, active):
     """Claim the single run of a scope that runs one at a time (feedback, contribution)."""
     owed = [entry["key"] for entry in entries]
@@ -1987,8 +2026,7 @@ def event_run(directory, config, kind, entries, now, active):
         return []
     spec, records = config["kinds"][kind], read_records(directory)
     recent = [r for r in records if r.get("event") and r["kind"] == kind and now - dt.datetime.fromisoformat(r["claimed_at"]) < EVENT_WINDOW]
-    tries = {key: sum(key in r.get("owed", ()) for r in recent) for key in owed}
-    due = [key for key in owed if tries[key] < EVENT_TRIES]
+    due = worth_a_run(entries, recent, now)
     minutes = spec["minutes"]
     if slot_times(spec) and group(kind) == "main":
         # Never run into the next timed shift, which would then be skipped with all its scouting.
@@ -1997,7 +2035,7 @@ def event_run(directory, config, kind, entries, now, active):
     if any(r["status"] in {"claimed", "running"} and record_group(r) == group(kind) for r in records):
         reason = "a run of this group is already claimed"
     elif not due:
-        reason = f"the same work already started {EVENT_TRIES} runs in 24 hours; it waits for the next timed run"
+        reason = tried_enough(entries)
     elif len(recent) >= event_budget(config, kind):
         reason = f"{len(recent)} radar runs in 24 hours reach event_runs_per_day"
     elif minutes < MIN_SEGMENT_MINUTES:
@@ -2112,7 +2150,6 @@ def session_runs(directory, config, kind, entries, now, active):
     records = read_records(directory)
     busy = [r for r in records if r["kind"] == kind and r["status"] in {"claimed", "running"}]
     recent = [r for r in records if r.get("event") and r["kind"] == kind and now - dt.datetime.fromisoformat(r["claimed_at"]) < EVENT_WINDOW]
-    tries = lambda key: sum(key in r.get("owed", ()) for r in recent)
     minutes = spec["minutes"]
     groups = {}
     for entry in entries:
@@ -2129,10 +2166,10 @@ def session_runs(directory, config, kind, entries, now, active):
             refuse("a run of this group is already claimed", len(loose))
             return []
         owed = [entry["key"] for entry in loose]
-        due = [key for key in owed if tries(key) < EVENT_TRIES]
+        due = worth_a_run(loose, recent, now)
         reason = None
         if not due:
-            reason = f"the same work already started {EVENT_TRIES} runs in 24 hours; it waits for the next timed run"
+            reason = tried_enough(loose)
         elif len(recent) >= budget:
             reason = f"{len(recent)} radar runs in 24 hours reach event_runs_per_day"
         elif minutes < MIN_SEGMENT_MINUTES:
@@ -2229,9 +2266,9 @@ def session_runs(directory, config, kind, entries, now, active):
         if kind == FEEDBACK and not thread_ready(items, now):
             refuse("bots and CI wait for the burst to settle", len(owed), issue)
             continue
-        due = [key for key in owed if tries(key) < EVENT_TRIES]
+        due = worth_a_run(items, recent, now)
         if not due:
-            refuse(f"the same work already started {EVENT_TRIES} runs in 24 hours; it waits for the next timed run", len(owed), issue)
+            refuse(tried_enough(items), len(owed), issue)
             continue
         if len(recent) + started >= budget:
             refuse(f"{len(recent) + started} radar runs in 24 hours reach event_runs_per_day", len(owed), issue)

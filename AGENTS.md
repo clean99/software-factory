@@ -26,7 +26,7 @@ Structured review commands validate schema-2 items; legacy items keep their Mark
 | takeover | Repair, narrow or park repeated or over-budget work | `takeover.json`, preserved rounds, repair or reopening condition | `bin/factory gate <item> --mode prepare` for a repair |
 | record | Accepted impact, new insight and records still owed | `record.json`, teaching draft and proposed lesson | `bin/factory sync status` |
 
-Opus writes (`author_models`; the release gate reads provenance). Both reviews are sessions of `review_model`, another model family than the author's; when it is unavailable the item waits. Every finding gets an outcome in `coordinator-review.json` that `bin/factory review check` verifies; no severity closes a finding by itself. The coordinator's review card is `coordinator-review`. After two full reviews the next one only judges the repairs, for which every finding needs its outcome first. A second consecutive fix-needed review, an incomplete review or an over-budget review calls for takeover or park, not another automatic correction round.
+DeepSeek writes, and Opus in sessions the owner starts (`author_models`; the release gate reads provenance). Both reviews are sessions of `review_model`, another model family than the author's; when it is unavailable the item waits. Every finding gets an outcome in `coordinator-review.json` that `bin/factory review check` verifies; no severity closes a finding by itself. The coordinator's review card is `coordinator-review`. After two full reviews the next one only judges the repairs, for which every finding needs its outcome first. A second consecutive fix-needed review, an incomplete review or an over-budget review calls for takeover or park, not another automatic correction round.
 
 ## Path of an item
 
@@ -43,7 +43,7 @@ Opus writes (`author_models`; the release gate reads provenance). Both reviews a
 
 ## One home per rule
 
-- Code checks: `bin/factory checks` names the enforcers; `bin/factory gate` runs the applicable checks, among them conflicts with our own open PRs (`own-prs`) and the size of an update (`pr-size`).
+- Code checks: `bin/factory checks` names the enforcers; `bin/factory gate` runs the applicable checks, among them conflicts with our own open PRs (`own-prs`), the size of an update (`pr-size`) and of its tests (`test-size`, `bin/factory test-norm <repo>`). What lean means: `lines/oss/craft/lean.md`.
 - Lessons routed to a role: `bin/factory lessons list --role <role> --repo <owner/repo>`. Nobody is asked to read the lessons file as a whole. A recorded lesson is a proposal until the next release (`--proposed`).
 - No session changes the rules (2026-12-27): every file except the records in `factory/core/records.json` stays as the owner released it. Commit, file tools and shell refuse a change; the scheduler puts back what differs and holds that session's item, and submit compares too. `bin/factory rules` shows the state. A check that refuses wrongly: `bin/factory rule-request --check <name> --item <item> --why '<evidence>'`, then other work.
 - A maintainer who asks us to stop or to write in person: at once `bin/factory lanes --repo <owner/repo> --state stopped` (or `paused`, or `--prose email-hitl`) with `--reason '<their words>' --link <url>`. Opening a lane takes a release.

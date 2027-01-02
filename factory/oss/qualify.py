@@ -11,7 +11,7 @@ import re
 
 from factory.core import rulelock
 from factory.core.slop import DOC_PATH, LOCKFILES, SNAPSHOT_PATH, is_generated
-from factory.oss import hunks
+from factory.oss import hunks, siblings
 from factory.util import CONFIG, ROOT, gh_json, gh_paginate, git, hours_since, iso, issue_number, parse_iso, run as run_command
 
 CORE = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -503,6 +503,28 @@ def same_work(item, changed, files, read=False):
     return sorted(same)
 
 
+def changed_lines(item, start, head):
+    """{path: the lines changed there}, from the commits themselves. A binary file shows none, and a renamed one is all removed."""
+    def diff(*args):
+        return git(item.clone, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", *args)
+
+    return {path: hunks.lines(diff("-U0", start, head, "--", path)) for path in diff("--name-only", start, head).splitlines()}
+
+
+def gives_way(item, pull):
+    """Why a pull request that was read as other work does not hold ours although both change the same place, or None (owner,
+    2027-01-02): it cannot be merged as it is, and no line that one of them changes in a shared file is changed by the other."""
+    why = "it is a draft" if pull.get("draft") else "it conflicts with its own base" if pull.get("mergeable") is False else None
+    if why:
+        base, head = item.merge_base(), pull["head"]["sha"]
+        git(item.clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", head)
+        ours = changed_lines(item, base, item.meta["branch"])
+        theirs = changed_lines(item, git(item.clone, "merge-base", item.base_ref, head), head)
+        if any(not ours[path] or not theirs[path] or ours[path] & theirs[path] for path in ours.keys() & theirs.keys()):
+            return None
+    return why
+
+
 def pr_files(repo, number, **options):
     return gh_paginate(f"repos/{repo}/pulls/{number}/files?per_page=100", **options)
 
@@ -539,14 +561,27 @@ def ruled(item, result):
 
 
 def for_item(item):
-    """run for a finished change: a PR that was read as other work must not change the lines this one changes."""
+    """run for a finished change: a PR that was read as other work must not change the lines this one changes, unless it gives way.
+    Every reading is looked at, since the search for words may not name a PR that `new --touches` found by its path."""
     meta = item.meta
     result = run(meta["repo"], meta.get("issue"), meta.get("keywords", []), meta.get("target", "issue"), meta.get("other_work"))
-    for number in result.get("read") or {}:
-        same = same_work(item, changed_files(item), pr_files(meta["repo"], number), read=True)
-        if same:
+    for number, reading in {**(meta.get("other_work") or {}), **(result.get("read") or {})}.items():
+        for _ in range(2):  # the files are of this head only when it stood before them and after them
+            before = gh_json("api", f"repos/{meta['repo']}/pulls/{number}")
+            files, pull = pr_files(meta["repo"], number), gh_json("api", f"repos/{meta['repo']}/pulls/{number}")
+            if still := before["head"]["sha"] == pull["head"]["sha"]:
+                break
+        if pull["state"] == "open" and not still:
             result["verdict"] = "skip"
-            result["skip"].append(f"open PR #{number} was read as other work, but it changes the same lines of {', '.join(same)}")
+            result["skip"].append(f"open PR #{number} changed while it was read, twice; look again")
+            continue
+        read = pull["head"]["sha"] == reading.get("head")
+        same = pull["state"] == "open" and same_work(item, changed_files(item), files, read=read)
+        if same and read and (why := gives_way(item, pull)):
+            result["warn"] = [f"open PR #{number} is other work on the same lines of {', '.join(same)}, but {why}", *result.get("warn", [])]
+        elif same:
+            result["verdict"] = "skip"
+            result["skip"].append(f"open PR #{number} {'was read as other work, but it' if read else 'changed after it was read and'} changes the same lines of {', '.join(same)}")
     return ruled(item, result)
 
 

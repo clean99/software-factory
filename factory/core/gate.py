@@ -7,7 +7,7 @@ diff hygiene and issue-freshness checks are re-run on every call.
 import fnmatch
 import re
 
-from factory.core import checks, redgreen, rulelock, slop, verdicts
+from factory.core import checks, lean, redgreen, rulelock, slop, verdicts
 from factory.core.verdicts import VERDICT, REVIEWER, REVIEWED_SHA, recommitted
 from factory.util import CONFIG, CommandError, RateLimited, gh_json, gh_paginate, git, hours_since, iso, issue_number, read_json, run as sh, write_json
 
@@ -505,5 +505,6 @@ def _run(item, mode, exclude=()):
                 "complete the coordinator review of this head and PR text, then run bin/factory ship <item>, which records the owner's standing approval; bin/factory approve <item> --note '<owner quote>' is for a manual submit")
     rep.rows = [row for row in rep.rows if row["check"] not in exclude]
     result = {"at": iso(), "head_sha": head, "mode": mode, "ok": rep.ok, "rows": rep.rows}
+    result["told"] = lean.told(item, result)
     write_json(item.file("gate.json"), result)
     return rep, result

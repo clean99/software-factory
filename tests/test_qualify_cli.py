@@ -98,6 +98,15 @@ class QualifyCommand(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("changed after it was read", " ".join(json.loads(text)["skip"]))
 
+    def test_a_further_reading_keeps_the_others_and_notes_the_head_of_each(self):
+        result = {"verdict": "ok", "skip": [], "warn": [], "read": {}}
+        with tempfile.TemporaryDirectory() as folder, patch.object(qualify, "run", return_value=result), \
+                patch.object(qualify, "standing", return_value=[]), patch.object(cli, "gh_json", return_value={"head": {"sha": "c" * 40}}):
+            path = pathlib.Path(folder) / "item.json"
+            write_json(path, {"repo": "o/r", "keywords": [], "other_work": {"9": {"reason": "it renames a flag", "head": "a" * 40}}})
+            self.call("o/r", "--keyword", "flag", "--item", folder, "--read", "512=it adds a hook option and leaves the parser alone")
+            self.assertEqual({number: reading["head"] for number, reading in read_json(path)["other_work"].items()}, {"9": "a" * 40, "512": "c" * 40})
+
     def test_a_reading_is_kept_for_an_item_with_an_issue_and_never_covers_a_pr_about_that_issue(self):
         """openchamber #9603 shared the words session-drafts with a finished repair of #9599 (2026-12-26)."""
         why = "it refuses typed secrets over plain HTTP and leaves the draft store alone"

@@ -9,7 +9,7 @@ import re
 import shutil
 import sys
 
-from factory.core import clones, leases, origins
+from factory.core import clones, leases, origins, reviewer
 from factory.oss import messages
 from factory.util import CONFIG, ROOT, CommandError, Item, gh_json, git, iso, parse_iso, path_from_config, read_json, normalize_ref, run, split_ref, write_json
 
@@ -108,7 +108,7 @@ def cmd_policy(a):
     return 2 if result["automation_blockers"] else 0
 
 
-READ_HELP = "an open PR that matches a keyword but is other work: its number and what it changes instead, after reading its diff"
+READ_HELP = "an open PR that matches a keyword or changes the same place but is other work: its number and what it changes instead, after reading its diff"
 
 
 def readings(values):
@@ -149,7 +149,10 @@ def cmd_qualify(a):
         write_json(item.file("policy.json"), rules)
         write_json(item.file("qualify.json"), result)
         if a.read:
-            item.meta["other_work"] = result.get("read") or {}
+            item.meta["other_work"] = {**read, **(result.get("read") or {})}
+            for number, reading in item.meta["other_work"].items():
+                if not reading.get("head"):
+                    reading["head"] = gh_json("api", f"repos/{target}/pulls/{number}")["head"]["sha"]
             item.save()
     emit(result)
     return 0 if result["verdict"] == "ok" else 2
@@ -160,6 +163,8 @@ def cmd_park(a):
     reason = " ".join(a.reason.split())
     if len(reason) < 20:
         raise SystemExit("give the evidence-backed reason as a sentence: what was found and what would reopen the item")
+    if reviewer.out() and re.search(r"review(?:er|_model| model)|quota|评审|额度", reason, re.I):
+        raise SystemExit(reviewer.told() + "; go on with other work")
     meta = item.meta
     if meta.get("status") in {"merged", "closed", "dropped", "abandoned"}:
         raise SystemExit(f"the item is already {meta['status']}; nothing to park")
@@ -251,7 +256,7 @@ def branch_of(repo, branch, item_dir):
 
 
 def cmd_new(a):
-    from factory.oss import policy, qualify, radar
+    from factory.oss import policy, qualify, radar, rivals
 
     if "#" in normalize_ref(a.ref):
         repo, num = split_ref(a.ref)
@@ -260,6 +265,7 @@ def cmd_new(a):
         repo, num, target = a.ref, None, "none"
         if not a.keyword:
             raise SystemExit("an item without an issue needs --keyword terms for the collision check")
+    places = [rivals.place(text) for text in a.touches or []]
     came_from = where_from(a, repo, num)
     day = dt.date.today().isoformat()
     item_dir = path_from_config("runs_dir") / day / "-".join(str(x) for x in (repo.split("/")[1], num, a.slug) if x is not None)
@@ -301,8 +307,14 @@ def cmd_new(a):
         if not destination.exists():
             shutil.copy(t, destination)
     q = qualify.run(repo, num, a.keyword or [], target, readings(a.read))
-    if q.get("read"):
-        write_json(item_dir / "item.json", {**read_json(item_dir / "item.json"), "other_work": q["read"]})
+    if places:
+        try:
+            q = rivals.early(q, rivals.before(repo, clone, f"origin/{base}", a.touches), readings(a.read))
+        except CommandError as error:
+            print(f"touches: open PRs at the same place were not read, look for them yourself: {error}")
+    learned = {**({"other_work": q["read"]} if q.get("read") else {}), **({"touches": a.touches} if places else {})}
+    if learned:
+        write_json(item_dir / "item.json", {**read_json(item_dir / "item.json"), **learned})
     closed = qualify.standing(repo, q, meta=read_json(item_dir / "item.json"))
     if closed:
         q["verdict"] = "skip"
@@ -311,6 +323,8 @@ def cmd_new(a):
     write_json(item_dir / "policy.json", rules)
     messages.bind(a.answers, Item(item_dir))
     print(f"item: {item_dir}\nclone: {clone}\nbranch: {branch} (from origin/{base})\nqualify: {q['verdict']} {q['skip'] or ''}")
+    if not places:
+        print("touches: none named, so nobody looked for an open PR on the same lines; rerun with --touches <file>:<from>-<to>")
     # An older clone may be shared with a worker or reviewer on another branch, so it is never switched here (2026-11-08: edits landed on the wrong branch twice).
     current = git(clone, "branch", "--show-current").strip()
     if current != branch:
@@ -419,15 +433,6 @@ def fit_to_post(item, kind, path):
     found = text_findings(kind, path.name, path.read_text(), demanded=kind == "issue" and disclosure_demanded(item, "issue"))
     if found:
         raise SystemExit("\n".join(found))
-
-
-def our_author(item, name):
-    """Refuse a reply that a model drafted which may not write for us; what the owner typed goes out as it is."""
-    from factory.core import provenance
-
-    why = "" if owner_typed(item, name) else provenance.reply_refusal(item, name)
-    if why:
-        raise SystemExit(f"{name} not accepted: {why}")
 
 
 def owner_words_only(item, name):
@@ -665,7 +670,6 @@ def cmd_approve_reply(a):
     if not reply.exists():
         raise SystemExit(f"{reply} missing")
     owner_words_only(item, reply.name)
-    our_author(item, reply.name)
     fit_to_post(item, "reply", reply)
     write_json(item.file(f"approval-{reply.stem}.json"), {"at": iso(), "sha256": _sha(reply), "by": "user", "note": a.note})
     print(f"approved {reply.name} for {item.dir.name}")
@@ -693,7 +697,6 @@ def cmd_reply(a):
         raise SystemExit(f"{reply.name} not approved in its current form; show it to the user and run approve-reply")
     # Checked again here: the approval may be older than the maintainer's wish for a person or than the text rules.
     owner_words_only(item, reply.name)
-    our_author(item, reply.name)
     fit_to_post(item, "reply", reply)
     withdrawn = [r for r in meta.get("replies", []) if r.get("withdrawn_at")
                  and (r.get("file") == reply.name or r.get("sha256") == _sha(reply))]
@@ -761,7 +764,7 @@ def cmd_recorded(a):
             raise SystemExit(f"not in the ledger: {', '.join(missing)}")
         for url in a.urls:
             row = ledger.find(rows, url)
-            if row["status"] != "merged":
+            if not ledger.adopted(row):
                 raise SystemExit(f"{url} is {row['status']}, not merged")
             row["recorded_at"] = iso()
         ledger.save(rows)
@@ -891,7 +894,6 @@ def cmd_thread_reply(a):
         raise SystemExit(held)
     name, text = thread_reply.approved_text(item, a.file)
     owner_words_only(item, name)
-    our_author(item, name)
     fit_to_post(item, "reply", item.file(name))
     fails, soft = publication_findings(item, name, text)
     if fails or len(soft) > CONFIG["limits"]["max_soft_slop_hits"]:
@@ -1006,6 +1008,7 @@ def main(argv=None):
     messages.answers_option(s)
     s.add_argument("--question", action="store_true", help="the change begins with an issue or a question of ours, which has a place of its own")
     s.add_argument("--lead", metavar="TITLE", help="the checked lead (ledger/leads) this item takes, by its title")
+    s.add_argument("--touches", action="append", metavar="FILE[:FROM-TO]", help="where the change will go, to find open PRs that were there before us")
     s.set_defaults(fn=cmd_new)
 
     s = sub.add_parser("redgreen", help="prove the test fails without the fix and passes with it")

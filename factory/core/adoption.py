@@ -46,7 +46,7 @@ def written_by(item, entries):
 
 def _shown(entries):
     """Every input and result of the tool calls that succeeded."""
-    return [part for _, _, given, result in transcripts.answered(entries) for part in (transcripts.text(given), result)]
+    return [part for _, _, given, result, _ in transcripts.answered(entries) for part in (transcripts.text(given), result)]
 
 
 def _known(entries):
@@ -54,7 +54,7 @@ def _known(entries):
     later Read of a part, or an Edit of words that were not there, leaves open what else changed. The words alone prove nothing:
     advice whose warning was taken out later stands in the earlier text too."""
     known = {}
-    for _, tool, given, result in transcripts.answered(entries):
+    for _, tool, given, result, _ in transcripts.answered(entries):
         if tool not in ("Read", "Write", "Edit") or not given.get("file_path"):
             continue
         path = pathlib.Path(given["file_path"]).expanduser().resolve()

@@ -10,7 +10,7 @@ DONE = {"merged", "closed", "abandoned"}
 STATUSES = ("submitted", "in-review", "community-review", "changes-requested", "ci-failing", "awaiting-cla", "silent", "merged", "closed", "abandoned")
 OBSERVED_FIELDS = frozenset({"status", "last_check", "feedback_since", "checks", "responded", "maintainer_answered_at",
                              "maintainer_first_answered_at", "merged_at",
-                             "closed_at", "silent", "cla_state", "head_sha", "inline_pending", "bot_pending", "waiting_on", "mergeable"})
+                             "closed_at", "adopted_in", "silent", "cla_state", "head_sha", "inline_pending", "bot_pending", "waiting_on", "mergeable"})
 # The follow-up event log only grows; sealed segments keep every file well under the 2 MiB limit on committed files.
 EVENTS_SEGMENT_BYTES = 1 << 20
 
@@ -75,6 +75,22 @@ def save(rows):
     rows.sort(key=lambda r: r.get("submitted_at") or "", reverse=True)
     write_json(path_from_config("ledger_file"), rows)
     render(rows)
+
+
+def adopted(row):
+    """Whether the project has the change: it was merged, or a maintainer carried it over in a commit of their own, which
+    `adopted_in` names, and closed the pull request (owner, 2027-01-02). It counts as a merge wherever work is judged."""
+    return row.get("status") == "merged" or row.get("status") == "closed" and bool(row.get("adopted_in"))
+
+
+def counted(row):
+    """The row as it counts: a change that was carried over was merged when its pull request closed."""
+    return {**row, "status": "merged", "merged_at": row.get("closed_at")} if row.get("status") == "closed" and adopted(row) else row
+
+
+def ended_at(row):
+    """When a pull request that is no longer open was merged or closed; old closings have only the time of the last look."""
+    return row.get("merged_at") or row.get("closed_at") or row.get("last_check")
 
 
 def find(rows, url):
@@ -260,7 +276,7 @@ def missing_lessons(rows=None):
     path = path_from_config("lessons_file")
     text = path.read_text() if path.exists() else ""
     return [r for r in (load() if rows is None else rows)
-            if (r["status"] == "closed" or r.get("silent")) and
+            if (r["status"] == "closed" or r.get("silent")) and not adopted(r) and
             (r.get("lesson") not in ids or (r["status"] == "closed" and not lesson_covers_close(r, text)))]
 
 

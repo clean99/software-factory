@@ -45,7 +45,7 @@ def complete(row):
 
 
 def status():
-    rows = [r for r in ledger.load() if r["status"] == "merged"]
+    rows = [r for r in ledger.load() if ledger.adopted(r)]
     return {dest: [r["url"] for r in sorted(rows, key=lambda r: unverified(records(r).get(dest)))
                    if not real_receipt(records(r).get(dest))] for dest in DESTINATIONS}
 
@@ -83,7 +83,7 @@ def mark(destination, url=None, *, file=None, ref=None, deferred=None):
                 raise ValueError(f"{url} is not in the ledger; add the PR before marking its records")
             rows = [row]
         else:
-            rows = [row for row in rows if row["status"] == "merged" and not real_receipt(records(row).get(destination))]
+            rows = [row for row in rows if ledger.adopted(row) and not real_receipt(records(row).get(destination))]
         for row in rows:
             receipt = {"at": iso()}
             if deferred is not None:
@@ -218,7 +218,7 @@ def interview(write=False):
     if profile_readme.block(text, INDEX_START, INDEX_END) is None:
         heading_end = text.find("\n") + 1 if text else 0
         text = text[:heading_end] + "\n" + INDEX_START + "\n" + INDEX_END + "\n\n" + text[heading_end:]
-    index, contributions = render_interview(ledger.load(), directory)
+    index, contributions = render_interview(list(map(ledger.counted, ledger.load())), directory)
     local_output(directory / "CONTRIBUTIONS.md", contributions, write)
     local_output(index_path, profile_readme.replace_block(text, index, INDEX_START, INDEX_END), write)
 
@@ -295,7 +295,7 @@ def notebook(rows, at=None):
 
 
 def write_notebook(directory):
-    text, events = notebook(ledger.load())
+    text, events = notebook(list(map(ledger.counted, ledger.load())))
     directory = pathlib.Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "status.md").write_text(text, encoding="utf-8")

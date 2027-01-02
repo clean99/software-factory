@@ -1,22 +1,20 @@
 """Extract per-role execution identities from workflow transcripts."""
-import datetime as dt
-import hashlib
 import json
-import os
 import pathlib
 import re
 import shlex
 
-from factory.core import timeline, transcripts, verdicts
+from factory.core import transcripts, verdicts
 from factory.core.checks import check
 from factory.core.slop import parse_pr_md
 from factory.core.transcripts import text as _text
 from factory.util import CONFIG, ROOT, CommandError, Item, git, iso, parse_iso, read_json, write_json
 
-COMMITS = re.compile(r"\bgit\b[^\n]*\b(?:commit|rebase|cherry-pick|merge|am)\b")
-REWORK = ("have a session of the named model rework the change and its text, then run bin/factory provenance with its transcripts; a repair by the "
-          "owner's session is shown by bin/factory provenance --item <item> --session <transcript>")
-UNKNOWN = "provenance.json names no author of the last change; run bin/factory provenance with the transcripts of that session"
+COMMITS = re.compile(r"""\bgit(?:\s+-[cC]\s+(?:'[^']*'|"[^"]*"|[^\s'"])+|\s+--?[\w-]+)*\s+(?:commit|rebase|cherry-pick|merge|am|revert)(?![-\w])""")
+SHOWN = "A commit is shown by the git command that made it, when the same session prints its hash, then or later (git log -1 --oneline)"
+REWORK = ("run bin/factory provenance --item <item> with --transcripts <dir of the wave> or --session <transcript> of whoever made the commit; when that shows "
+          "nothing, or another model, have a session of a named model rework the commit and name that one. " + SHOWN)
+UNKNOWN = "provenance.json names no author of the last change: no transcript shows who made the commit"
 AUTHORS = ("implement", "fix", "follow", "takeover")  # the roles that change code or public text
 
 
@@ -246,7 +244,7 @@ def collect(item, transcripts, diagnostics=None):
         models = []
         new_calls = set()
         explicit_other = False
-        at = since = None
+        at = None
         identity = str(path.relative_to(directory).with_suffix(""))
 
         def finish():
@@ -273,8 +271,8 @@ def collect(item, transcripts, diagnostics=None):
                 entry = {"role": role, "agent": identity, "model": model}
                 if at:
                     entry["at"] = at
-                if since:
-                    entry["since"] = since
+                if role in AUTHORS and (wrote := shown(item, path).get(model)):
+                    entry["wrote"] = wrote
                 if effort:
                     entry["effort"] = effort
                 result.append(entry)
@@ -320,7 +318,7 @@ def collect(item, transcripts, diagnostics=None):
                             role = next_role
                         scout = role == "scout" and not assigned and not names_item
                         target = next_target
-                        started, since = True, row.get("timestamp")
+                        started = True
                         identity = str(row.get("agentId") or row.get("agent_id") or identity)
                 if kind == "assistant":
                     model = message.get("model")
@@ -343,7 +341,7 @@ def collect(item, transcripts, diagnostics=None):
                                 explicit_other = _has_item(command) and not same_item
                                 scout = role == "scout" and not explicit_other and not assigned
                                 new_calls = set()
-                                started, since = True, row.get("timestamp")
+                                started = True
                         elif role != "unclassified" and not explicit_other and _target_matches(target, item) and _item_file_call(block, item):
                             assigned = True
                         if _new_call(block):
@@ -382,31 +380,31 @@ def models(item):
     return {row["role"]: row["model"] for row in rows(item)}
 
 
-def state(item):
-    """The commit, the public text with its replies, and pr.md alone, byte for byte, as hashes, so that two moments can be compared."""
-    from factory.core import reviewrun
-
+def head_of(item):
     try:
-        head = item.head_sha()
+        return item.head_sha()
     except (CommandError, OSError, KeyError):
-        head = None
-    return {"head": head, "text": hashlib.sha256(reviewrun.public_text(item).encode()).hexdigest(), "pr": verdicts.pr_sha256(item)}
+        return None
 
 
-def handover(item, row):
-    """What the session of a row found and what it left, by the starts that `brief` and `review run` note: the next start of
-    any role saw what this session left. Without a start of its own, the last one before it saw the same as it did."""
-    since, at = (parse_iso(row[key]) if row.get(key) else None for key in ("since", "at"))
-    starts = [(parse_iso(event["at"]), event) for event in timeline.events(item) if str(event.get("event")).endswith("-started") and event.get("text")]
-    if not since or not at:
+def shown(item, path):
+    """{model: commits of the branch}, as far as this transcript shows who made them: a git command of the session ran at that time,
+    and the session printed the hash, then or later. A later command in the same call may have failed."""
+    from factory.core import clones
+
+    if not item.meta.get("branch"):
         return {}
-    own = [event for when, event in starts if since - dt.timedelta(seconds=2) <= when <= at and event["event"] == f"{row['role']}-started"]
-    found = next(iter(own or [event for when, event in reversed(starts) if when < since]), None)
-    left = next((event for when, event in starts if when > at), None) or state(item)
-    if not found:
-        return {}
-    known = [part for part in ("head", "text", "pr") if part in found and part in left]  # starts of before 27 December do not tell pr.md apart
-    return {"found": {part: found[part] for part in known}, "left": {part: left[part] for part in known}}
+    clones.ensure(item)
+    made, wrote = [line.split() for line in git(item.clone, "log", "--format=%H %ct", f"{item.merge_base()}..{item.head_sha()}").splitlines()], {}
+    calls = list(transcripts.answered(transcripts.rows(path), failed=True))
+    for number, (row, tool, given, _, ended) in enumerate(calls):
+        if tool != "Bash" or not COMMITS.search(str(given.get("command"))) or not row.get("timestamp") or not ended:
+            continue  # a transcript may repeat a call in a row without a time
+        start, end = parse_iso(row["timestamp"]).timestamp() - 1, parse_iso(ended).timestamp()  # git keeps whole seconds
+        marks = [sha for sha, at in made if start <= int(at) <= end and any(sha[:7] in result for *_, result, _ in calls[number:])]
+        if marks:
+            wrote.setdefault(row["message"].get("model"), []).extend(marks)
+    return wrote
 
 
 def add(item, found):
@@ -415,7 +413,6 @@ def add(item, found):
     def key(row):
         return row.get("role"), row.get("agent"), row.get("model")
 
-    found = [{**row, **handover(item, row)} if row.get("role") in AUTHORS else row for row in found]
     new = {key(row) for row in found}
     write_json(item.file("provenance.json"), [row for row in rows(item) if key(row) not in new] + found)
 
@@ -446,128 +443,58 @@ def new_text(item):
     return bool(known) and known != verdicts.pr_sha256(item)
 
 
-def _changed(row, part=None):
-    """Whether the session of a row changed something, or this part: `text` with the replies, or `pr` for pr.md alone."""
-    found, left = row.get("found"), row.get("left") or {}
-    if not found:
-        return True
-    if part == "pr" and "pr" not in found:
-        part = "text"
-    return found.get(part) != left.get(part) if part else found != left
+def published(item):
+    return bool(item.meta.get("pr_url")) and item.meta.get("pushed_head") in (None, head_of(item))
 
 
-def _wrote(item, moments, part=None):
-    """The rows of the sessions that changed something (or this part of it) since the last of these moments."""
-    wrote = [row for row in rows(item) if row["role"] in AUTHORS and _changed(row, part)]
-    published = [parse_iso(at) for at in moments if item.meta.get("pr_url") and at]
-    return [row for row in wrote if row.get("at") and parse_iso(row["at"]) > max(published)] if published else wrote
+def writers(item):
+    """The rows of the sessions whose transcript shows that they made the last commit. What else a session did, and when, certifies
+    nothing: the last session, or an edit of something else, had passed for the author (2026-12-27, 2027-01-02)."""
+    head = head_of(item)
+    return [row for row in rows(item) if row["role"] in AUTHORS and head in (row.get("wrote") or ())]
 
 
-def text_authors(item):
-    """Whoever wrote the pr.md that is not public yet; nobody when the last edit of them did not leave it as it is, or its record
-    does not say so. A push does not publish it, so its own moment counts. A session that had written only a reply passed as the
-    author of what another put into pr.md (2026-12-27)."""
-    if not new_text(item):
-        return []
-    public = item.meta.get("published_text") or {}
-    wrote = _wrote(item, [public.get("at") or item.meta.get("submitted_at")], "pr")
-    left = _latest(wrote).get("left") or {}
-    return wrote if left.get("pr") == verdicts.pr_sha256(item) else []
-
-
-def authors(item, reply=False):
-    """The rows of whoever wrote what is new: since the last publication, or since the item began. A session that left the
-    commit and the text as it found them wrote nothing: an Opus follow-up without a change made DeepSeek's work pass
-    (2026-12-27). Rows from before that day have no time; on a published item they are history. A `reply` goes out after the
-    push of its round, so for it only the text counts, and every session since the pull request was opened."""
-    if reply:
-        return _wrote(item, [item.meta.get("submitted_at")], "text")
-    found = _wrote(item, [item.meta.get("submitted_at"), item.meta.get("pushed_at")])
-    return found + [row for row in text_authors(item) if row not in found]
+def authors(item):
+    """Everybody who worked as an author since the last publication, shown or not: the reviewer must be of another family."""
+    published = [parse_iso(item.meta[key]) for key in ("submitted_at", "pushed_at") if item.meta.get("pr_url") and item.meta.get(key)]
+    return [row for row in rows(item) if row["role"] in AUTHORS and (not published or row.get("at") and parse_iso(row["at"]) > max(published))]
 
 
 def unknown(item):
-    """Why nobody knows who wrote this update, or "". Who wrote what is published already stops nothing; a text that differs from the
-    public one needs its author as a new commit does, or it passed as "the published one" (KnifeLemon/Filee #2605, 2026-12-27)."""
-    pushed = item.meta.get("pushed_head")
-    published = item.meta.get("pr_url") and (not pushed or pushed == state(item)["head"])
-    return UNKNOWN if not (published or authors(item)) or new_text(item) and not text_authors(item) else ""
+    """Why nobody knows who made the commit that goes out, or ""."""
+    return "" if published(item) or writers(item) else UNKNOWN
 
 
-def _latest(wrote):
-    """The last of these rows; one without a time is older than one with it."""
-    return wrote[max(range(len(wrote)), key=lambda index: (str(wrote[index].get("at") or ""), index))] if wrote else {}
-
-
-def _last(wrote):
-    """All rows of the session that last changed something."""
-    last = _latest(wrote)
-    return [row for row in wrote if (row["role"], row.get("agent")) == (last["role"], last.get("agent"))]
-
-
-def last_author(item):
-    return _last(authors(item))
-
-
-def not_ours(item, reply=False):
-    """Why the last author of the change or of its text may not write for us, or "". DeepSeek wrote 44 pull requests in a day and 30 of
-    them needed a correction (owner, 2026-12-27). A session on a fallback model can still coordinate; what it wrote waits."""
-    allowed = tuple(CONFIG.get("author_models") or ())
-    for wrote in map(_last, (authors(item, reply), [] if reply else text_authors(item))):
-        if not all(row["model"].startswith(allowed) for row in wrote):
-            return f"{', '.join(sorted({row['model'] for row in wrote}))} ({wrote[-1]['role']}) wrote last, and only {', '.join(allowed)} may write"
-    return "" if reply else unknown(item)
-
-
-def reply_refusal(item, name):
-    """not_ours for a drafted reply, which is new text also where the code is the published one. While the allowance of Opus is
-    used up, the session itself runs on another model: code waits for Opus, plain replies go out (owner, 2026-12-27)."""
-    from factory.core import findings
-
-    running = os.environ.get("ANTHROPIC_MODEL") or ""
-    if running and not running.startswith(tuple(CONFIG.get("author_models") or ())):
-        return ""
-    if authors(item, reply=True):
-        return not_ours(item, reply=True)
-    return UNKNOWN if name in [file for file, _ in findings.replies(item)] else ""
+def not_ours(item):
+    """Why the writer of the commit that goes out may not write for us, or "". DeepSeek wrote 44 pull requests in a day and 30 of
+    them needed a correction (owner, 2026-12-27). A session on a fallback model can still coordinate; the code it wrote waits."""
+    allowed = tuple(name.removesuffix("[1m]") for name in CONFIG.get("author_models") or ())  # a transcript leaves out the window
+    others = [] if published(item) else sorted({f"{row['model']} ({row['role']})" for row in writers(item) if not row["model"].startswith(allowed)})
+    if others:
+        return f"{', '.join(others)} wrote last, and only {', '.join(allowed)} may write"
+    return unknown(item)
 
 
 @check("author-model", "The last author is a model the owner lets write", modes=("release",), schema_min=1)
 def author_model(item, rep):
     why = not_ours(item)
-    if not why and not authors(item):
-        return rep.warn("author model", "nobody is named since the last publication, and the commit and the text are the published ones")
+    if not why and published(item):
+        return rep.warn("author model", "the commit is the published one")
     rep.add("author model", not why, why or "the last author may write", REWORK)
 
 
 def by_session(item, path):
-    """The row of a session that repaired several items at once, whose task names no single one: it edited public text of the item or
-    a file of its clone, or a commit of the item's branch was made while it ran git. The repairs of 27 December wrote through the shell only."""
-    from factory.core import clones
-
-    entries = transcripts.rows(path)
-    clones.ensure(item)
-    clone, texts = item.clone.resolve(), {item.file("pr.md").resolve(), *(path.resolve() for path in item.dir.glob("reply*.md"))}
-    made = [line.split() for line in git(item.clone, "log", "--reverse", "--first-parent", "--format=%h %ct", f"{item.merge_base()}..{item.head_sha()}").splitlines()]
-    # A transcript may repeat a call in a row without a time.
-    wrote = [row for row, _, _, target in transcripts.written(entries) if row.get("timestamp") and (target in texts or target.is_relative_to(clone))]
-    built = False
-    for row, tool, given, shown in transcripts.answered(entries):
-        if tool != "Bash" or not COMMITS.search(str(given.get("command"))) or not row.get("timestamp"):
-            continue
-        start = int(parse_iso(row["timestamp"]).timestamp())
-        near = [commit for commit, at in made if 0 <= int(at) - start <= 600]
-        if near:
-            wrote.append(row)
-            first = made[0][0]
-            built = built or (first in near and first[:7] in shown)
-    wrote.sort(key=lambda row: row["timestamp"])
+    """The rows of a session that repaired several items at once, whose task names no single one."""
+    wrote = shown(item, path)
     if not wrote:
-        raise SystemExit(f"the session in {path} edited no public text of {item.dir} and no file in {item.clone}, and made no commit of its branch")
-    name = transcripts.session_of(wrote[-1]) or pathlib.Path(path).stem
-    # The first commit of the branch is the change itself; the session that shows it built the item, unless somebody is named for that.
-    built = built and not any(row["role"] in ("implement", "takeover") for row in rows(item))
-    return [{"role": "implement" if built else "fix", "agent": name, "model": model, "at": wrote[-1]["timestamp"], "left": state(item)} for model in transcripts.models(entries)]
+        raise SystemExit(f"the session in {path} does not show that it made a commit of {item.dir}; the authors stay as they are. {SHOWN}")
+    entries = [row for row in transcripts.rows(path) if row.get("timestamp")]
+    name = next(filter(None, map(transcripts.session_of, entries)), None) or pathlib.Path(path).stem
+    # Who made the first commit of the branch built the item, unless somebody is named for that.
+    first = git(item.clone, "rev-list", "--reverse", f"{item.merge_base()}..{item.head_sha()}").split()[:1]
+    known = any(row["role"] in ("implement", "takeover") for row in rows(item))
+    return [{"role": "implement" if not known and set(first) & set(marks) else "fix", "agent": name, "model": model, "at": entries[-1]["timestamp"], "wrote": marks}
+            for model, marks in wrote.items()]
 
 
 def cmd_provenance(args):
@@ -597,6 +524,6 @@ def register(sub):
     parser.add_argument("--item", required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--transcripts", help="directory with the transcripts of a wave")
-    source.add_argument("--session", help="transcript of one session of the owner that changed this item among others; its last edit in the item or its "
-                                          "clone, or its last commit of the item's branch, makes it the author")
+    source.add_argument("--session", help="transcript of one session of the owner that changed this item among others; a commit of the item's branch "
+                                          "that it made and whose hash it printed makes it the author")
     parser.set_defaults(fn=cmd_provenance)

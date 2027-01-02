@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 
-from factory.core import adoption, clones, closing, leases, provenance, receipts, review, timeline, transcripts, verdicts
+from factory.core import adoption, clones, closing, lean, leases, provenance, receipts, review, reviewer, timeline, transcripts, verdicts, words
 from factory.util import CONFIG, ROOT, CommandError, Item, iso, read_json, write_json
 
 MODEL = "claude-gpt-6-2-sol-ap-max[1m]"
@@ -65,12 +65,20 @@ Repository {repo}, checkout {clone}. The review is {item}/review.json, its recei
 Write {item}/text-review.json: {{reviewer, complete, checked:[{{sentence, how}}], settled:[<number of a finding in review.json>],
 findings:[{{severity:blocking|should-fix|nit|style, where, summary, receipt, relation:ours|same-cause|same-symptom|other, false_sentence}}],
 verdict:ship|fix-needed}}. false_sentence is the sentence word for word that is false, or "".
+{posted}
+{last}
 
 ## Reviewed text
 {before}
 
 ## Text now
 {after}
+"""
+LAST = """
+This is the last review of these words: the code has its ship, and what you find is settled by putting your wording in, without another
+review. So say everything now. Each finding is about one text: where is pr.md or the file of one reply. It also needs sentence, one or more
+whole sentences as they stand there, word for word, and wording, the exact text that takes their place, or "" to delete them (with the sign
+of the list, when a whole entry goes). A missing fact goes into the wording of the sentence it belongs to. A matter of taste is no finding.
 """
 
 
@@ -115,6 +123,10 @@ def records(item, part):
     return [row for row in rows if isinstance(row, dict) and row.get("part") == part and receipts.valid(row)]
 
 
+def same_text(item, row):
+    return row.get("pr_sha256") == verdicts.pr_text_sha256(item) and str(row.get("text")).partition(REPLIES)[2] == public_text(item).partition(REPLIES)[2]
+
+
 def recorded(item, part, text=True):
     """The latest record that covers the review as it stands; text=False leaves the public text out. A changed reply is a changed
     text, and a closing review judged certain outcomes: others need another one (2026-12-27)."""
@@ -126,8 +138,7 @@ def recorded(item, part, text=True):
             if row.get("demand_sha256") == verdicts.demand_sha256(item):
                 return row
         elif review._bound(item, item.head_sha(), row.get("head")) and row.get("answers_sha256") in (None, closing.answers_sha256(item)) \
-                and (not text or row.get("pr_sha256") == verdicts.pr_text_sha256(item)
-                     and str(row.get("text")).partition(REPLIES)[2] == public_text(item).partition(REPLIES)[2]):
+                and (not text or (words.settles(item) if row.get("last") else same_text(item, row))):
             return row
     return None
 
@@ -224,6 +235,8 @@ def text_only(item):
     row = recorded(item, "review", text=False) if verdicts.schema(item) >= 2 else None
     if not row or not row.get("text"):
         return None
+    if words.last(item):
+        return None
     data = read_json(item.file("review.json"))
     open_code = [f for f in data.get("findings") or [] if f.get("severity") in ("blocking", "should-fix") and not f.get("accepted")
                  and not f.get("settled_by_text_review") and not re.match(r"(?:pr|reply[\w-]*)\.md\b", str(f.get("where")))]
@@ -232,19 +245,24 @@ def text_only(item):
     return row if row["text"] != public_text(item) else None
 
 
+def shipped(item):
+    """Whether the review that stands says ship, so that a review of the words alone is the last one."""
+    return read_json(item.file("review.json")).get("verdict") == "ship"
+
+
 def prompt_for(item, part, kind, note=None):
     from factory.core import briefs
 
     role, name = ROLES[part], TEXT if kind == "text" else review.PARTS[part]
     if kind == "text":
         body = TEXT_TASK.format(item=item.dir, head=item.head_sha(), repo=item.meta["repo"], clone=item.clone,
-                                before=text_only(item)["text"], after=public_text(item))
+                                before=text_only(item)["text"], after=public_text(item), posted=words.told_posted(item), last=LAST if shipped(item) else "")
     elif kind == "closing":
         body = closing.prompt(item) + (f"\n## Note of the coordinator\n{note}\n" if note else "")
-        timeline.mark(item, f"{role}-started", **provenance.state(item))
+        timeline.mark(item, f"{role}-started", head=provenance.head_of(item))
     else:
         body = briefs.compose(role, item, task=note)
-        timeline.mark(item, f"{role}-started", **provenance.state(item))
+        timeline.mark(item, f"{role}-started", head=provenance.head_of(item))
     return body + RULES.format(model=review_model(), file=name, minutes=MINUTES["text" if kind == "text" else part])
 
 
@@ -266,20 +284,29 @@ def text_problems(item):
         review._required(row, ("where", "summary"), f"text-review.findings[{index}]", found)
         if row.get("severity") not in findings.SEVERITIES or row.get("relation") not in findings.RELATIONS or not isinstance(row.get("false_sentence"), str):
             found.append(f"text-review.findings[{index}] needs severity, relation and false_sentence.")
+        if shipped(item) and not (isinstance(row.get("wording"), str) and review._text(row.get("sentence"))
+                                  and words.quoted(row["sentence"]).search(words.documents(item).get(words.about(row), ["", ""])[1])):
+            found.append(f"text-review.findings[{index}] needs where, pr.md or the one reply it is about, sentence, as it stands there word for word, "
+                         "and wording, what takes its place or \"\".")
         if data.get("verdict") == "ship" and row.get("severity") in ("blocking", "should-fix"):
             found.append(f"text-review.findings[{index}] must be fixed: choose fix-needed.")
     return found
 
 
 def adopt_text(item):
-    """Carry an accepted text over into review.json: its findings are owed an outcome like any other."""
+    """Carry an accepted text over into review.json: its findings are owed an outcome like any other. After a ship they stand apart
+    as `words`, which the text itself settles."""
     data, text = read_json(item.file("review.json")), read_json(item.file(TEXT))
     for number in text["settled"]:
         if isinstance(number, int) and 0 < number <= len(data["findings"]) and re.match(r"(?:pr|reply[\w-]*)\.md\b", str(data["findings"][number - 1].get("where"))):
             data["findings"][number - 1]["settled_by_text_review"] = True
-    data["findings"] += text["findings"]
+    if data["verdict"] == "ship":
+        data["words"] = text["findings"]
+    else:
+        data["findings"] += text["findings"]
     left = [f for f in data["findings"] if f.get("severity") in ("blocking", "should-fix") and not f.get("accepted") and not f.get("settled_by_text_review")]
-    data["verdict"] = "ship" if text["verdict"] == "ship" and not left else "fix-needed"
+    if data["verdict"] != "ship":
+        data["verdict"] = "ship" if text["verdict"] == "ship" and not left else "fix-needed"
     data["pr_sha256"] = verdicts.pr_text_sha256(item)
     write_json(item.file("review.json"), data)
 
@@ -318,9 +345,13 @@ def supervise(item, part, kind, log, note=None):
         models, name_of_session = transcript(here)
         if not models:
             why = f"{SILENT} (exit {code}); see {here}"
+            timeline.mark(item, "review-unanswered", head=before[0])
+            if not reviewer.check(transcripts.error(here) or why):
+                return why
             continue
         if {bare(model) for model in models} != {bare(review_model())}:
             return f"{', '.join(models)} answered instead of {review_model()}"
+        reviewer.heard(True)
         if _inputs(item) != before:
             return "the reviewer changed the commit, the public text or demand.json; nothing of it counts"
         if not item.file(name).exists() or item.file(name).read_bytes() == old:
@@ -329,6 +360,7 @@ def supervise(item, part, kind, log, note=None):
         if kind != "text":  # nothing it reviewed has changed, so the binding is true even when the session forgot the stamp
             with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
                 review.cmd_stamp(argparse.Namespace(item=item.dir, part=part, head=before[0]))
+        words.set_aside(item, name)
         found = text_problems(item) if kind == "text" else review.problems(item, part)
         if part == "review" and kind != "text" and (read_json(item.file(name)).get("kind") == "closing") != (kind == "closing"):
             found.insert(0, f"This is a {kind} review; review.kind says otherwise.")
@@ -337,6 +369,8 @@ def supervise(item, part, kind, log, note=None):
             continue
         if not found:
             by_hand = {"adopted": True} if kind == "text" and adopted(item) else {}
+            if kind == "text" and shipped(item):
+                by_hand.update(words.marks(item))
             if kind == "text":
                 adopt_text(item)
             record(item, part, kind, models, name_of_session, here, **by_hand, **({"answers_sha256": answers} if kind == "closing" else {}))
@@ -367,7 +401,7 @@ def running(item):
 
 def _shown(item, part):
     data = read_json(item.file(review.PARTS[part])) or {}
-    rows = data.get("findings") or []
+    rows = (data.get("findings") or []) + (data.get("words") or [])
     summary = f"{len(rows)} finding(s): " + "; ".join(f"{row.get('severity')}: {str(row.get('summary'))[:140]}" for row in rows) if part == "review" else str(data.get("verdict"))
     return {"state": "done", "item": str(item.dir), "head": item.head_sha(), "verdict": data.get("verdict"), "complete": data.get("complete") is not False, "kind": data.get("kind") or "full",
             "model": recorded(item, part)["model"], "summary": summary[:1500]}
@@ -376,6 +410,11 @@ def _shown(item, part):
 def _waits(item, why):
     return {"state": "waits", "item": str(item.dir), "head": "", "verdict": "deferred", "complete": False,
             "summary": f"no review by {review_model()}: {why}. The item waits; no other model reviews in its place."}
+
+
+def _out(item):
+    """Without a verdict: the wave repeats what is "deferred", and until the radar finds the model back this is the same each time."""
+    return {"state": "waits", "item": str(item.dir), "head": "", "complete": False, "summary": reviewer.told() + "."}
 
 
 def _refused(item, why):
@@ -398,8 +437,13 @@ def _start(item, part, kind, holder, note):
 
 def _supervised(args, item, part, kind):
     """The detached half: it runs the sessions and says how they ended. The lease belongs to the wave; when that is over, it is given back here."""
+    from factory.oss import rivals
+
     try:
         clones.ensure(item)
+        if part == "value":
+            with contextlib.suppress(CommandError):  # the reviewer then looks for them, as its card says
+                rivals.refresh(item)
         why = supervise(item, part, kind, pathlib.Path(args.supervise), args.task)
     except (Exception, SystemExit) as error:
         why = f"{type(error).__name__}: {error}"
@@ -422,6 +466,16 @@ def cmd_run(args):
     except clones.InUse as busy:
         print(json.dumps(_waits(item, str(busy)), ensure_ascii=False))
         return 75
+    if part == "review" and not recorded(item, part):
+        if why := lean.refusal(item)[1]:
+            print(json.dumps(_refused(item, "No review is spent on what the gate refuses. " + why), ensure_ascii=False))
+            return 1
+        row = words.last(item)
+        if wrong := words.too_long(item) + (words.left(item, row) if row else []):
+            print(json.dumps(_refused(item, "No review is spent on these words. " + " ".join(wrong)), ensure_ascii=False))
+            return 1
+    if part == "review" and words.settles(item) and (data := read_json(item.file("review.json"))).get("pr_sha256") != verdicts.pr_text_sha256(item):
+        write_json(item.file("review.json"), {**data, "pr_sha256": verdicts.pr_text_sha256(item)})
     if recorded(item, part) and not (part == "review" and closing.ready(item)):
         print(json.dumps(_shown(item, part), ensure_ascii=False))
         return 0
@@ -444,6 +498,9 @@ def cmd_run(args):
                     print(json.dumps(_refused(item, f"{closing.ROUNDS} full reviews looked at this change, so the next one only closes. It waits for: "
                                       + " ".join(lacks)[:1200] + " Once per publication another approach, named as `approach` in item.json, gets full reviews again."), ensure_ascii=False))
                     return 1
+            if reviewer.out():
+                print(json.dumps(_out(item), ensure_ascii=False))
+                return 75
             if args.lease:
                 lease = leases.acquire(args.lease, ROLES[part], item.meta["repo"], str(args.item).rstrip("/"))
                 if not lease["ok"]:
@@ -472,7 +529,7 @@ def cmd_run(args):
         return 0
     why = state.get("why") or f"its session ended without a word; see {state.get('log')}"
     if why.startswith(SILENT):
-        print(json.dumps(_waits(item, why), ensure_ascii=False))
+        print(json.dumps(_out(item) if reviewer.out() else {key: value for key, value in _waits(item, why).items() if key != "verdict"}, ensure_ascii=False))
         return 75
     print(json.dumps(_refused(item, f"no review by {review_model()} counts: {why}"), ensure_ascii=False))
     return 1

@@ -11,9 +11,10 @@ Item, source quotations, policy, proposal if present, and the live issue/discuss
 2. Is the source real? Check the external report or captured occurrence, its author and context.
 3. Can users reach the input? Trace a supported user path, not just our fixture.
 4. Does the contract support the claim? Compare the promised behavior with the documented sentence.
-5. Is it not by design? Read history, documented semantics and workarounds.
-6. Does the benefit exceed review and maintenance cost? Name the affected users and observable improvement.
-7. Choose build only with five supported yes answers and one named case of this very problem: a report, a maintainer's request, or public code that uses it this way (link the line). Open the fact `named_case_candidate` first. A contract or a merged sibling alone is no case. Choose propose when the behavior could be intended, and drop when only a probe of ours reaches it.
+5. Did somebody begin before us? Read the diff of each open PR in the fact `open_rivals`; without the fact, search the open PRs of the file. One that does the same job: drop, whatever the scout wrote of it.
+6. Is it not by design? Read history, documented semantics and workarounds.
+7. Does the benefit exceed review and maintenance cost? Name the affected users and observable improvement; an option, branch or feature without a named use is no part of the build.
+8. Choose build only with five supported yes answers and one named case of this very problem: a report, a maintainer's request, or public code that uses it this way (link the line). Open the fact `named_case_candidate` first. A contract or a merged sibling alone is no case. Choose propose when the behavior could be intended, and drop when only a probe of ours reaches it.
 
 ## Produce
 <!-- schema2 -->

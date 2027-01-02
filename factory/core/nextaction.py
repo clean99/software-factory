@@ -11,7 +11,7 @@ import shlex
 import shutil
 import sys
 
-from factory.core import clean, clones, closing, findings, leases, ledger, lessons, mailbus, metrics, metrics_history, origins, outcomes, provenance, receipts, review, reviewrun, rulelock, shiftlock, verdicts
+from factory.core import clean, clones, closing, findings, lean, leases, ledger, lessons, mailbus, metrics, metrics_history, origins, outcomes, provenance, receipts, review, reviewer, reviewrun, rulelock, shiftlock, verdicts, words
 from factory.core.commit import LIMIT, LOG_POLICY
 from factory.core.repos import canonical
 from factory.oss import attitude, followup, health, lanes, messages, plan, profile_readme, radar, slo, sync, thread_reply, watch
@@ -60,8 +60,14 @@ PROGRESS_FILES = ("item.json", "demand.json", "value-review.json", "proposal.md"
                   "redgreen.json", "pr.md", "review.md", "review.json", "coordinator-review.md",
                   "coordinator-review.json", "takeover.json", "receipts")
 
-UNPUSHED = ("No message waits. The branch holds commits of ours that the open PR lacks: an earlier session ended before it pushed them. "
-            "Read notes.md, finish that repair and record it in follow.json, or park the item with the reason the repair is given up.")
+UNPUSHED = ("No message waits. An earlier session ended before its work was public: the branch holds commits of ours that the open PR lacks, or its description is "
+            "older than pr.md. Read notes.md, finish that repair and record it in follow.json, or put pr.md back, or park the item with the reason the repair is given up.")
+LIVE_RUN = {"claimed", "running"}
+SCOUT_STOCK = 10  # items that may wait for their value review while the reviewer model is out; scouting stops there
+THREAD_TRIES = 2  # sessions on one thread that may leave the same person waiting before the next one must go another way
+OTHER_WAY = ("Do not go on where the last session stopped: read what it got stuck on (its directory in the shift logs, notes.md, the review rounds), then choose "
+             "another approach that ends within this session. Usually that is less: answer today in one or two sentences with what is already true, and cut the "
+             "change to what the person asked for, or leave it out.")
 LONG_NOTE = 3000  # characters of feedback that a brief can hold: of 16,000 the fullest one leaves 4,700 for them
 LEADS_LAST = dt.timedelta(days=14)  # by then others have usually found the same, or the code has moved on
 
@@ -206,8 +212,7 @@ def shift_logs_dir():
     return pathlib.Path(os.environ.get("FACTORY_SHIFT_LOGS") or path_from_config("repos_dir").parent / "shift-logs")
 
 
-def live_feedback_records():
-    """The feedback run records that are claimed or running now; a dead session's record is closed by recovery."""
+def feedback_records():
     found = []
     folder = shift_logs_dir() / "runs"
     if not folder.is_dir():
@@ -217,9 +222,30 @@ def live_feedback_records():
             record = read_json(path)
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and not record.get("dry_run") and record.get("status") in {"claimed", "running"}:
+        if isinstance(record, dict) and not record.get("dry_run"):
             found.append(record)
     return found
+
+
+def live_feedback_records():
+    """The feedback run records that are claimed or running now; a dead session's record is closed by recovery."""
+    return [record for record in feedback_records() if record.get("status") in LIVE_RUN]
+
+
+def tried(records, waiting, decided=None):
+    """The sessions that were started for the same message, when there were so many that the next one needs another approach. On
+    ant-design #60524 six in a row went on where the one before had stopped (2027-01-01). What came before the last decision for
+    another approach does not count, nor what an outage of the reviewer cut short."""
+    since = max(filter(None, (decided, reviewer.ended())), default=None)
+    over = [record for record in records if record.get("started_at") and record.get("status") not in LIVE_RUN
+            and "allowance is used up" not in (record.get("reason") or "") and (not since or parse_iso(record["started_at"]) >= since)]
+    found = max(([record for record in over if name in record.get("owed", ())] for name in waiting), key=len)
+    return sorted(found, key=lambda record: record["started_at"]) if len(found) >= THREAD_TRIES and not reviewer.out() else []
+
+
+def told_tries(sessions):
+    return (f"{len(sessions)} sessions have started for the same message, and the person still waits: "
+            + "; ".join(f"{record['run_key']}: {record.get('reason') or record['status']}" for record in sessions[-4:]) + ".")
 
 
 def live_thread_sessions():
@@ -779,12 +805,12 @@ def undecided_action(entry):
     return {**result, "item": entry["item"], "people_at": when, "decision": True}
 
 
-def message_threads(items):
-    """{thread URL in lower case: [owed messages]} without those that an item being built takes care of or that wait for the
+def message_threads(items, held):
+    """{thread URL in lower case: [owed messages]} without those that an item being built, and not held, takes care of or that wait for the
     owner's own words, and the item that answers for each thread: that of the pull request, else the newest that spoke there."""
     waiting, owners = {}, {}
     for message in messages.owed():
-        if not messages.handed(message) and not messages.with_owner(message):
+        if (message.get("item") in held or not messages.handed(message)) and not messages.with_owner(message):
             waiting.setdefault(message["thread"].lower(), []).append(message)
     threads = {radar.thread_key(url): url for url in waiting}
     for item in items:
@@ -801,18 +827,22 @@ def reply_commands(message, target):
     if not target:
         return ["No item of ours belongs to this thread, so no command posts there: put it to the owner once with "
                 + command("notify", f"{message['who']} waits for us", "--owner-step", f"<what to answer on {message['thread']}>") + "."]
-    write = f"write a reply of at most 80 words in {target}/<reply>.md, have it reviewed independently, then: "
+    name, limit = "<reply>.md", CONFIG["limits"]["max_reply_words"]
+    write = (f"write a reply of at most {limit} words in {target}/{name}, name it in follow.json, check its length with "
+             + command("slop", target) + ", have it reviewed independently, then: ")
+    if reviewer.out():
+        name = f"plain-{message['id']}.md"
+        write = (f"write in {target}/{name}, in one or two sentences, what is already true: the answer, or what we found and that the fix follows. "
+                 "Check each fact yourself, since the reviewer is out, and leave follow.json as it is. Then: ")
     if message["type"] != "PullRequest":
-        return ["To answer, " + write + command("approve-proposal", target, "--file", "<reply>.md", "--note", standing_note),
-                command("propose", target, "--file", "<reply>.md")]
+        return ["To answer, " + write + command("approve-proposal", target, "--file", name, "--note", standing_note), command("propose", target, "--file", name)]
     where = "beside the line" if message.get("inline") else "in the conversation"
-    post = (command("thread-reply", target, "--comment-id", message["inline"], "--file", "<reply>.md") if message.get("inline")
-            else command("reply", target, "--file", "<reply>.md"))
-    return [f"To answer {where}, " + write + command("approve-reply", target, "--file", "<reply>.md", "--note", standing_note), post]
+    post = command("thread-reply", target, "--comment-id", message["inline"], "--file", name) if message.get("inline") else command("reply", target, "--file", name)
+    return [f"To answer {where}, " + write + command("approve-reply", target, "--file", name, "--note", standing_note), post]
 
 
-def message_action(waiting, item, at):
-    """One action for the people who wait in one thread, with their words and what settles them."""
+def message_action(waiting, item, at, sessions=()):
+    """One action for the people who wait in one thread, with their words and what settles them. `sessions` have tried it in vain."""
     url, target = waiting[0]["thread"], item_target(item) if item else None
     hours = (at - parse_iso(waiting[0]["at"])).total_seconds() / 3600
     kinds = list(dict.fromkeys((message.get("judged") or {}).get("kind", "unsure") for message in waiting))
@@ -833,10 +863,14 @@ def message_action(waiting, item, at):
         cmds += [f"If they asked for work: do it on an open PR of ours there, or start its item with bin/factory new {waiting[0]['repo']} --slug <slug> "
                  f"--keyword <term> --answers {waiting[0]['id']}, and the contribution run builds and sends it.",
                  f"Once a public PR, commit or comment of ours did it: bin/factory message settle {ids} --done <its URL>"]
-    entry = action("message", url, [message["id"] for message in waiting], f"Answer {', '.join(dict.fromkeys(message['who'] for message in waiting))}",
-                   f"Waiting for {hours:.0f} hours on {url} ({waiting[0]['state'].lower()}), {waiting[0]['title']}. No new PR of ours goes out in this repository before.\n{said}",
+    if sessions:
+        cmds.insert(0, OTHER_WAY)
+    entry = action("message", url, [*(message["id"] for message in waiting), *(["another approach"] if sessions else [])], f"Answer {', '.join(dict.fromkeys(message['who'] for message in waiting))}",
+                   f"Waiting for {hours:.0f} hours on {url} ({waiting[0]['state'].lower()}), {waiting[0]['title']}. No new PR of ours goes out in this repository before."
+                   + (" " + told_tries(sessions) if sessions else "") + f"\n{said}",
                    cmds, "Our answer is in the thread, or the work they asked for is named with --done. A merge, a parked item or a note of yours does not settle it.")
-    return {**entry, "people_at": waiting[0]["at"], **({"item": target} if target else {})}
+    # A plain answer during an outage has tries of its own, apart from those of the repair.
+    return {**entry, "people_at": waiting[0]["at"], "messages": ["plain " * bool(reviewer.out()) + message["id"] for message in waiting], **({"item": target} if target else {})}
 
 
 def owner_count():
@@ -888,10 +922,17 @@ def report_line(rows=None, at=None):
     def today_at(value):
         return bool(value) and parse_iso(value).astimezone(ZONE).date() == today
 
-    merged = sum(r.get("status") == "merged" and today_at(r.get("merged_at")) for r in rows)
+    merged = sum(ledger.adopted(r) and today_at(r.get("merged_at") or r.get("closed_at")) for r in rows)
     submitted = sum(today_at(r.get("submitted_at")) for r in rows)
     opened = sum(r.get("status") not in ledger.DONE for r in rows)
     return f"今日合入 {merged} 个、今日提交 {submitted} 个、当前开着 {opened} 个、待本人处理 {owner_count()} 项"
+
+
+def lane_changes(acks, standing):
+    """One line for each repository that our record has opened or closed since the last report that was relayed."""
+    told = max((ack for ack in acks.values() if isinstance(ack.get("lanes"), dict)), key=lambda ack: ack["at"], default={})
+    before, words = told.get("lanes", {}), {"active": "开始接新活", "paused": "连续两次被拒，暂停", "dormant": "按数据退出，不再接新活", None: "按数据不再开放"}
+    return [f"{repo} {words[standing.get(repo)]}：{lanes.in_chinese(repo)}" for repo in sorted(before.keys() | standing.keys()) if before.get(repo) != standing.get(repo)]
 
 
 def follow_blocker(item, events, repair=False):
@@ -973,7 +1014,7 @@ def follow_prepared(item, events, head):
         return False
     data = object_data(item.file("follow.json"))
     replies = [item.dir / name for name in reply_files(data)]
-    if not replies and head == item.meta.get("pushed_head"):
+    if not replies and head == item.meta.get("pushed_head") and not provenance.new_text(item):
         return False  # nothing to publish
     result = verdicts.read_review(item)
     if not result or result["verdict"] not in verdicts.VERDICTS or not verdicts.bound(item, head, result["head"]):
@@ -1148,12 +1189,14 @@ def refused(item, head):
 
 
 def follow_ship(item):
-    target = item_target(item)
+    target, head, (repo, number) = item_target(item), item.head_sha(), radar.thread_key(item.meta["pr_url"])
     return action("ship", target, fingerprint(item), f"Publish the reviewed update for {item.dir.name}",
-                  "Feedback is prepared and reviewed; an existing PR needs submit and a reply, not a new PR." + refused(item, item.head_sha()),
-                  [command("approve", target, "--note", CONFIG["standing_approval_note"]), *rehearsed("submit", target),
-                   f"Follow docs/repairs.md#open-pr-updates for body edits, approved replies and live head/body read-back."],
-                  "The update is pushed and each drafted reply has its receipt, or the PR has merged/closed.")
+                  "Feedback is prepared and reviewed; an existing PR needs its update and a reply, not a new PR." + refused(item, head),
+                  [command("approve", target, "--note", CONFIG["standing_approval_note"]), *(rehearsed("submit", target) if head != item.meta.get("pushed_head") else []),
+                   *([f"Write pr.md without its title line to {target}/pr-body.md, then: bin/factory gh --item {target} -- pr edit {number} -R {repo} "
+                      f"--body-file {target}/pr-body.md (and --title, when that changed)."] if provenance.new_text(item) else []),
+                   "Follow docs/repairs.md#open-pr-updates for approved replies and live head/body read-back."],
+                  "The update is pushed, the live description is that of pr.md and each drafted reply has its receipt, or the PR has merged/closed.")
 
 
 def post_replies(item):
@@ -1546,8 +1589,11 @@ def wave_task(item, role, facts, feedback=()):
     return task
 
 
+REFUSED = "The prepare gate refused this commit. Settle it, commit, and run the gate again before handoff: "
+
+
 def item_actions(item, bucket, entry, feedback, repair=False):
-    """What an item needs next. `repair`: its open PR lacks commits of ours, whether or not a message still waits."""
+    """What an item needs next. `repair`: its open PR lacks commits or words of ours, whether or not a message still waits."""
     target = item_target(item)
     if role := reviewrun.running(item):
         return [], wave_task(item, role, fingerprint(item))  # the same command waits for the session that runs
@@ -1560,6 +1606,12 @@ def item_actions(item, bucket, entry, feedback, repair=False):
             if not isinstance(history, list) or not all(isinstance(event, dict) for event in history):
                 raise ValueError("expected a JSON array of timeline events")
             takeover = review.needs_takeover(item)
+    times, why = (0, "") if takeover or bucket in {"needs_value_review", "proposal_ready"} else lean.refusal(item)
+    if times > 1 or times and review.rounds(item):  # the one correction round is spent
+        return [action("held", target, [item.head_sha(), why], f"Cut {item.dir.name} or park it", "The writer left what the gate refused: " + why,
+                       [command("gate", target, "--mode", "prepare"), "Where it refuses again, cut or rewrite yourself what it names. The proof stays: the test that is red without the fix, "
+                        "or a probe in evidence/. Commit, then bin/factory redgreen and the gate.", parking(item)],
+                       "The prepare gate passes at the head, or the item is parked.")], None
     if not takeover and bucket in {"needs_value_review", "needs_implementation", "proposal_ready"}:
         facts = {"demand_sha256": verdicts.demand_sha256(item), "value_review": object_data(item.file("value-review.json"))}
         if bucket == "needs_value_review":
@@ -1571,6 +1623,8 @@ def item_actions(item, bucket, entry, feedback, repair=False):
             verdict = facts["self_review"].get("verdict")
             if verdict != "ship":
                 task["note"] = f"verify.md self-review verdict: {verdict or 'missing'}. Finish the implementation and self-review before handoff."
+            if why:
+                task["note"] = REFUSED + why
             return [], task
         with evidence_file(item.file("proposal.md")):
             facts["proposal_sha256"] = hashlib.sha256(item.file("proposal.md").read_bytes()).hexdigest()
@@ -1589,15 +1643,16 @@ def item_actions(item, bucket, entry, feedback, repair=False):
     decision = facts["coordinator"] or {}
     head = facts["head"]
     decision_current = bool(head and verdicts.bound(item, head, decision.get("head")))
-    replied = prepared = answers = drafted = False
+    prepared = answers = drafted = False
     closes, owed = False, []
     if feedback or repair:
         with evidence_file(item.file("review-runs.json")):
             closes, owed = closing.ready(item), closing.hold(item)  # an open PR is in no bucket of the plan
         with evidence_file(item.file("follow.json")):
-            replied = bool(feedback) and follow_replied(item, feedback)
-            drafted = bool(head) and not replied and follow_drafted(item, feedback) and (head != item.meta.get("pushed_head") or reply_unposted(item, feedback))
-            answers = drafted and replies_only(item, head) and reply_unposted(item, feedback)
+            feedback = [] if feedback and follow_replied(item, feedback) else feedback
+            unposted = bool(feedback) and reply_unposted(item, feedback)
+            drafted = bool(head and (feedback or repair)) and follow_drafted(item, feedback) and (repair or head != item.meta.get("pushed_head") or unposted)
+            answers = drafted and unposted and replies_only(item, head)
             prepared = answers or (drafted and not closes and follow_prepared(item, feedback, head))
     result, role = [], None
     if bucket == "needs_coordinator_review" and not (decision_current and decision.get("verdict") in {"fix-needed", "drop"}):
@@ -1613,7 +1668,7 @@ def item_actions(item, bucket, entry, feedback, repair=False):
                                 >= item.file(reviewed["source"]).stat().st_mtime_ns)
         author = provenance.not_ours(item) or reviewrun.problem(item)  # submit refuses it each time, so it is not offered
         accepted = decision_current and decision.get("verdict") == "ship"
-        lacks = review.problems(item, "coordinator") if accepted and item.schema >= 2 else []
+        lacks = review.problems(item, "coordinator") + review.problems(item, "review") if accepted and item.schema >= 2 else []
         if reviewed["verdict"] == "fix-needed" and review.rounds(item) < 1:
             role = "fix"  # the first correction, as for a new change
         elif reviewed["verdict"] != "ship":
@@ -1635,6 +1690,10 @@ def item_actions(item, bucket, entry, feedback, repair=False):
         result.append(action("held", target, [facts, reasons], f"Resolve the hold on {item.dir.name}", "; ".join(reasons),
                              ["Resolve exactly the listed reasons with real evidence; do not fabricate impact or rewrite historical review heads.", parking(item)],
                              "The item leaves held, or is parked with a reason."))
+    elif owed and owed[0].startswith(words.LAST_SAID):
+        result.append(action("held", target, [facts, owed], f"Settle the words of {item.dir.name}", "; ".join(owed),
+                             ["Take the wording word for word; no other review follows. Then: " + reviewrun.command(item)],
+                             "pr.md and the drafted replies hold nothing but reviewed words."))
     elif owed:
         result.append(action("held", target, [facts, owed], f"Give every finding on {item.dir.name} its outcome", "; ".join(owed),
                              ["Write the outcomes with their proof into coordinator-review.json (docs/repairs.md, Review by the reviewer model)."],
@@ -1648,13 +1707,37 @@ def item_actions(item, bucket, entry, feedback, repair=False):
             with evidence_file(item.file("verify.md")):
                 if (verdicts.read_self_review(item) or {}).get("verdict") == "ship":
                     role = "review"
-        if (feedback or repair) and not replied:
+        if feedback or repair:
             # What a follow-up has written needs its review next, as in the wave, and not a second follow-up.
             # Where the owner types the replies a draft is never posted: the owner is asked. New code needs its review there too.
             typed = lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl" and head == item.meta.get("pushed_head", head)
             role = "review" if closes or drafted and not owed and not typed else None if owed else "follow"
-    task = wave_task(item, role, facts, feedback) if role else None
+    if why and role == "review":
+        role = "follow" if item.meta.get("pr_url") else "implement"
+    task = wave_task(item, role, [facts, why] if why else facts, feedback) if role else None
+    if task and why:
+        task["note"] = "\n".join(filter(None, [task.get("note"), REFUSED + why]))
     return result, task
+
+
+def thread_takeover(item, sessions, pending, task):
+    """The thread's next session decides on another way instead of the step at which the ones before it ended."""
+    target = item_target(item)
+    stood = f"{pending[0]['title']}: {pending[0]['why']}" if pending else f"the {task['role']} task"
+    brief = command("brief", "takeover", "--item", target)
+    return action("takeover", target, ["thread", sessions[0]["run_key"]], f"Take over the thread of {item.dir.name}",
+                  f"{told_tries(sessions)} The step they left: {stood}",
+                  [brief, OTHER_WAY, "Record the decision in takeover.json with " + command("review", "takeover", "--item", target, "--head", "<head>")
+                   + "; next then gives the steps of the new way.", parking(item)],
+                  "takeover.json has a decision of now, or everybody in the thread has their answer.", brief=brief)
+
+
+def thread_attempts(item, records, waiting, pending):
+    """The sessions that failed these messages when their thread needs another approach, or []: an answer that only has to go out goes out."""
+    decided = [parse_iso(row["at"]) for row in review.timeline.events(item) if isinstance(row, dict) and row.get("event") == "takeover-decided"]
+    if reviewrun.running(item) or any(entry["kind"] == "ship" and not refused(item, item.head_sha()) for entry in pending):
+        return []
+    return tried(records, waiting, max(decided, default=None))
 
 
 def asks_question(item, bucket):
@@ -1845,10 +1928,10 @@ def add_leads(repo, found, at):
 
 
 def larger_first(tasks, slots, larger):
-    """Feedback first, then larger changes for up to a quarter of the workers (at least one), then the rest in their order
+    """What a person waits for first, then other feedback, then larger changes for up to a quarter of the workers (at least one), then the rest in their order
     (owner, 2026-12-25). `larger` holds the keys of tasks for large items and for ideas of our own."""
     quarter = [task["key"] for task in tasks if task["key"] in larger and task["role"] != "follow"][:max(slots // 4, 1)]
-    return sorted(tasks, key=lambda task: (task["role"] != "follow", task["key"] not in quarter))
+    return sorted(tasks, key=lambda task: (not task.get("people"), task["role"] != "follow", task["key"] not in quarter))
 
 
 def lead_note(repo, leads):
@@ -2061,7 +2144,7 @@ def actions(observe=True, include_release=True, aside=None):
     repairs = {}
     for row in rows:
         item = load_item(row["item"], row["url"]) if row.get("item") else None
-        if item is not None and not inactive(item, by_url) and unpushed(item, row):
+        if item is not None and not inactive(item, by_url) and (unpushed(item, row) or provenance.new_text(item)):
             repairs[item_target(item)] = item
     items.update(repairs)
     if issue is not None:
@@ -2171,6 +2254,10 @@ def actions(observe=True, include_release=True, aside=None):
             broken.add(item.dir)
     tasks, blocked, answering, held_questions, no_places = [], [], set(), {}, {}
     store, followed = messages.load(), set()  # the threads whose messages a follow-up of their PR answers
+    sessions, given, outage, for_reviewer = feedback_records(), {}, reviewer.told(), {}
+    for message in messages.owed(store):
+        if message.get("item"):
+            given.setdefault(message["item"], []).append(message)
     for target, item in items.items():
         if canonical(item.meta["repo"]).lower() in unobserved_repos or target in stalled or item.dir in broken:
             continue
@@ -2189,17 +2276,25 @@ def actions(observe=True, include_release=True, aside=None):
                 blocked.append(blocker)
                 continue
             pending, task = item_actions(item, bucket, entry, feedback.get(target, []), target in repairs)
-            human = human_waiting(item, feedback.get(target, []))
+            # While the reviewer model is out nothing starts that needs it first, and it answers nobody.
+            if outage and task and (task["role"] == "value-review" or task["role"] == "review" and not words.settles(item)):
+                for_reviewer[messages.item_name(item)], task = task, None
+            human, names = human_waiting(item, feedback.get(target, [])), []
             if human:
                 answering.add(canonical(item.meta["repo"]).lower())
-                waiting = [parse_iso(message["at"]) for message in messages.on_thread(item.meta.get("pr_url"))]
-                times = waiting or [moment for moment in (message_time(event) for event in human) if moment]
-                if pending or task:
-                    followed.add(str(item.meta.get("pr_url")).lower())
-                for waited_for in [*pending, *([task] if task else [])]:
-                    waited_for["people"] = True  # somebody is waiting: the radar starts a run for it at once
-                    if times:
-                        waited_for["people_at"] = iso(min(times))
+                waiting = messages.on_thread(item.meta.get("pr_url"))
+                times = [parse_iso(message["at"]) for message in waiting] or [moment for moment in (message_time(event) for event in human) if moment]
+                names = [message["id"] for message in waiting] or [event["key"] for event in human]
+                if (pending or task) and (stuck := thread_attempts(item, sessions, names, pending)):
+                    pending, task = [thread_takeover(item, stuck, pending, task)], None
+            else:  # what an agreed item builds is the answer to those who agreed
+                times = [parse_iso(message["at"]) for message in given.get(messages.item_name(item), []) if not item.meta.get("pr_url")]
+            for waited_for in [*pending, *([task] if task else [])] if human or times else ():
+                waited_for.update(people=True, messages=names)  # somebody is waiting: the radar starts a run for it at once
+                if times:
+                    waited_for["people_at"] = iso(min(times))
+            if human and (pending or task):  # the last step, so that after an error above the message itself is the action
+                followed.add(str(item.meta.get("pr_url")).lower())
         except (NameError, *ITEM_ERRORS) as error:  # a slip in the code that one item reaches does not stop the others (2026-12-27)
             result.append(repair_action(target, error))
             repo_key = canonical(item.meta["repo"]).lower()
@@ -2209,18 +2304,20 @@ def actions(observe=True, include_release=True, aside=None):
         result += pending
         if task:
             tasks.append(task)
-    waiting, owners = message_threads({item.dir: item for item in loaded.values() if item is not None}.values())
+    waiting, owners = message_threads({item.dir: item for item in loaded.values() if item is not None}.values(), for_reviewer)
     working = live_thread_sessions() if issue is not None and scope != "feedback" else set()
     for url, group in waiting.items():
         if url not in followed and radar.thread_key(url) not in working:
-            result.append(message_action(group, owners.get(url), at))
+            owner = owners.get(url)
+            stuck = tried(sessions, [message["id"] for message in group])
+            result.append(message_action(group, owner, at, stuck))
             answering.add(canonical(group[0]["repo"]).lower())
     for entry in (entry for entries in asked.values() for entry in plan.undecided(entries)):
         url = entry["url"].split("#", 1)[0]
         if url.lower() not in waiting and not mailbus.asked_owner(url, entry["answers"][-1]):
             result.append(undecided_action(entry))
     # Answering open-PR feedback comes before new work in the same wave.
-    tasks.sort(key=lambda task: task["role"] != "follow")
+    tasks.sort(key=lambda task: (not task.get("people"), task["role"] != "follow"))
     slots = {canonical(s["repo"]).lower(): s for s in state.get("repo_slots", [])}
     candidates = {lane: [] for lane in active}
     standing = {}
@@ -2302,6 +2399,12 @@ def actions(observe=True, include_release=True, aside=None):
     tasks = [task for task in tasks if task_in_scope(task, scope, has_pr, is_express)]
     if issue is not None:
         tasks = [task for task in tasks if (task.get("item") in items) or (not task.get("item") and task["key"] in own_fresh_keys)]
+    room = None
+    if outage:  # scouts only fill a stock for the reviewer's return
+        room = max(SCOUT_STOCK - len(state.get("needs_value_review", [])), 0)
+        fresh_scouts = [task for task in tasks if task["role"] == "scout"]
+        tasks = [task for task in tasks if task not in fresh_scouts[room:]]
+        room -= len(fresh_scouts[:room])
     if scope == "express":
         # Every express task carries the issue's two-hour deadline, also for an item resumed after a dead session.
         def express_due(task):
@@ -2380,6 +2483,7 @@ def actions(observe=True, include_release=True, aside=None):
         scouts = candidates["depth"] + with_lead + (searches[:explore_left] if depth <= depth_cleared else [])
         # What a user reported or a maintainer asked for goes before what we only read in the code (2026-12-27).
         scouts.sort(key=lambda task: lanes.needs_owner(task["repo"]) or not any(map(origins.asked, lead_tasks.get(task["key"], [])[:1])))
+        scouts = scouts[:room]
         missed = unscouted(radar.express_issues(at, late=True))
         for task in scouts:
             urls = [entry["url"] for lane, entry in missed if lane == task["repo"].lower()]
@@ -2406,6 +2510,8 @@ def actions(observe=True, include_release=True, aside=None):
         larger.update(task["key"] for task in tasks if task.get("item") and (meta_of(task["item"]) or {}).get("kind") == "large")
         tasks = larger_first(tasks, concurrency, larger)
         args = {"factory": str(ROOT), "concurrency": concurrency, "reserve": reserve, "run": run_name, "tasks": tasks}
+        if scout_model := os.environ.get("FACTORY_SCOUT_MODEL"):
+            args["scout_model"] = scout_model
         renew = command("lock", "renew", "--owner", lock["owner"] if lock else "<owner>", "--generation", lock["generation"] if lock else "<generation from shift start>", "--ttl-hours", 8)
         cmds = [renew]
         # The opportunity layer (2026-11-22): one bounded delta scan of the shortlist per shift feeds the scouts.
@@ -2541,6 +2647,8 @@ def actions(observe=True, include_release=True, aside=None):
             if held:
                 why += " Built and waiting to ship then: " + ", ".join(held) + "."
     why += f"\nExploration outside the Core Pool is {explore_why}."
+    if outage:
+        why += f"\n{outage}." + (f" Waiting for it, and going on by themselves: {', '.join(sorted(task['item'] for task in for_reviewer.values() if task_in_scope(task, scope, has_pr, is_express)))}." if for_reviewer else "")
     result = [entry for entry in result if in_scope(entry, scope, has_pr, is_express)]
     if live:
         result = [entry for entry in result if not (action_threads(entry) & live)]
@@ -2599,9 +2707,16 @@ def actions(observe=True, include_release=True, aside=None):
     if issue is None:
         # A new incident is new work: an acknowledged report comes back for it.
         since = sorted([key, incident["since"]] for key, incident in incidents.items())
-        about = [part for part in (sentence, blocked, since) if part]
+        standing = lanes.computed(at) if scope not in URGENT_SCOPES else {}
+        moved = lane_changes(acks, standing) if scope not in URGENT_SCOPES else []
+        if moved:
+            why += "\nRepositories that our record opened or closed since the last report:\n" + "\n".join(moved)
+        about = [part for part in (sentence, blocked, since, sorted(standing.items())) if part]
         result.append(action("report", today.isoformat(), about if len(about) > 1 else sentence, sentence, why,
-                             ["Relay this sentence to the owner unchanged: " + sentence], "Acknowledge this ID after relaying the sentence."))
+                             ["Relay this sentence to the owner unchanged: " + sentence,
+                              *(["Put these lines before it, unchanged: " + " | ".join(moved)] if moved else [])], "Acknowledge this ID after relaying the sentence."))
+        if scope not in URGENT_SCOPES:
+            result[-1]["lanes"] = standing
     def acknowledged(entry):
         ack = acks.get(entry["id"])
         if not ack:
@@ -2757,6 +2872,8 @@ def acknowledge(action_id, note):
             ids = [a["id"] for a in pending if a.get("observation") and a["target"] == entry["target"]]
         for pending_id in ids:
             acks[pending_id] = {"at": iso(now()), "note": note.strip()}
+            if entry and "lanes" in entry:
+                acks[pending_id]["lanes"] = entry["lanes"]
             if pending_id in scouts:
                 acks[pending_id].update({key: scouts[pending_id][key] for key in ("repo", "leads") if key in scouts[pending_id]})
         write_json(ROOT / ACKS, acks)
@@ -2815,6 +2932,8 @@ def cmd_next(args):
             for entry in pending if args.all else pending[:1]:
                 print_action(entry)
         print_aside(aside, sys.stderr if args.json else sys.stdout)
+        if outage := reviewer.told():
+            print(outage + ".", file=sys.stderr if args.json else sys.stdout)
     except (OSError, ValueError) as error:
         raise SystemExit(f"next refused: {error}") from None
 

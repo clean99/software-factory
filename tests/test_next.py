@@ -447,6 +447,13 @@ class NextActions(unittest.TestCase):
         self.assertIn("--ttl-hours 8", self.actions("wave")[0]["commands"][0])
         self.assertIn("bin/factory provenance", " ".join(self.actions("wave")[0]["commands"]))
 
+    def test_a_wave_names_the_scout_model_only_in_a_session_whose_router_serves_it(self):
+        self.lanes = ["o/one"]
+        with patch.dict(os.environ, {"FACTORY_SCOUT_MODEL": "deepseek"}):
+            self.assertEqual(self.wave()["scout_model"], "deepseek")
+            del os.environ["FACTORY_SCOUT_MODEL"]
+            self.assertNotIn("scout_model", self.wave())
+
     def demand(self, item, decision="build"):
         write_json(item.file("demand.json"), {"author": "scout", "claim": "Supported input is lost.",
             "who_hits_it": {"kind": "external-report", "source": "https://github.com/o/r/issues/1",
@@ -2788,6 +2795,23 @@ class NextActions(unittest.TestCase):
         self.clock += dt.timedelta(days=1)
         self.assertNotEqual(self.actions("report")[0]["id"], report["id"])
 
+    def test_the_report_names_a_repository_once_when_our_record_opens_or_closes_it(self):
+        computed = {"o/come": "active"}
+        with patch.object(nextaction.lanes, "computed", side_effect=lambda at=None: dict(computed)), \
+                patch.object(nextaction.lanes, "in_chinese", side_effect=lambda repo: f"{repo} numbers"):
+            report = self.actions("report")[0]
+            self.assertIn("o/come 开始接新活：o/come numbers", report["why"])
+            self.assertIn("o/come 开始接新活：o/come numbers", report["commands"][1])
+            nextaction.acknowledge(report["id"], "Relayed unchanged")
+            self.assertEqual(self.actions("report"), [], "the same lanes are told once")
+            self.clock += dt.timedelta(days=1)
+            quiet = self.actions("report")[0]
+            self.assertEqual(len(quiet["commands"]), 1)
+            computed.update({"o/come": "paused"})
+            self.assertIn("o/come 连续两次被拒，暂停", self.actions("report")[0]["commands"][1])
+            computed.clear()
+            self.assertIn("o/come 按数据不再开放", self.actions("report")[0]["commands"][1])
+
     def test_missing_lesson_precedes_an_unrelated_ship_and_closes_with_a_valid_record(self):
         self.item("ready", "ship_ready", repo="o/other")
         row = self.row(status="closed", lesson="L-missing")
@@ -2815,7 +2839,7 @@ class NextActions(unittest.TestCase):
         kinds = [a["kind"] for a in self.actions()]
         self.assertEqual(kinds, ["disk", "coordinator-review", "ship", "records", "records", "wave", "commit", "report"])
         for entry in self.actions():
-            self.assertEqual(set(entry), {"id", "kind", "role", "title", "why", "commands", "brief", "done_when", "target"})
+            self.assertEqual(set(entry) - {"lanes"}, {"id", "kind", "role", "title", "why", "commands", "brief", "done_when", "target"})
 
     def test_read_only_projection_and_explicit_refresh(self):
         self.event("issue-taken")

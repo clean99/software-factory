@@ -43,7 +43,7 @@ class Clones(unittest.TestCase):
             "repos_dir": str(self.root / "repos"),
             "runs_dir": str(self.root / "runs"),
             "ledger_file": str(self.root / "ledger.json"),
-            "limits": {"min_clone_free_gib": 0},
+            "limits": {**CONFIG["limits"], "min_clone_free_gib": 0},
             "archive_dir": str(self.root / "archive"),
         }))
         self.use(patch.object(util, "ROOT", self.root))

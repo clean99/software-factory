@@ -238,7 +238,7 @@ def first_contact(rows):
     Until a maintainer has merged or answered one of our PRs there, at most first_contact_open_prs of them may be
     open at once. One merge or one maintainer answer, on any PR of ours there, lifts the cap for good."""
     limit = CONFIG["limits"].get("first_contact_open_prs", 2)
-    if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
+    if any(ledger.adopted(r) or maintainer_answered(r) for r in rows):
         return None
     waiting = [r for r in pool_prs(rows) if r.get("status") not in ledger.DONE]
     if len(waiting) < limit:
@@ -261,11 +261,11 @@ def window_events(rows, at, timeout):
     pool = {id(row) for row in pool_prs(rows)}
     for r in rows:
         done = r.get("status") in ledger.DONE
-        end = (r.get("merged_at") or r.get("closed_at") or r.get("last_check")) if done else None
+        end = ledger.ended_at(r) if done else None
         opened, ended = past(r.get("submitted_at")), past(end)
         if not opened or r.get("status") == "abandoned" or (done and not end):
             continue
-        if ended and r["status"] == "merged":
+        if ended and ledger.adopted(r):
             events += [(ended, "answered", opened), (ended, "merged", opened)]
         first, latest = past(r.get("maintainer_first_answered_at")), past(r.get("maintainer_answered_at"))
         events += [(when, "answered", opened) for when in (first, latest) if when]
@@ -275,7 +275,7 @@ def window_events(rows, at, timeout):
         if id(r) not in pool:
             continue
         newest = max(newest or opened, opened)
-        if ended and r["status"] != "merged":
+        if ended and not ledger.adopted(r):
             events.append((ended, "closed", opened))
         answered = first or latest or undated
         waited = min(filter(None, (first, ended)), default=at) - opened
@@ -350,7 +350,7 @@ def free_places(rows, at=None):
     """How many more PRs without an issue this repository can take now; None when nothing limits them."""
     state = open_window(rows, at)
     if state is None:
-        if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
+        if any(ledger.adopted(r) or maintainer_answered(r) for r in rows):
             return None
         waiting = [r for r in pool_prs(rows) if r.get("status") not in ledger.DONE]
         return CONFIG["limits"].get("first_contact_open_prs", 2) - len(waiting)
@@ -580,7 +580,7 @@ def first_contact_probation_expired(rows, at=None):
     limits = CONFIG["limits"]
     cap = limits.get("first_contact_open_prs", 2)
     days = limits.get("first_contact_probation_days", 21)
-    if any(r.get("status") == "merged" or maintainer_answered(r) for r in rows):
+    if any(ledger.adopted(r) or maintainer_answered(r) for r in rows):
         return None
     at = at or now()
     open_rows = [r for r in rows if r.get("status") not in ledger.DONE and r.get("submitted_at")]
@@ -609,7 +609,7 @@ def idle_reason(repo, rows, record, at=None):
     at = at or now()
     if record.get("archived"):
         return f"{canonical(repo)} is archived; a new PR here cannot be merged. Park the item"
-    if any(r.get("status") == "merged" and r.get("merged_at") and (at - parse_iso(r["merged_at"])).days < days for r in rows):
+    if any(ledger.adopted(r) and (when := r.get("merged_at") or r.get("closed_at")) and (at - parse_iso(when)).days < days for r in rows):
         return None
     for url, times in maintainer_replies().items():
         where = "/".join(url.split("/")[3:5])  # under the name the repository had then
@@ -662,7 +662,7 @@ def lane_standing(repo, rows, others=()):
         attitude.reason(repo, record),
     ) if reason]
     return {"reasons": reasons, "own_held": no_place({"repo": repo}, rows, others),
-            "merged": sum(1 for r in rows if r.get("status") == "merged"),
+            "merged": sum(1 for r in rows if ledger.adopted(r)),
             "outside_merges": (record or {}).get("outside_merges_in_window") or 0}
 
 
@@ -684,7 +684,7 @@ def exploration(depth_active, spent):
 
 def slot(rows):
     """A repository's standing for new work: no open-PR cap, only the long-history unresponsive test."""
-    merged = [r for r in rows if r.get("status") == "merged"]
+    merged = [r for r in rows if ledger.adopted(r)]
     open_rows = [r for r in rows if r.get("status") not in ledger.DONE]
     hours = [(parse_iso(r["merged_at"]) - parse_iso(r["submitted_at"])).total_seconds() / 3600
              for r in merged if r.get("merged_at") and r.get("submitted_at")]
@@ -708,7 +708,7 @@ def repo_slots(rows):
     """Repos that merged our work, those not stopped first, then by merges and merge speed."""
     slots = []
     for repo, group in by_repo(rows).items():
-        if not any(r.get("status") == "merged" for r in group):
+        if not any(ledger.adopted(r) for r in group):
             continue
         try:
             slots.append(slot(group))

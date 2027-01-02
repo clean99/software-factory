@@ -816,9 +816,22 @@ def _follow_round(item, number):
         os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
 
 
+def _answered_events(item):
+    """The timeline without the reviews that the reviewer model never answered; each of them would look like hours of review."""
+    kept = []
+    for row in timeline.events(item):
+        if isinstance(row, dict) and row.get("event") == "review-unanswered":
+            last = next((index for index in reversed(range(len(kept))) if isinstance(kept[index], dict) and kept[index].get("event") == "review-started"), None)
+            if last is not None and kept[last].get("head") == row.get("head"):
+                del kept[last]
+            continue
+        kept.append(row)
+    return kept
+
+
 def _review_start(item):
     """First start in the current timeline cycle; rereading a brief is not a new attempt."""
-    events = timeline.events(item)
+    events = _answered_events(item)
     if not any(isinstance(row, dict) and row.get("event") == "review-started" and _text(row.get("head"))
                for row in events):
         return None
@@ -869,7 +882,7 @@ def _taken_over_after_last_review(item):
     except (CommandError, KeyError):
         return False
     started = decided = None
-    for row in timeline.events(item):
+    for row in _answered_events(item):
         if not isinstance(row, dict) or row.get("head") != head:
             continue
         try:

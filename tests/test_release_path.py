@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from support import NAMED_CASE, answered, answers, is_pulls_read, isolated_config, rest_pulls, setup_module
 
 from factory import cli
-from factory.core import checks, gate, ledger, lessons, review as protocol, reviewrun, shiftlock, verdicts
+from factory.core import checks, gate, lean, ledger, lessons, review as protocol, reviewrun, shiftlock, verdicts
 
 RUN_EXTRA = checks.run_extra
 from factory.oss import disclosure, plan, policy, qualify, ship, submit
@@ -58,6 +58,7 @@ class ReleaseCase(unittest.TestCase):
             patch.object(cli.clones, "ensure"),
             patch.object(gate, "git", return_value=""),
             patch.object(gate, "sh", return_value=Mock(returncode=0)),
+            patch.object(lean, "measure", return_value=(2, 1, {}, 0)),
             patch.object(gate.slop, "check", return_value={"ok": True, "stats": {"files": 2}, "fails": [], "warns": []}),
             patch("factory.util.global_hooks_drift", return_value=[]),
             patch.object(verdicts, "recommitted", return_value=False),

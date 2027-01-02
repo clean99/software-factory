@@ -293,7 +293,7 @@ def normalize_prs(rows):
             invalid += 1
             continue
         duplicates += url in by_url
-        by_url[url] = {**by_url.get(url, {}), **row, "url": url}
+        by_url[url] = event_log.counted({**by_url.get(url, {}), **row, "url": url})
     for row in by_url.values():
         status = str(row.get("status") or row.get("state") or "").lower()
         row["outcome"] = status if status in ("merged", "closed") else None
@@ -501,6 +501,7 @@ def activity_projection(rows, now, *, history=None, observation=None, replacemen
     saved = "prs" in observation and checked is not None and not damaged
     prs = saved_prs if saved else normalize_prs(rows)[0]
     cached = {} if saved else cached_prs(history)
+    carried = {row["url"] for row in normalize_prs(rows)[0] if row.get("adopted_in") and row["outcome"] == "merged"}
     dates = []
     for row in prs:
         evidence = cached.get(row["url"], {})
@@ -511,6 +512,8 @@ def activity_projection(rows, now, *, history=None, observation=None, replacemen
             row["outcome"] = evidence.get("state")
             if at := timestamp(evidence.get("fetched_at"), exact=True):
                 dates.append(at)
+        if row["url"] in carried and row["outcome"] == "closed":  # GitHub knows only that it was closed
+            row.update(outcome="merged", merged_at=row.get("closed_at"))
         row["opened_at"] = timestamp(row.get("created_at"), exact=True) or timestamp(row.get("submitted_at"), exact=True)
     as_of = checked if saved else max(dates, default=None)
     as_of_time = as_of.isoformat(timespec="seconds") if as_of else None
@@ -638,12 +641,13 @@ def compute(snapshot, config, generated_at=None):
           "Saved role-only PR history; validated outcome classifications",
           note="Incomplete merged histories are excluded from this denominator and reduce coverage. Commit dates proxy ordinary push times; force-push times are exact.")
     metrics["merged_no_rework_share"]["unclassified_edits"] = sum(outcomes[r["url"]]["unclassified_edit"] for r in projection["pull_requests"] if r["in_cohort"])
-    for key in ("cohort_merge_rate", "merged_no_rework_share"):
+    ratio("decided_merge_rate", "Merge rate", "Outcome", len(merged), len(concluded), len(known),
+          "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.", ledger,
+          note="Leaves out pull requests that still wait for a maintainer, so on the same data it reads higher than the cohort merge rate.")
+    metrics["decided_merge_rate"]["interval"] = wilson(len(merged), len(concluded))
+    for key in ("decided_merge_rate", "cohort_merge_rate", "merged_no_rework_share"):
         if metrics[key]["denominator"] < MIN_RATE_SAMPLE:
             metrics[key].update(value=None, status="not_tracked", reason=f"Fewer than {MIN_RATE_SAMPLE} eligible PRs; counts are shown instead.")
-    ratio("decided_merge_rate", "Merged among decided", "Outcome", len(merged), len(concluded), len(known),
-          "Merged / (merged + closed without merge) over all saved PRs, not only the mature cohort.", ledger,
-          note="Leaves out pull requests that are still open, so on the same data it reads higher than the cohort merge rate.")
     source = "GitHub PR metadata, paginated reviews, issue timeline and commits: saved role-only history cache"
     history_note = ("Coverage is complete cached histories / ledger PRs; unavailable histories are excluded, not clean. "
                     "Tracked requires at least 90% coverage. Committer dates proxy ordinary pushes, not actual push times or batches; "
@@ -814,6 +818,7 @@ def compute(snapshot, config, generated_at=None):
                            "command_receipts": sum(len(i.get("receipts", [])) for i in items)},
             "methodology": ["Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",
                             f"The cohort includes PRs opened on or before the date {MATURITY_DAYS} days before the snapshot date (UTC), using exact cached creation timestamps or ledger submission timestamps to establish opening dates. Time of day does not affect membership; undated PRs are excluded and counted.",
+                            "A PR that a maintainer carried over in a commit of their own and then closed counts as merged at its closing; its review history stays unverified.",
                             "Drafts, closed, withdrawn and unanswered PRs remain in the cohort merge-rate denominator. Later merges move open rows to merged without changing cohort membership.",
                             f"Rates need at least {MIN_RATE_SAMPLE} eligible PRs. The 95% Wilson interval assumes independent PRs; the repository split shows their clustering. Weekly outcomes are counts, not trend claims.",
                             "Merged-without-rework uses only cohort merges with complete histories. Missing histories reduce coverage, never count as clean; unclassified maintainer edits count against the share.",
@@ -952,7 +957,7 @@ def command(args):
     except (OSError, ValueError, TypeError):
         raise CommandError("metrics: unreadable configuration, records or output destination") from None
     print(f"{'Metric':<40}{'Value':<22}Coverage")
-    for key in ("cohort_merge_rate", "merged_no_rework_share", "prs_opened", "prs_merged", "prs_open", "prs_closed", "median_lead_hours", "shift_completion_rate"):
+    for key in ("decided_merge_rate", "merged_no_rework_share", "prs_opened", "prs_merged", "prs_open", "prs_closed", "median_lead_hours", "shift_completion_rate"):
         row = result["metrics"][key]
         value = row["value"]
         if value is None:

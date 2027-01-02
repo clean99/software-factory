@@ -4,9 +4,9 @@ import fcntl
 import json
 import os
 
-from factory.core import origins
+from factory.core import ledger, origins
 from factory.core.repos import NAME, canonical
-from factory.util import ROOT, now, read_json, write_json
+from factory.util import CONFIG, ROOT, now, parse_iso, read_json, write_json
 
 
 # Dormant lanes get no new scouting; their open PRs and items keep every follow-up (2026-12-15).
@@ -14,7 +14,11 @@ STATES = {"active", "paused", "stopped", "dormant"}
 # email-hitl: the owner types the PR description and follow-up replies, so nothing here is submitted without them.
 PROSE_MODES = {"email-hitl"}
 # A session may move a lane only to a higher number; the way back is a release (owner, 2026-12-27).
-STRICTNESS = {"active": 0, "dormant": 1, "paused": 1, "stopped": 2}
+# Our record can open a dormant lane again, a paused one never.
+STRICTNESS = {"active": 0, "dormant": 1, "paused": 2, "stopped": 3}
+# The closure reasons in which a maintainer turned the change down. In the others we withdrew it or another fix took its place; a
+# "process" close can come from a bot, so it counts only where a maintainer spoke.
+REFUSED = {"no-real-user", "works-as-designed", "approach-declined", "unexplained"}
 
 
 def path_of_lanes():
@@ -50,19 +54,157 @@ def load():
     return data
 
 
+def evidence():
+    """What the numbers of a lane are counted from: {repository in lower case: its ledger rows} and {PR in lower case: closure reason}."""
+    from factory.core import outcomes
+    from factory.oss import plan
+
+    closures = outcomes.load().get("closures") or {}
+    return plan.by_repo(ledger.load()), {url.rstrip("/").lower(): entry.get("reason") for url, entry in closures.items()}
+
+
+def until(decided, moment):
+    """What became of those decided in the `lane_days` before this moment."""
+    days = dt.timedelta(days=CONFIG["limits"]["lane_days"])
+    return [ledger.adopted(row) for when, row in decided if when <= moment < when + days]
+
+
+def too_few(outcomes):
+    """Why these outcomes do not let a repository join, or None."""
+    limits = CONFIG["limits"]
+    if sum(outcomes) < limits["lane_min_adopted"]:
+        return f"fewer than {limits['lane_min_adopted']} adopted"
+    if sum(outcomes) * 100 < len(outcomes) * limits["lane_adopted_percent"]:
+        return f"fewer than {limits['lane_adopted_percent']}% of the decided ones adopted"
+    return None
+
+
+def numbers(rows, reasons, at):
+    """How the maintainers of one repository took our pull requests (owner, 2027-01-02)."""
+    from factory.oss import plan
+
+    limits = CONFIG["limits"]
+
+    def refused(row):
+        reason = reasons.get(str(row.get("url")).rstrip("/").lower())
+        return reason in REFUSED or reason == "process" and plan.maintainer_answered(row)
+
+    done = [row for row in rows if row.get("status") in ("merged", "closed") and ledger.ended_at(row)]
+    decided = sorted(((parse_iso(ledger.ended_at(row)), row) for row in done), key=lambda pair: pair[0])
+    in_a_row, paused_until = 0, None
+    for when, row in decided:
+        if ledger.adopted(row):
+            in_a_row = 0
+        elif refused(row):
+            in_a_row += 1
+        if in_a_row >= limits["lane_refusals"] and refused(row):
+            paused_until = when + dt.timedelta(days=limits["lane_pause_days"])
+    recent = [until(decided, moment) for moment in (at, *(when for when, _ in decided))]
+    last = [ledger.adopted(row) for _, row in decided[-limits["lane_last_decided"]:]]
+    waiting = [row for row in rows if row.get("status") not in ledger.DONE and row.get("submitted_at") and not plan.maintainer_answered(row)
+               and at - parse_iso(row["submitted_at"]) >= dt.timedelta(days=limits["lane_unanswered_days"])]
+    return {"adopted": sum(recent[0]), "decided": len(recent[0]), "joined": not all(map(too_few, recent)),
+            "last_adopted": sum(last), "last": len(last), "unanswered": len(waiting),
+            "paused_until": paused_until if paused_until and paused_until > at else None}
+
+
+def told(found):
+    limits = CONFIG["limits"]
+    return (f"{found['adopted']} of {found['decided']} decided in {limits['lane_days']} days adopted, {found['last_adopted']} of the last "
+            f"{found['last']}, {found['unanswered']} without a maintainer's word for {limits['lane_unanswered_days']} days")
+
+
+def too_small(repo):
+    from factory.oss import records
+
+    limits = CONFIG["limits"]
+    saved = (records.load(repo, part) or {} for part in ("merge_recency", "policy"))
+    stars = next((record["stars"] for record in saved if isinstance(record.get("stars"), int)), None)
+    return f"{'an unknown number of' if stars is None else stars} stars, below {limits['min_stars']}" if stars is None or stars < limits["min_stars"] else None
+
+
+def leaving(found):
+    """Why a repository that joined leaves again, or None."""
+    limits = CONFIG["limits"]
+    if found["unanswered"] >= limits["lane_unanswered_prs"]:
+        return "too many wait for a maintainer's first word"
+    if found["last_adopted"] * 100 < found["last"] * limits["lane_last_percent"]:
+        return f"fewer than {limits['lane_last_percent']}% of the last {found['last']} were adopted"
+    return None
+
+
+def shortfall(repo, found):
+    """Why the numbers do not open this repository, or None when they do."""
+    return leaving(found) or too_few([True] * found["adopted"] + [False] * (found["decided"] - found["adopted"])) or too_small(repo)
+
+
+def by_numbers(entry, repo, found):
+    """This lane as our record there makes it, or the same `entry` (None for a repository without a lane). A session may not open a
+    lane, so this is counted each time the lanes are read. What the owner paused or stopped stays so, and what they opened stays
+    open below the bar; only two refusals in a row close it for a while. A lane where the owner types each text opens by their word.
+    A repository without an entry that joined and left takes nothing new either; one that never joined is no lane."""
+    if entry and entry["state"] in ("paused", "stopped"):
+        return entry
+    computed = {**(entry or {"repo": repo, "since": None}), "computed": told(found)}
+    if found["paused_until"]:
+        return {**computed, "state": "paused", "reason": f"a maintainer refused {CONFIG['limits']['lane_refusals']} of ours in a row; paused until "
+                f"{found['paused_until'].date().isoformat()}. {computed['computed']}"}
+    if entry is None and found["joined"] and (why := leaving(found)) and not too_small(repo):
+        return {**computed, "state": "dormant", "reason": f"left: {why}. {computed['computed']}"}
+    if entry and (entry["state"] == "active" and not entry.get("leads_only") or entry.get("prose_mode")) or shortfall(repo, found):
+        return entry
+    computed.pop("leads_only", None)
+    return {**computed, "state": "active", "reason": f"open while the numbers hold: {computed['computed']}"}
+
+
+def current(at=None):
+    """The lanes as they are worked now: lanes.json with what our record changes. Who the numbers open stands among the depth lanes."""
+    at, data, (rows, reasons) = at or now(), load(), evidence()
+    result = {"depth": [], "explore": []}
+    listed = [(lane, entry, entry["repo"]) for lane in result for entry in data[lane]]
+    names = {repo.lower() for _, _, repo in listed}
+    listed += [("explore", None, canonical(group[0]["repo"])) for name, group in sorted(rows.items()) if name not in names]
+    opened = []
+    for lane, entry, repo in listed:
+        found = by_numbers(entry, repo, numbers(rows.get(repo.lower(), []), reasons, at))
+        if found is not entry and found["state"] == "active":
+            opened.append(found)
+        elif found:
+            result[lane].append(found)
+    result["depth"] += opened
+    return result
+
+
+def computed(at=None):
+    """{repository: state} of the lanes that our record opens or closes at this moment."""
+    return {entry["repo"]: entry["state"] for entries in current(at).values() for entry in entries if "computed" in entry}
+
+
+def in_chinese(repo, at=None):
+    """The numbers of a repository for the owner's report, with what is missing where they do not open it."""
+    (rows, reasons), name, limits = evidence(), canonical(repo), CONFIG["limits"]
+    found = numbers(rows.get(name.lower(), []), reasons, at or now())
+    missing = shortfall(name, found)
+    return (f"{limits['lane_days']} 天内有结果的 {found['decided']} 个里采纳 {found['adopted']} 个，最近 {found['last']} 个里采纳 {found['last_adopted']} 个，"
+            f"{found['unanswered']} 个等了 {limits['lane_unanswered_days']} 天没有维护者回应" + (f"（{missing}）" if missing else ""))
+
+
 def order(lane=None):
-    data = load()
+    data = current()
     selected = (lane,) if lane is not None else ("depth", "explore")
     return [entry["repo"] for name in selected for entry in data[name] if entry["state"] == "active"]
 
 
-def find(repo):
+def listed(repo):
+    """The entry the owner wrote for this repository, or None."""
     name = canonical(repo).lower()
-    for entries in load().values():
-        for found in entries:
-            if found["repo"].lower() == name:
-                return found
-    return None
+    return next((entry for entries in load().values() for entry in entries if entry["repo"].lower() == name), None)
+
+
+def find(repo):
+    """The lane as it is worked now, or None."""
+    (rows, reasons), name = evidence(), canonical(repo)
+    return by_numbers(listed(repo), name, numbers(rows.get(name.lower(), []), reasons, now()))
 
 
 def state(repo):
@@ -72,7 +214,7 @@ def state(repo):
 
 def prose_mode(repo):
     """The lane's prose route, such as email-hitl, or None for the default route."""
-    return (find(repo) or {}).get("prose_mode")
+    return (listed(repo) or {}).get("prose_mode")
 
 
 def leads_only(repo):
@@ -93,7 +235,8 @@ def closed(change):
     if entry is None or (entry["state"] != "stopped" and origins.read(change)["kind"] == "maintainer"):
         return None
     if entry["state"] != "active":
-        return (f"{entry['repo']} is {entry['state']} in lines/oss/lanes.json, so nothing new starts there; what a maintainer asked for may "
+        where = f" ({entry['reason']})" if "computed" in entry else " in lines/oss/lanes.json"
+        return (f"{entry['repo']} is {entry['state']}{where}, so nothing new starts there; what a maintainer asked for may "
                 "start with --origin maintainer=<link>, unless the lane is stopped")
     if entry.get("issues_closed") and not change.get("lead") and origins.read(change)["kind"] == "report":
         return f"{entry['repo']} takes no reported issue unless its maintainer asked for it (--origin maintainer=<link>): {entry['issues_closed']}"
@@ -259,10 +402,14 @@ def cmd_lanes(args):
             for item in report["demote"]:
                 print(f"  - {item['repo']}: {'; '.join(item['reasons'])}")
         return 0
-    rows = [("Lane", "Repo", "State", "Prose", "Since", "Reason")]
-    for lane, entries in load().items():
-        rows.extend((lane, e["repo"], e["state"], e.get("prose_mode", "-"), e["since"], e["reason"]) for e in entries)
-    widths = [max(len(row[index]) for row in rows) for index in range(5)]
+    rows = [("Lane", "Repo", "State", "Prose", "Since", "Adopted", "Last", "Unanswered", "Reason")]
+    (known, reasons), at = evidence(), now()
+    for lane, entries in current(at).items():
+        for e in entries:
+            found = numbers(known.get(e["repo"].lower(), []), reasons, at)
+            rows.append((lane, e["repo"], e["state"], e.get("prose_mode", "-"), "numbers" if "computed" in e else e["since"],
+                         f"{found['adopted']}/{found['decided']}", f"{found['last_adopted']}/{found['last']}", str(found["unanswered"]), e["reason"]))
+    widths = [max(len(row[index]) for row in rows) for index in range(8)]
     for row in rows:
         print("  ".join(value.ljust(width) for value, width in zip(row, widths)) + "  " + row[-1])
     return 0

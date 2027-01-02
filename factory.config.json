@@ -52,7 +52,10 @@
     "max_pr_words": 150,
     "max_pr_context_words": 50,
     "max_soft_slop_hits": 3,
-    "warn_test_lines": 1200,
+    "test_norm_least": 20,
+    "test_norm_floor": 40,
+    "test_norm_min_prs": 8,
+    "test_norm_record_max_age_days": 30,
     "silent_days": 7,
     "message_debt_hours": 24,
     "review_budget_minutes": 120,
@@ -60,6 +63,16 @@
     "proposal_window_max": 2,
     "proposal_window_timeout_days": 3,
     "first_contact_probation_days": 21,
-    "min_stars": 10000
+    "min_stars": 10000,
+    "rival_active_days": 30,
+    "lane_days": 30,
+    "lane_min_adopted": 3,
+    "lane_adopted_percent": 75,
+    "lane_last_decided": 6,
+    "lane_last_percent": 50,
+    "lane_unanswered_prs": 3,
+    "lane_unanswered_days": 14,
+    "lane_refusals": 2,
+    "lane_pause_days": 30
   }
 }

@@ -39,12 +39,13 @@ MAIL_UNSENT = "mail-unsent"
 RULES_UNKNOWN = "rules-unknown"
 SCHEDULER_DOWN = "scheduler-down"
 CHECKS_FAILED = "health-check-failed"
+REVIEWER_OUT = "reviewer-out"
 STANDSTILL_KEYS = {SCHEDULER_DOWN, "consecutive-shift-failures", "radar-silent", "mail-unread", RULES_UNKNOWN, CHECKS_FAILED}
 REMIND_HOURS = 72
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from factory.core import leases, mailbus, prereview, rulelock, rulerequests
+from factory.core import leases, mailbus, prereview, reviewer, rulelock, rulerequests
 from factory.oss import messages
 from factory.util import CONFIG, iso, now, parse_iso, read_json, run_group, write_json
 
@@ -55,7 +56,7 @@ STAMP_FILES = (
 )
 
 
-PUBLIC_FIELDS = ("url", "title", "status", "responded", "submitted_at", "merged_at", "closed_at")
+PUBLIC_FIELDS = ("url", "title", "status", "responded", "submitted_at", "merged_at", "closed_at", "adopted_in")
 
 
 def checks_seen(row):
@@ -209,6 +210,9 @@ def check_health(*, logs_dir=None, check_systemd=None, at=None):
             "title": f"{len(late)} 条别人写给我们的消息超过 {MESSAGE_LATE.total_seconds() / 3600:.0f} 小时没有回复",
             "body": "\n".join(f"- {message['who']}（{message['repo']}#{message['number']}，{message['at'][:16]}）{message['url']}" for message in late[:20]),
         })
+    if outage := reviewer.trouble():
+        incidents.append({"key": REVIEWER_OUT, "title": "评审模型没有回应，所有要评审的条目都在等", "since": outage["since"],
+                          "body": f"{outage['why']}。条目保持原来的阶段，雷达每几分钟问一次，恢复后自己接着做。", "for_person": True})
     incidents += rule_incidents(logs_dir)
     return incidents
 
@@ -238,7 +242,7 @@ def note_incidents(incidents, *, checked, at):
     (not in `checked`) stay as they were."""
     path = mailbus.state_dir() / mailbus.INCIDENTS
     before = mailbus.open_incidents()
-    found = {inc["key"]: {**inc, "since": before.get(inc["key"], {}).get("since") or iso(at)} for inc in incidents}
+    found = {inc["key"]: {**inc, "since": before.get(inc["key"], {}).get("since") or inc.get("since") or iso(at)} for inc in incidents}
     after = {**{key: old for key, old in before.items() if not checked(key)}, **found}
     if after != before:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -250,11 +254,14 @@ def owner_steps(incidents, at):
     """{key: (what, step)} for what only the owner can do about the open incidents. A login explains the other failures; else
     a factory that stands still for half a day is one step, however many signs it shows."""
     steps = {f"incident:{inc['key']}:{inc['since']}": (inc["title"], inc["owner_step"]) for inc in incidents if inc.get("owner_step")}
+    outage = {f"incident:{inc['key']}:{inc['since']}": (inc["title"], f"从 {inc['since'][:16].replace('T', ' ')}（UTC）起没有回应，期间一个 PR 也发不出去。"
+                                                       "请看评审模型的额度或网关；恢复后工厂自己继续，不用再做别的。")
+              for inc in incidents if inc["key"] == REVIEWER_OUT and at - parse_iso(inc["since"]) >= STANDSTILL}
     still = [inc for inc in incidents if inc["key"] in STANDSTILL_KEYS and at - parse_iso(inc["since"]) >= STANDSTILL]
     if steps or not still:
-        return steps
+        return {**steps, **outage}
     since = min(inc["since"] for inc in still)
-    return {f"incident:standstill:{since}": (
+    return {**outage, f"incident:standstill:{since}": (
         "；".join(inc["title"] for inc in still),
         f"工厂从 {since[:16].replace('T', ' ')}（UTC）起没有恢复，自己好不了。请打开 Claude Code，让它检查开发机上的工厂。")}
 
@@ -270,7 +277,7 @@ def ask_for_steps(incidents, at):
         kinds.append("prereview-")
     finally:  # an unreadable item must not keep the login back
         for key, (what, step) in steps.items():
-            mailbus.ask_owner(key, what, step, remind_hours=REMIND_HOURS, at=at)
+            mailbus.ask_owner(key, what, step, remind_hours=None if REVIEWER_OUT in key else REMIND_HOURS, at=at)
         mailbus.withdraw_steps(tuple(kinds), steps)
 
 

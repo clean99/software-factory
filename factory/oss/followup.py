@@ -2,6 +2,7 @@
 things a person or agent has to act on; the factory never replies or pushes on its own."""
 import copy
 import contextvars
+import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -353,10 +354,12 @@ def observe_repository(rows, me, missing, progress):
                     if gh_json("pr", "view", r["url"], "--json", "state", timeout=GH_READ_TIMEOUT).get("state") == "OPEN":
                         r.update(status="submitted", closed_at=None)
                         action(actions, r, f"REOPENED {r['url']}: a maintainer reopened it; read the thread and answer any review before new work")
+                    elif not r.get("adopted_in") and adoption(r, me, actions):
+                        observations.append(r)
                 except Exception as error:
                     action(actions, r, f"FOLLOWUP ERROR {r['url']}: {' '.join(str(error).split())}")
             if r["status"] in ledger.DONE:
-                if r["status"] == "closed" and r["url"] in missing:
+                if r["status"] == "closed" and r["url"] in missing and not r.get("adopted_in"):
                     action(actions, r, f"LESSON REQUIRED {r['url']}: read the closing comments and run bin/factory lesson add --pr {r['url']}")
                 if r["status"] == "merged" and not r.get("recorded_at"):
                     action(actions, r, f"MERGED {r['url']}: {MERGED_TODO}")
@@ -812,6 +815,47 @@ def pushed_by_others(commits, me):
     return theirs
 
 
+LANDED = ("query($owner:String!,$name:String!,$number:Int!,$path:String!,$since:GitTimestamp!){repository(owner:$owner,name:$name){"
+          "pullRequest(number:$number){baseRef{target{... on Commit{history(first:100,path:$path,since:$since){nodes{oid url "
+          "authors(first:20){nodes{user{login}}} associatedPullRequests(first:5){nodes{author{login}}}}}}}}}}}")
+
+
+def carried_over(r, me):
+    """The commits on the base branch with which somebody else can have taken this pull request over: each names our account as
+    author or co-author and touches all files of the pull request. Any other adoption is recorded by hand, with its link."""
+    owner, name = r["repo"].split("/")
+    number = r["url"].rstrip("/").rsplit("/", 1)[1]
+    files = {entry["filename"] for entry in gh_paginate(f"repos/{r['repo']}/pulls/{number}/files?per_page=100")}
+    if not files:
+        return []
+    found = []
+    data = gh_json("api", "graphql", "-f", f"query={LANDED}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+                   "-f", f"path={min(files)}", "-f", f"since={r['submitted_at']}", timeout=GH_READ_TIMEOUT)
+    for commit in data["data"]["repository"]["pullRequest"]["baseRef"]["target"]["history"]["nodes"]:
+        named = {((author or {}).get("user") or {}).get("login", "").lower() for author in commit["authors"]["nodes"]}
+        merged = {((pull or {}).get("author") or {}).get("login", "").lower() for pull in commit["associatedPullRequests"]["nodes"]}
+        if me.lower() in named - merged and files <= {entry["filename"] for entry in gh_json("api", f"repos/{r['repo']}/commits/{commit['oid']}", timeout=GH_READ_TIMEOUT)["files"]}:
+            found.append(commit["url"])
+    return found
+
+
+def adoption(r, me, actions):
+    """Note the commit that carried this closed pull request over. What cannot be read leaves it a closing, and the next sweep asks again."""
+    try:
+        found = [r["adopted_in"]] if r.get("adopted_in") else carried_over(r, me)
+        if found and not r.get("adopted_in"):  # a commit that also covers another one of ours does not say which it took over
+            others = [other for other in ledger.load() if other["repo"] == r["repo"] and other["url"] != r["url"] and other["status"] != "merged"]
+            taken = {url for other in others for url in ([other["adopted_in"]] if other.get("adopted_in") else carried_over(other, me))}
+            found = [url for url in found if url not in taken]
+    except Exception as error:
+        action(actions, r, f"FOLLOWUP ERROR {r['url']}: {' '.join(str(error).split())}")
+        return False
+    if found:
+        r["adopted_in"] = found[0]
+        action(actions, r, f"ADOPTED {r['url']}: the change was carried over in {found[0]}; it counts as merged", kind="closed")
+    return bool(found)
+
+
 def check_pr(r, me, actions):
     checked_at = iso(now())
     pr = gh_json("pr", "view", r["url"], "--json", FIELDS, timeout=GH_READ_TIMEOUT)
@@ -886,7 +930,8 @@ def check_pr(r, me, actions):
         action(actions, r, f"MERGED {r['url']}: {MERGED_TODO}")
     elif pr["state"] == "CLOSED":
         r.update(status="closed", closed_at=pr.get("closedAt"))
-        action(actions, r, f"CLOSED {r['url']}: read why, bin/factory lesson add --pr {r['url']}, then bin/factory clean --prune")
+        if not adoption(r, me, actions):
+            action(actions, r, f"CLOSED {r['url']}: read why, bin/factory lesson add --pr {r['url']}, then bin/factory clean --prune")
     elif cla:
         r["status"] = "awaiting-cla"
         if r.get("silent"):

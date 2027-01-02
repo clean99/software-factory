@@ -567,16 +567,27 @@ def with_owner(message):
     return bool(mailbus.asked_owner(message["thread"], parse_iso(message["at"])))
 
 
+def agreed(item):
+    """Whether maintainers asked for this item's change or said yes to it."""
+    answer, origin = item.meta.get("answer") or {}, item.meta.get("origin") or {}
+    return (answer.get("decision") == "build" or origin.get("kind") == "maintainer"
+            or any(message.get("item") == item_name(item) and message["role"] == "maintainer" for message in load()["messages"].values()))
+
+
 def held(repo, item=None, thread=None, at=None, look=True):
     """Why no new PR, issue or proposal may go out in this repository; None when nobody there waits for us. An unanswered
     maintainer holds it everywhere after message_debt_hours. The item that does what was asked passes, and so does a comment
-    in the very thread. What waits for the owner's own words holds only its own repository. Without `look` the store is taken
+    in the very thread. Where maintainers agreed to this item, a go-ahead or request in this repository that another item is being
+    built for does not hold it: only the other's PR answers that, and the two waited for each other (Filee #2577 and #2592, 2026-12-29). What waits for the owner's own words holds only its own repository. Without `look` the store is taken
     as it is."""
     at, here = at or now(), (canonical(repo) or "").lower()
     if look and (blind := fresh(at)):
         return blind
     name = item_name(item) if item is not None else None
     waiting = [message for message in owed() if not (name and message.get("item") == name)]
+    if item is not None and agreed(item):
+        waiting = [message for message in waiting if (message.get("judged") or {}).get("kind") not in {"go-ahead", "request"} or not handed(message)
+                   or canonical(message["repo"]).lower() != here]
     if thread:
         waiting = [message for message in waiting if message["thread"].lower() != thread.split("#", 1)[0].lower()]
     how = "; answer it first (bin/factory message list), or name it with --answers when this PR does what it asks"
@@ -616,13 +627,15 @@ THREADS:
 {threads}"""
 
 
-def ask(prompt):
+def ask(prompt, timeout=JUDGE_TIMEOUT):
     """One answer of the reviewer model, without tools."""
+    from factory.core import reviewer, reviewrun
+
     model = CONFIG.get("review_model") or JUDGE
     router = (os.environ.get("FACTORY_ROUTER_URL") or os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
     claude = shutil.which("claude")
     if not router or not claude:
-        raise ValueError("no model router or no claude command here, so nothing was judged")
+        raise reviewer.NoRouter("no model router or no claude command here, so nothing was judged")
     env = {key: os.environ[key] for key in ("HOME", "USER", "PATH", "LANG", "ANTHROPIC_AUTH_TOKEN") if os.environ.get(key)}
     settings = {"model": model, "availableModels": [model], "effortLevel": "medium"}
     with tempfile.TemporaryDirectory(prefix="judge-") as scratch:
@@ -631,10 +644,15 @@ def ask(prompt):
                                  "--no-session-persistence", "--disable-slash-commands", "--output-format", "json",
                                  "--system-prompt", "You answer with one JSON array and nothing else."],
                                 input=prompt, cwd=scratch, env={**env, "ANTHROPIC_BASE_URL": router}, capture_output=True, text=True,
-                                timeout=JUDGE_TIMEOUT)
+                                timeout=timeout)
     try:
-        return json.loads(result.stdout)["result"], model
-    except (ValueError, KeyError, TypeError):
+        said = json.loads(result.stdout)
+        makers = {reviewrun.family(name) for name in said.get("modelUsage") or {}}
+        if said.get("is_error") or not said["result"].strip() or makers and reviewrun.family(model) not in makers:  # an error is no answer that says nothing
+            raise ValueError("an error or another model")
+        reviewer.heard(True)
+        return said["result"], model
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise ValueError(f"the judge gave no answer: {(result.stdout or result.stderr)[-200:]}") from None
 
 
@@ -685,7 +703,11 @@ def judge(only=None):
 
 def run(only=None):
     """One pass: read, then judge, so that a thank-you starts no session. A judge that fails leaves the messages owed."""
+    from factory.core import reviewer
+
     report = refresh(only)
+    if reviewer.out():
+        return {**report, "judged": reviewer.told(), "owed": len(owed())}
     try:
         report["judged"] = judge(only)
     except (CommandError, OSError, ValueError, subprocess.SubprocessError) as error:

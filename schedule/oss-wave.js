@@ -394,6 +394,8 @@ async function run(task, role, item, stage) {
     const prompt = promptFor(task, role, item) + (attempt > 1 ? `\nAttempt ${attempt}/4: the previous attempt returned nothing; reuse its item artifacts.` : '')
     const opts = { label, phase: phaseName, schema }
     if (A.model) opts.model = A.model
+    // When that model does not answer, the scout runs on the model of the session.
+    if (role === 'scout' && A.scout_model && attempt === 1) opts.model = A.scout_model
     let result = await slot(task, role, stage, () => agent(prompt, opts))
     if (result === GATE_TIMEOUT) {
       const last = task.state.lastDeferred
