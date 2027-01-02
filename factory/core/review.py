@@ -178,6 +178,9 @@ def validate_value(item):
     # What was decided before a PR went out stays decided: its follow-ups do not ask again whether to build it.
     if data.get("verdict") == "build" and not item.meta.get("pr_url"):
         problems.extend(_named_case(item, data, demand or {}))
+        from factory.core import parsing
+
+        problems.extend(parsing.plan_problems(item, data))
     return problems
 
 

@@ -1,4 +1,4 @@
-"""What a PR text must tell beside the problem and the fix: who already named the defect, and what the change leaves out.
+"""What a PR text must tell beside the problem and the fix: who already named the defect.
 
 sveltejs/kit #18177 and #18179 and KnifeLemon/Filee #2598 (2026-12-26) had their best argument, a report or a maintainer's
 wish, in demand.json and not in the text the maintainer reads. FreshRSS #9994 (2026-12-27) said "self-found" although the
@@ -56,7 +56,7 @@ def findings(item, body):
     found, named = [], named_by(item)
     missing = [url for name, url in named.items() if not linked(item, name, body)]
     if missing:
-        found.append(f"pr.md does not link who named this defect before us: add a line **Context:** with {', '.join(missing)} and what it says")
+        found.append(f"pr.md does not link who named this defect before us: link {', '.join(missing)} in the sentence that says the problem")
     prose = re.sub(r"```.*?```|`[^`\n]*`", "", body, flags=re.S)
     said = SELF_FOUND.search(prose)
     if named and said:

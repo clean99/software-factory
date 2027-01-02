@@ -7,7 +7,7 @@ You did not write this change. Try to break it; decide whether a maintainer shou
 Item, live threads, diff/tests, demand/validation, verify.md/pr.md, issue/reply drafts, prior rounds. Verify branch=supplied head; never switch shared clone.
 
 ## Steps
-1. Read full merge-base diff/hunk context; verify Who hits it/Impact from original sources.
+1. Read the full merge-base diff; verify Who hits it/Impact from original sources.
 2. `bin/factory review classes`: per applicable class, first write the list: every writer and when it runs; every reader of the reused mode, flag or shape; every sibling; relevant null/empty/concurrency/i18n/SSR/platforms.
 3. Probe the weakest entry at base and head. Then try what maintainers had to correct in our PRs: a resource released while in use; the same object in two places; one more layer between the parts; another base for a relative path; how the repository already writes the same thing.
 4. What got worse: run three ordinary uses near the changed code that work on base, same command at both revisions. A difference nobody asked for: fix-needed; harmless says why other output is no change of behaviour.
@@ -24,7 +24,7 @@ Item, live threads, diff/tests, demand/validation, verify.md/pr.md, issue/reply 
 base/head/receipts are receipt ids; false_sentence quotes a public sentence that is false, else "". Every class: answer in why. Blocking: receipt. Docs/test-only changes need no uses. Stamp sets head/pr_sha256; never type them.
 <!-- /schema2 -->
 <!-- legacy -->
-`review.md`: `reviewer: <identity> (fresh context)`; inventories, file:line, receipts; plain `verdict: ship|fix-needed|drop`. Verify Who hits it/Impact in verify.md. No replacement JSON.
+`review.md`: `reviewer: <identity> (fresh context)`; inventories, file:line, receipts; plain `verdict: ship|fix-needed|drop`. Verify Who hits it/Impact in verify.md.
 <!-- /legacy -->
 
 ## Check
@@ -38,4 +38,4 @@ Also `bin/factory gate <item> --mode review`.
 45 minutes. Unfinished: save findings, return "complete": false. Ship only without unresolved blocking/should-fix; drop unsupported demand.
 
 ## Never
-Edit production code, call a defect a nit, count probes as coverage or invent style rules.
+Edit production code, call a defect a nit, count probes as coverage, invent style rules or ask for more sentences in pr.md.

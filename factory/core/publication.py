@@ -719,8 +719,8 @@ def gh_release(args, cwd, item_dir):
             return [f"PR body file differs from the rendered body in {pr_path}; use the approved body without its title plus any disclosure upstream rules require"]
         if not owner_typed and not item.meta.get("prose_by_owner") and words_of(observed.get("body") or "") != words_of(public_body):
             own, demanded = slop.own_text(item, reviewed_body), slop.disclosure_demanded(item, "pr")
-            found = slop.length_findings("pr", pr_path, own) + ([] if demanded else slop.mark_findings(pr_path, own))
-            if found:  # the gate only warns: text that stays as it is does not hold back a fix (Filee #2605)
+            found = slop.length_findings("pr", pr_path, *(slop.own_text(item, text or "", answers=False) for text in (reviewed_body, observed.get("body")))) + ([] if demanded else slop.mark_findings(pr_path, own))
+            if found:  # text that stays as it is does not hold back a fix (Filee #2605)
                 return found
     titles = [value for key, value in opts if key in {"--title", "-t"}]
     if any(value != title for value in titles):

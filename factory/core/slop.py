@@ -10,7 +10,7 @@ import tokenize
 
 from factory.core import privacy, published
 from factory.core.privacy import SECRET_PATTERNS, identity_markers
-from factory.util import CONFIG, git, read_json, run
+from factory.util import CONFIG, CommandError, gh_json, git, read_json, run
 
 # Scheme libraries keep their suite as a sibling library named exactly test.sld (chibi-scheme: lib/srfi/41/test.sld).
 # A whole test/tests directory segment counts in any ASCII case (PolyML: Tests/Succeed/Test224.ML); re.I is not used,
@@ -363,28 +363,42 @@ def prose_words(text):
     return len(re.findall(r"[A-Za-z0-9_][^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]*", text)) + (cjk + 1) // 2
 
 
-def without_context(text):
-    """(text without its **Context:** and **Not covered:** lines, words of those lines). They have a limit of their own, so
-    that naming a report or a gap never competes with the description for the same words (2026-12-27)."""
-    words = 0
-    for label in ("context", "not covered"):
-        part = labelled(text, label)
-        if part:
-            words += prose_words(part)
-            text = text.replace(part, "", 1)
-        text = re.sub(rf"^[ \t]*(?:[-*][ \t]+)?[*_]{{2}}{label}[:*_ \t]*$", "", text, flags=re.I | re.M)
-    return text, words
+def description(text):
+    """(its sentences, all its words) without code, tables, labels, closing words and a demanded statement about AI. A clause behind a semicolon
+    counts as a sentence, an answer of three words such as "No UI changes" does not. The steps of the reproduction count as words only: nobody may cut them to come under the limit."""
+    text, codes = re.sub(r"^[ \t]*(```+|~~~+)[^\n]*\n.*?^[ \t]*\1[^\n]*$|<!--.*?-->|^[ \t]*\|.*$|[\ue000-\uf8ff]", "", text, flags=re.S | re.M), []
+    text = re.sub(r"`[^`\n]+`", lambda code: codes.append(code[0]) or chr(0xdfff + len(codes)), AI_MARK.sub("", text))
+    text = re.sub(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:[\w./-]*#\d+|https://github.com/\S+/(?:issues|pull)/\d+)|(?<!\w)#\d+", "", text, flags=re.I)
+    start, end = labelled_at(text, REPRODUCE) or (0, 0)
+    steps, text = text[start:end], text[:start] + "\n\n" + text[end:]
+    text = re.sub(r"^[ \t]*(?:#{1,6}[ \t].*|" + NEXT_LABEL.pattern + ")", "\n", text, flags=re.M)
+    rows = []
+    for part in re.split(r"\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])", text):
+        for row in SENTENCE_END.split(part):
+            shown = re.sub("[\ue000-\uf8ff]", lambda code: codes[ord(code[0]) - 0xe000], row)
+            rows.append((" ".join(shown.split()), prose_words(row)))
+    return [row for row in rows if row[1] > 3], prose_words(steps) + sum(row[1] for row in rows)
 
 
-def length_findings(kind, label, text):
-    """Why this public text is too long for its kind (reply, proposal or pr), as a list (owner, 2026-12-23)."""
+def length_findings(kind, label, text, live=""):
+    """Why this public text is too long for its kind (reply, proposal or pr), as a list (owner, 2026-12-23). The description of an open
+    pull request may stay as long as `live`, the one its readers have."""
+    limit = CONFIG["limits"].get(f"max_{kind}_words")
     if kind == "pr":
-        text, extra = without_context(text)
-        allowed = CONFIG["limits"].get("max_pr_context_words")
-        if allowed and extra > allowed:
-            return [f"{label} has {extra} words under Context and Not covered, over the {allowed} allowed for both",
-                    *length_findings("pr", label, text)]
-    limit, words = CONFIG["limits"].get(f"max_{kind}_words"), prose_words(text)
+        (rows, words), (shown, before) = description(text), description(live)
+        most, limit, count, over = max(CONFIG["limits"]["max_pr_sentences"], len(shown)), max(limit, before), len(rows), []
+        total = words
+        while rows and (len(rows) > most or words > limit):
+            sentence, size = rows.pop()
+            over.append(f'"{sentence[:90]}"')
+            words -= size
+        if count <= most and total <= limit:
+            return []
+        named = ", ".join(over) or "the steps, whose commands belong into a code block"
+        return [f"{label} has {count} sentences and {total} words of prose, over the {most} and {limit} allowed. Over are, last first: {named}. "
+                "Delete promises about what stays the same and what is not covered, then join the rest; "
+                "never delete the reproduction or a statement the repository demands"]
+    words = prose_words(text)
     if not limit or words <= limit:
         return []
     return [f"{label} has {words} words, over the {limit} allowed: say what goes wrong, how to reproduce it and the idea of the fix; "
@@ -409,28 +423,42 @@ FIX = r"(?:the |proposed |suggested )?(?:fix|solution)"
 CHANGES = r"(?:the |proposed |suggested )?changes?"
 
 
-NEXT_LABEL = re.compile(r"#{1,6}[ \t]|(?:[-*][ \t]+)?[*_]{2}[\w /]{1,40}(?::[*_]{2}|[*_]{2}[ \t]*(?::|$))", re.M)
+NEXT_LABEL = re.compile(r"#{1,6}[ \t]|(?:[-*][ \t]+)?[*_]{2}[\w /()?-]{1,40}(?::[*_]{2}|[*_]{2}[ \t]*(?::|$))", re.M)
 TASK = re.compile(r"[ \t]*[-*][ \t]+\[[ xX]\]")
+SENTENCE_END = re.compile(r"(?:(?<=[.!?;])|(?<=[.!?;][\"')*_]))(?<![\s(]\d\.)(?<!e\.g\.)(?<!i\.e\.)(?<!vs\.)\s+|(?<=[。！？；])")
 
 
-def labelled(text, words):
-    """What stands behind a label such as "- **Fix:** …" or below a heading such as "### Fix": the first such place with
-    words of ours, "" when all are empty or hold only checkboxes, None without the label."""
+LABELLED_END = re.compile(r"\n\s*\n|\n[ \t]*(?:#{1,6}[ \t]|(?:[-*][ \t]+)?(?:[*_]{2}\w|(?:fix|cause|changes?|tests?|not covered)[ \t]*:))|\Z", re.I)
+
+
+def labelled_at(text, words):
+    """(start, end) of what stands behind a label such as "- **Fix:** …" or below a heading such as "### Fix", up to the next one: the first
+    such place with words of ours, an empty one when all are empty or hold only checkboxes, None without the label."""
     found = None
     for match in re.finditer(rf"^[ \t]*(?:[-*][ \t]+|\d+\.[ \t]+|#{{1,6}}[ \t]+)?[*_]{{0,2}}(?:{words})[*_]{{0,2}}[ \t]*(?::[*_]{{0,2}}[ \t]*|$)(.*)", text, re.I | re.M):
-        found, rest = "", (match[1] + text[match.end():]).strip()
-        if not match[1].strip() and NEXT_LABEL.match(rest):
+        found, start = (0, 0), len(text) - len(text[match.start(1):].lstrip())
+        if not match[1].strip() and NEXT_LABEL.match(text, start):
             continue
-        part = re.split(r"\n\s*\n|\n[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?[*_]{2}\w", rest, maxsplit=1)[0]
-        written = "\n".join(line for line in part.splitlines() if not TASK.match(line)).strip()
-        if written:
-            return written
+        end = LABELLED_END.search(text, start).start()
+        if without_tasks(text[start:end]):
+            return start, end
     return found
 
 
-def focus_findings(label, text):
+def without_tasks(text):
+    return "\n".join(line for line in text.splitlines() if not TASK.match(line)).strip()
+
+
+def labelled(text, words):
+    """The words of ours at that place, "" when there are none, None without the label."""
+    place = labelled_at(text, words)
+    return place and without_tasks(text[slice(*place)])
+
+
+def focus_findings(label, text, idea=True):
     """Why a proposal, an issue or a PR body misses its point: a reader looks for how to reproduce the problem and for the
-    idea of the fix in one sentence (owner, 2026-12-23: 『要让AI抓重点，比如复现步骤，一句话描述清楚改动思路这些』)."""
+    idea of the fix in one sentence (owner, 2026-12-23: 『要让AI抓重点，比如复现步骤，一句话描述清楚改动思路这些』).
+    `idea` is off for a description, which has one limit for all its sentences."""
     found, text = [], re.sub(r"<!--.*?-->", "", text, flags=re.S)
     if not labelled(text, REPRODUCE):
         found.append(f"{label} does not show how to reproduce the problem: add '**Reproduce:**' with steps or a snippet ('**Example:**' for a feature, "
@@ -438,7 +466,7 @@ def focus_findings(label, text):
     fix = labelled(text, FIX) or labelled(text, CHANGES)
     if not fix:
         found.append(f"{label} does not say the idea of the fix: add '**Fix:**' with one sentence")
-    else:
+    elif idea:
         plain = re.sub(r"`[^`\n]*`", "x", re.sub(r"\b(?:e\.g|i\.e|vs|etc)\.", "", fix))
         points = re.split(r"\n[ \t]*(?:[-*]|\d+\.)[ \t]+", "\n" + plain)  # a template's list of changes is one point per line
         if any(re.search(r"[.!?]\s+\S", point.strip()) for point in points) or prose_words(fix) > 40:
@@ -465,9 +493,10 @@ def disclosure_demanded(item, kind):
     return any(applies(source, text) for source, text in demands)
 
 
-def own_text(item, body):
+def own_text(item, body, answers=True):
     """The PR body without what the repository's own template says and we have to keep, such as its instructions and its
-    checklist, ticked or not. Its headings and labels stay: they say what our words below them are."""
+    checklist, ticked or not. Its headings and labels stay: they say what our words below them are. Without `answers` the lines go
+    that fill in a label of the template, such as "**Agent:** ...", since the repository demands them."""
     names = ("pull_request_template.md", "pull_request_template")
     found = [path for folder in (".github", ".", "docs") for path in (item.clone / folder).glob("*") if path.name.lower() in names]
     templates = [path for entry in found for path in (entry.glob("*.md") if entry.is_dir() else [entry])]
@@ -476,8 +505,11 @@ def own_text(item, body):
         return re.sub(r"\[[xX]\]", "[ ]", line.strip())
 
     template = {plain(line) for path in templates for line in path.read_text(errors="replace").splitlines()} - {""}
+    asked = {found[0].strip() for line in template if (found := NEXT_LABEL.match(line)) and not re.search(rf"\b(?:{REPRODUCE}|{FIX}|{CHANGES})\b", found[0], re.I)}
     kept = []
     for line in body.splitlines():
+        if not answers and (found := NEXT_LABEL.match(line.strip())) and found[0] in asked and line.strip() != found[0]:
+            continue
         if plain(line) in template:
             label = re.match(r"\s*(?:#{1,6}\s.*|(?:[-*]\s+)?([*_]{2})[^*_\n]+\1:?)", line)
             if not label:
@@ -487,12 +519,32 @@ def own_text(item, body):
     return "\n".join(kept)
 
 
-def text_findings(kind, label, text, demanded=False):
+def owner_writes(item):
+    """Whether the owner writes the description: pr.md is then a draft that is never posted (knip #2680)."""
+    from factory.oss import lanes
+    from factory.oss.submit import owner_prose
+
+    return bool(item.meta.get("prose_by_owner") or lanes.prose_mode(item.meta.get("repo") or "") == "email-hitl" or owner_prose(item))
+
+
+def description_too_long(item, *forms):
+    """Why pr.md, or one of these forms of it, could not go out for its length. An open pull request may stay as long as its readers see it
+    now, whatever our draft says; CommandError when GitHub does not show it."""
+    from factory.core import provenance, verdicts
+
+    if owner_writes(item) or not forms and item.meta.get("pr_url") and not provenance.new_text(item):
+        return []
+    live = (gh_json("pr", "view", item.meta["pr_url"], "--json", "body") or {}).get("body") if item.meta.get("pr_url") else ""
+    live, *own = [own_text(item, text or "", answers=False) for text in (live, *(parse_pr_md(form)[1] for form in forms or [verdicts.markdown_text(item.file("pr.md")) or ""]))]
+    return list(dict.fromkeys(why for text in own for why in length_findings("pr", "pr.md", text, live)))
+
+
+def text_findings(kind, label, text, demanded=False, live=""):
     """Everything that keeps this public text from going out as it is (kind: reply, proposal, issue or pr). `demanded`
     says that the repository's rules demand an AI statement; they never do so for a comment."""
-    focus = focus_findings(label, text) if kind != "reply" else []
+    focus = focus_findings(label, text, idea=kind != "pr") if kind != "reply" else []
     mark = [] if demanded and kind in {"issue", "pr"} else mark_findings(label, text)
-    return length_findings("proposal" if kind == "issue" else kind, label, text) + focus + mark
+    return length_findings("proposal" if kind == "issue" else kind, label, text, live) + focus + mark
 
 
 def prose_findings(label, text, allowed_lines=(), allow=(), waive=(), wording=True):
@@ -546,8 +598,6 @@ def follows_convention(path, tracked):
 
 def check(item):
     from factory.core import lean, prtext, words
-    from factory.oss import lanes
-    from factory.oss.submit import owner_prose
 
     meta, clone = item.meta, item.clone
     limits = CONFIG["limits"]
@@ -681,15 +731,14 @@ def check(item):
             f, s = prose_findings("pr.md", title + "\n" + body, (), tuple(meta.get("sensitive_allow", [])))
             fails += f
             soft += s
-            body_lines = [l for l in body.splitlines() if l.strip() and not l.strip().startswith("<!--")]
-            if len(body_lines) > limits["max_pr_body_lines"]:
-                warns.append(f"PR body has {len(body_lines)} non-empty lines; maintainers skim, cut it down")
-            # An open PR keeps the text its readers already have: a long one must not hold back a fix.
-            # Where the owner writes the text, pr.md is a draft that is never posted (knip #2680).
-            if not meta.get("prose_by_owner") and lanes.prose_mode(meta.get("repo") or "") != "email-hitl" and not owner_prose(item):
+            if not owner_writes(item):
                 own = own_text(item, body)
+                try:
+                    fails += description_too_long(item)
+                except CommandError:
+                    warns.append("GitHub did not show the live description, so the length of pr.md is compared only when it is edited")
                 (warns if meta.get("pr_url") else fails).extend(
-                    text_findings("pr", "pr.md", own, demanded=disclosure_demanded(item, "pr")) + prtext.findings(item, own))
+                    text_findings("pr", "pr.md", own, disclosure_demanded(item, "pr"), live=own) + prtext.findings(item, own))
             if meta.get("issue") and meta.get("target", "issue") == "issue" and str(meta["issue"]) not in body and meta.get("line") == "oss":
                 warns.append(f"PR body does not reference issue #{meta['issue']}")
     else:

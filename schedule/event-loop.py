@@ -53,6 +53,10 @@ STAMP_FILES = (
     "ledger/prs.json",
     "ledger/pr-history.json",
     "ledger/pr-outcomes.json",
+    "factory/core/metrics.py",
+    "factory/core/metrics_site.py",
+    "factory/core/metrics.html",
+    "factory/core/board.html",
 )
 
 

@@ -299,6 +299,14 @@ The test that is red without the fix always stays. Never delete it, and never se
 
 The prepare gate tells the writer a refusal once. When it gives the same one again at the same commit, or after a correction round, `bin/factory next` hands the item to the coordinator, who cuts it or parks it.
 
+## Lines that read text by hand
+
+`hand-written-parsing` refuses added source lines that take text apart: regular expressions, split, prefix tests and the like.
+
+1. Search the repository for the parser of this format, call it and delete the named lines.
+2. No parser, and the format has an end (a fixed list of values): item.json `closed_format {"format", "source", "quote"}`. `source` is a file of the repository at the base, or the receipt of `bin/factory run --item <item> --cwd <checkout> -- curl <page>`; `quote` is the list, word for word.
+3. Shell, config, CSS, URLs, versions, dates and every other language have no end. Without a parser in the repository: `bin/factory park`, or change the code so that it needs no reading.
+
 ## Repair of the tests themselves
 
 When the defect is in existing test files and no source changes, set `no_test_reason` to say so and run `bin/factory redgreen <item>` as usual, with `test_cmd` and `test_cwd`. It reverts the edited test files, needs the command to fail, restores them, needs it to pass, and records `kind: tests-only`. The coordinator reruns that command like any other. A branch that adds, removes or renames a test file is refused, because the command would fail only for the missing file; so is one that changes source, listed in `test_files` or not, or a build input such as `requirements.txt`.

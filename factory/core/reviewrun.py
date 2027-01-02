@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 
-from factory.core import adoption, clones, closing, lean, leases, provenance, receipts, review, reviewer, timeline, transcripts, verdicts, words
+from factory.core import adoption, clones, closing, lean, leases, provenance, receipts, review, reviewer, slop, timeline, transcripts, verdicts, words
 from factory.util import CONFIG, ROOT, CommandError, Item, iso, read_json, write_json
 
 MODEL = "claude-gpt-6-2-sol-ap-max[1m]"
@@ -59,7 +59,8 @@ Repository {repo}, checkout {clone}. The review is {item}/review.json, its recei
 1. Compare the text as it was reviewed with the text as it is now, both below.
 2. Check every sentence that is new or changed: run or open what it names. Is it true, and would a maintainer understand
    from it what they lose or gain?
-3. Check that no fact a maintainer needs was dropped.
+3. Check that no fact a maintainer needs was dropped. pr.md has at most {sentences} sentences: what is missing replaces a sentence, and a limit that
+   the maintainer need not know belongs into validation.md. Never ask for a further sentence.
 4. For each finding of review.json whose place is pr.md or a reply, say whether the new text settles it.
 
 Write {item}/text-review.json: {{reviewer, complete, checked:[{{sentence, how}}], settled:[<number of a finding in review.json>],
@@ -78,7 +79,8 @@ LAST = """
 This is the last review of these words: the code has its ship, and what you find is settled by putting your wording in, without another
 review. So say everything now. Each finding is about one text: where is pr.md or the file of one reply. It also needs sentence, one or more
 whole sentences as they stand there, word for word, and wording, the exact text that takes their place, or "" to delete them (with the sign
-of the list, when a whole entry goes). A missing fact goes into the wording of the sentence it belongs to. A matter of taste is no finding.
+of the list, when a whole entry goes). A missing fact goes into the wording of the sentence it belongs to,
+which gets no second sentence. A matter of taste is no finding.
 """
 
 
@@ -256,7 +258,8 @@ def prompt_for(item, part, kind, note=None):
     role, name = ROLES[part], TEXT if kind == "text" else review.PARTS[part]
     if kind == "text":
         body = TEXT_TASK.format(item=item.dir, head=item.head_sha(), repo=item.meta["repo"], clone=item.clone,
-                                before=text_only(item)["text"], after=public_text(item), posted=words.told_posted(item), last=LAST if shipped(item) else "")
+                                sentences=CONFIG["limits"]["max_pr_sentences"], before=text_only(item)["text"], after=public_text(item),
+                                posted=words.told_posted(item), last=LAST if shipped(item) else "")
     elif kind == "closing":
         body = closing.prompt(item) + (f"\n## Note of the coordinator\n{note}\n" if note else "")
         timeline.mark(item, f"{role}-started", head=provenance.head_of(item))
@@ -290,6 +293,9 @@ def text_problems(item):
                          "and wording, what takes its place or \"\".")
         if data.get("verdict") == "ship" and row.get("severity") in ("blocking", "should-fix"):
             found.append(f"text-review.findings[{index}] must be fixed: choose fix-needed.")
+    if shipped(item) and not found and (asked := [row for row in data["findings"] if words.about(row) == "pr.md"]):
+        forms = words.passes(asked, verdicts.markdown_text(item.file("pr.md")) or "")
+        found += [f"The wordings make it too long; let one replace another sentence. {why}" for why in slop.description_too_long(item, *forms)]
     return found
 
 
@@ -470,8 +476,13 @@ def cmd_run(args):
         if why := lean.refusal(item)[1]:
             print(json.dumps(_refused(item, "No review is spent on what the gate refuses. " + why), ensure_ascii=False))
             return 1
+        try:
+            long = slop.description_too_long(item)
+        except CommandError as error:
+            print(json.dumps(_waits(item, str(error)), ensure_ascii=False))
+            return 75
         row = words.last(item)
-        if wrong := words.too_long(item) + (words.left(item, row) if row else []):
+        if wrong := long + words.too_long(item) + (words.left(item, row) if row else []):
             print(json.dumps(_refused(item, "No review is spent on these words. " + " ".join(wrong)), ensure_ascii=False))
             return 1
     if part == "review" and words.settles(item) and (data := read_json(item.file("review.json"))).get("pr_sha256") != verdicts.pr_text_sha256(item):

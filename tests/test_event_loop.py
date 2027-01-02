@@ -225,6 +225,9 @@ class EventLoopTests(unittest.TestCase):
             self.assertEqual(digest(checks={"total": 4, "failing": [], "pending": []}), seen)
             self.assertEqual(len({first, seen, digest(checks={"total": 4, "failing": ["build"]}), digest(responded=True)}), 4)
             self.assertNotEqual(digest(status="merged", merged_at="2026-12-22T08:05:00+00:00"), first)
+            (root / "factory/core").mkdir(parents=True)
+            (root / "factory/core/metrics_site.py").write_text("another page")
+            self.assertNotEqual(digest(), first)
 
     def test_a_radar_that_stopped_or_keeps_failing_is_reported(self):
         at = EVENT_LOOP.now()

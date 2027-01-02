@@ -15,10 +15,11 @@ Item, source quotations, policy, proposal if present, and the live issue/discuss
 6. Is it not by design? Read history, documented semantics and workarounds.
 7. Does the benefit exceed review and maintenance cost? Name the affected users and observable improvement; an option, branch or feature without a named use is no part of the build.
 8. Choose build only with five supported yes answers and one named case of this very problem: a report, a maintainer's request, or public code that uses it this way (link the line). Open the fact `named_case_candidate` first. A contract or a merged sibling alone is no case. Choose propose when the behavior could be intended, and drop when only a probe of ours reaches it.
+9. Does the fix have to take a text format apart (a command line, CSS, a URL, a version, a date)? Write it in `reads_text` with the file of the repository that reads this format already. Without such a file the verdict is drop or propose: we write no parser by hand.
 
 ## Produce
 <!-- schema2 -->
-`value-review.json`: {reviewer, complete, answers:{source_is_real:{ok,note}, input_is_reachable_by_users:{ok,note}, contract_supports_it:{ok,note}, not_by_design:{ok,note}, benefit_exceeds_review_cost:{ok,note}}, named_case:{kind:report|maintainer|public-use, url, quote}, verdict:build|propose|drop}.
+`value-review.json`: {reviewer, complete, answers:{source_is_real:{ok,note}, input_is_reachable_by_users:{ok,note}, contract_supports_it:{ok,note}, not_by_design:{ok,note}, benefit_exceeds_review_cost:{ok,note}}, named_case:{kind:report|maintainer|public-use, url, quote}, reads_text:{format:<the format, or none>, parser:<file>}, verdict:build|propose|drop}.
 Read all of demand.json; do not rewrite the scout's evidence.
 <!-- /schema2 -->
 <!-- legacy -->

@@ -71,8 +71,8 @@ def registry():
 
 
 def run_extra(item, rep, mode):
-    from factory.core import lean, provenance, review
-    from factory.oss import growth, siblings  # all five register their checks
+    from factory.core import lean, parsing, provenance, review
+    from factory.oss import growth, siblings  # all six register their checks
 
     schema = verdicts.schema(item)
     for entry in _REGISTRY.values():
@@ -245,7 +245,7 @@ def hook_env(item, rep):
 
 
 def cmd_checks(args):
-    from factory.core import lean, lessons, provenance, review
+    from factory.core import lean, lessons, parsing, provenance, review
     from factory.oss import growth, siblings
 
     linked = {}

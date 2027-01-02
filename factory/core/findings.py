@@ -35,7 +35,6 @@ EVIDENCE = {
                         re.compile(r"\bscreenshots?\b|\brecordings?\b|\bvisual evidence\b", re.I)),
 }
 KNOWN_PROBLEMS = r"known (?:problems|issues|limitations)"
-TOLD_UNDER = ("not covered", KNOWN_PROBLEMS, "limitations", "compatibility")
 WOULD_FAIL = re.compile(r"\bfail|\bbreaks?\b|\bnot pass\b|\bwon't pass\b|\bwould be red\b|\bshould pass\b", re.I)
 LEAST_WORDS = 4
 
@@ -275,13 +274,10 @@ def published(item, head):
     return plain(claimed(words.open_text(item)) + "\n" + added)
 
 
-def told(item, sentence):
-    """Whether a reader is told: the sentence stands where the PR says what it leaves out or changes, or in a reply."""
-    if not says(sentence):
-        return False
-    text = verdicts.markdown_text(item.file("pr.md")) or ""
-    parts = [slop.labelled(text, words) or "" for words in TOLD_UNDER]
-    return plain(sentence) in plain("\n".join([*parts, reply_text(item)]))
+def told(item, sentence, *records):
+    """Whether the sentence stands, for everybody to see, in the description, in a reply or in one of these records of the item."""
+    return says(sentence) and any(plain(sentence) in plain(re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)) for text in (
+        reply_text(item), *(verdicts.markdown_text(item.file(name)) or "" for name in ("pr.md", *records))))
 
 
 def repaired_after(item, commit, reviewed, head):
@@ -350,9 +346,9 @@ def outcome_problem(item, row, finding, reviewed, head, archived=False):
             return "add item, or lead {title, defect, where}, which review stamp saves"
         if finding.get("relation") == "other":
             return ""
-    if not told(item, row.get("sentence")):
-        return ("add sentence, word for word as it stands in pr.md under **Not covered:** or **Compatibility:** or in a reply; "
-                "a reader of this PR would meet the problem")
+    if not told(item, row.get("sentence"), *(() if finding.get("severity") in words.SERIOUS else ("validation.md",))):
+        return ("add sentence, word for word: a limit that the maintainer has to know replaces another sentence of pr.md or stands in a reply, "
+                "a small one stands in validation.md")
     return ""
 
 
@@ -376,8 +372,8 @@ def outcomes(item, data, record, problems):
 
 
 def not_run(item, data, problems):
-    """Every line of validation.md that says something was not run, or stands under a heading that says so, ends in the PR text or
-    has a reason (openchamber #9655)."""
+    """Every line of validation.md that says something was not run, or stands under a heading that says so, has a reason or ends in
+    the PR text (openchamber #9655)."""
     rows = [review._object(row) for row in review._list(data, "not_run", "coordinator-review", problems)]
     under_heading = False
     for line in lines_of(item, "validation.md"):
@@ -393,9 +389,10 @@ def not_run(item, data, problems):
             problems.append(f"Add coordinator-review.not_run for the line of validation.md \"{line[:140]}\": {{line, outcome: told|no-reader, sentence|why}}.")
         elif row.get("outcome") == "told":
             if not told(item, row.get("sentence")):
-                problems.append(f"The sentence told for \"{line[:80]}\" does not stand in pr.md under **Not covered:** or in a reply.")
+                problems.append(f"The sentence told for \"{line[:80]}\" does not stand in pr.md or in a reply.")
         elif row.get("outcome") != "no-reader" or not says(row.get("why")):
-            problems.append(f"Say for \"{line[:80]}\" why no reader needs it (outcome no-reader, why), or tell them (outcome told, sentence).")
+            problems.append(f"Say for \"{line[:80]}\" why no reader needs it (outcome no-reader, why); only when the maintainer has to know it, "
+                            "let it replace a sentence of pr.md (outcome told, sentence).")
 
 
 def no_known_problems(item, data, problems):

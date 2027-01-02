@@ -15,7 +15,7 @@ Your own work: provenance comes from your session's transcript (docs/repairs.md#
 5. Rerun the redgreen.json command at its recorded cwd with `bin/factory rerun --item <item> <receipt-id>`; on schema 2 it must be in required_checks when red→green applies.
 6. Rerun at least one receipt per applying review obligation through the same command.
 7. Run a counterexample, an input the reviewer did not try, against an open finding; without one, against the weakest answer. An input you expect to fail is the one to run.
-8. Give every finding an outcome: fixed, told (a sentence in pr.md under **Not covered:**), filed (other cause in other code), rejected (with proof); only style may be declined. A false public sentence is fixed.
+8. Give every finding an outcome: fixed, told (a limit the maintainer has to know replaces a sentence of pr.md, a small one stands in validation.md), filed (other cause in other code), rejected (with proof); only style may be declined. A false public sentence is fixed.
 9. Edit pr.md or reject findings with proof, then `bin/factory review run`: a short review judges just that.
 10. Ship only after reading the outputs.
 

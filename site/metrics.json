@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2027-01-02T09:32:19+00:00",
+  "generated_at": "2027-01-02T10:02:06+00:00",
   "activity": {
     "zone": "Asia/Singapore",
     "as_of": "2027-01-01T23:09:28+00:00",
@@ -428,7 +428,7 @@
     "ci_failures_after_submission": {
       "label": "PRs with observed CI failures",
       "group": "Defects",
-      "value": 48,
+      "value": 49,
       "unit": "count",
       "status": "partial",
       "definition": "Distinct submitted PRs with a failing CI snapshot or a ci-failing follow-up event. Repeated observations count once; this is not a code-caused bug rate.",
@@ -473,7 +473,7 @@
     "independent_review_rounds_per_pr": {
       "label": "Pre-publication independent review rounds per PR",
       "group": "Review history",
-      "value": 1.984,
+      "value": 1.987,
       "unit": "rounds",
       "status": "partial",
       "definition": "Mean preserved independent review verdicts per PR with review records; current and numbered archives are deduplicated by head and verdict.",
@@ -503,7 +503,7 @@
     "candidates_stopped_before_publish": {
       "label": "Candidates stopped before publishing",
       "group": "Filtering",
-      "value": 643,
+      "value": 644,
       "unit": "count",
       "status": "tracked",
       "definition": "Item records with status dropped, parked, blocked or abandoned, no PR URL and no matching PR in the ledger.",
@@ -548,7 +548,7 @@
     "sent_back_review": {
       "label": "Sent back by independent review",
       "group": "Filtering",
-      "value": 203,
+      "value": 202,
       "unit": "count",
       "status": "partial",
       "definition": "Candidates with at least one preserved fix-needed independent review verdict; each candidate counts once.",
@@ -630,7 +630,7 @@
       "source": "Shift summaries; owner actions",
       "coverage": {
         "covered": 0,
-        "total": 941
+        "total": 943
       },
       "reason": "Automated launch and exit status do not establish absence of human help. Shifts have no intervention flag or linked intervention log.",
       "note": null
@@ -645,7 +645,7 @@
       "source": "Owner action notes; delegated account-operation records",
       "coverage": {
         "covered": 0,
-        "total": 177
+        "total": 178
       },
       "reason": "Owner action notes mix requests, resolutions and delegated work; account-operation logs record agent actions, not manual interventions. They cannot be counted as human actions.",
       "note": null
@@ -653,14 +653,14 @@
     "coordinator_minutes": {
       "label": "Recorded coordinator minutes",
       "group": "Efficiency",
-      "value": 23935.4,
+      "value": 24062.3,
       "unit": "minutes",
       "status": "partial",
       "definition": "Sum of active_minutes in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 880,
-        "total": 941
+        "covered": 882,
+        "total": 943
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -668,14 +668,14 @@
     "coordinator_tool_calls": {
       "label": "Recorded coordinator tool calls",
       "group": "Efficiency",
-      "value": 84624,
+      "value": 84941,
       "unit": "calls",
       "status": "partial",
       "definition": "Sum of tool_calls in saved automated-shift summaries; not full-factory cost.",
       "source": "Shift summaries",
       "coverage": {
-        "covered": 880,
-        "total": 941
+        "covered": 882,
+        "total": 943
       },
       "reason": null,
       "note": "Coordinator only. Worker sessions are excluded by the shift summarizer; telemetry covers only retained shift logs."
@@ -683,19 +683,19 @@
     "shift_completion_rate": {
       "label": "Shift completion rate",
       "group": "Factory health",
-      "value": 0.8,
+      "value": 0.801,
       "unit": "percent",
       "status": "tracked",
       "definition": "Automated shift summaries with status exactly exited 0 / summaries with a recorded terminal status. Failed starts count against completion.",
       "source": "Shift summaries: status",
       "coverage": {
-        "covered": 941,
-        "total": 941
+        "covered": 943,
+        "total": 943
       },
       "reason": null,
       "note": null,
-      "numerator": 753,
-      "denominator": 941,
+      "numerator": 755,
+      "denominator": 943,
       "since": "2026-11-12"
     },
     "factory_test_count": {
@@ -767,8 +767,8 @@
       "definition": "Non-merge commits touching factory, bin, schedule, hooks or tests whose subject begins fix, fixes or fixed. Counts commits, not distinct defects.",
       "source": "Local git history",
       "coverage": {
-        "covered": 434,
-        "total": 434
+        "covered": 443,
+        "total": 443
       },
       "reason": null,
       "note": "Only explicitly labeled repair commits; differently worded repairs are excluded."
@@ -989,7 +989,7 @@
         "large_or_proposal_count": 4,
         "weekly_merge_share": 0.4,
         "weekly_no_rework_share": 0.5,
-        "weekly_shift_completion_share": 0.7708,
+        "weekly_shift_completion_share": 0.7732,
         "median_lead_hours": 1.373,
         "lead_time_samples": 15,
         "review_fix_hours": null,
@@ -7182,10 +7182,10 @@
   "population": {
     "prs": 452,
     "items": 1102,
-    "shift_summaries": 941,
+    "shift_summaries": 943,
     "projects": 121,
     "merged_projects": 64,
-    "command_receipts": 50830
+    "command_receipts": 50870
   },
   "methodology": [
     "Read-only snapshot of retained local evidence. No network read or GitHub refresh is performed.",

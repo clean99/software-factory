@@ -2,7 +2,7 @@
 
 Take the title convention from recent git subjects and title CI; the title states the change. The upstream template comes first; never cut required fields.
 
-One sentence with the problem, then bullets **Reproduce:** (numbered steps or a snippet, and what you see), **Fix:** (the idea in one sentence) and **Tests:** (one line); the gate refuses a body without the first two. **Compatibility:** when behavior changes for somebody; **Context:** links the report, request or earlier fix that named the defect; **Not covered:** what a reader would still meet. At most 150 words, plus 50 for the last two; a reply 80 (code blocks and checklists are free). Code we only read was not hit in use. Implementation details stay in the code. Shapes: `lines/oss/pr-examples.md`.
+At most five sentences and 100 words: the problem, its cause, the change (**Fix:**), how it was tested (**Tests:**) and one limit, only if the maintainer has to know it. The steps under **Reproduce:** are no sentences, but their words count; code, tables, headings, checklists and links are free, and a semicolon ends a sentence. The gate refuses a body without Reproduce and Fix. Link the report, request or earlier fix that named the defect in the sentence about the problem. Promise nothing about what stays the same; what else is not covered goes into validation.md. A reply has 80 words. Code we only read was not hit in use. Implementation details stay in the code. Shapes: `lines/oss/pr-examples.md`.
 
 The reproduction runs on the exact version and shows the observable behavior, not our analysis. Long logs go behind a link or `<details>`.
 

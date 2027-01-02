@@ -285,7 +285,7 @@ def cmd_new(a):
         "test_cmd": None, "test_cwd": ".", "test_files": [], "keywords": a.keyword or [],
         "no_test_reason": None, "comment_justification": None, "allow_lockfile": False, "title_pattern": None,
         "ai_disclosure": None, "ai_disclosure_lines": [], "precondition_met": None,
-        "target": target, "origin": came_from, "schema": 2, "required_checks": [], "tags": [],
+        "target": target, "origin": came_from, "schema": 2, "required_checks": [], "tags": [], "closed_format": None,
         **({} if num else qualify.route(rules, a.question)), **({"lead": a.lead} if a.lead else {}),
     }
     made = not (item_dir / "item.json").exists()

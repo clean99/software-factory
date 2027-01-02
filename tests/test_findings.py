@@ -111,7 +111,7 @@ class Outcomes(Case):
         self.outcome("filed", lead=lead)
         self.assertIn("has the same cause: fix it or tell the reader", self.coordinate())
         self.review["findings"][0]["relation"] = "same-symptom"
-        self.assertIn("a reader of this PR would meet the problem", self.coordinate())
+        self.assertIn("a limit that the maintainer has to know replaces another sentence", self.coordinate())
         sentence = "a later refetch that fails after a first success still remounts endlessly"
         self.tell(sentence)
         self.coordinator["outcomes"][0]["sentence"] = sentence
@@ -194,8 +194,21 @@ class Outcomes(Case):
         self.tell("a second title on the same line is dropped")
         self.outcome("told", sentence="a second title on the same line is dropped")
         self.assertEqual(self.coordinate(), "")
+        text = self.item.file("pr.md").read_text()
+        self.item.file("pr.md").write_text(text.replace("a second title on the same line is dropped", "<!-- a second title on the same line is dropped -->"))
+        self.assertIn("replaces another sentence of pr.md", self.coordinate(), "nobody sees a comment")
+        self.item.file("pr.md").write_text(text)
         self.tell("None", "Known problems")
         self.assertIn("says there are no known problems", self.coordinate())
+
+    def test_a_small_limit_stays_in_the_record_of_the_item_and_a_serious_one_does_not(self):
+        sentence = "a second title on the same line is dropped"
+        self.item.file("validation.md").write_text(sentence + "\n")
+        self.finding(relation="same-cause")
+        self.outcome("told", sentence=sentence)
+        self.assertEqual(self.coordinate(), "")
+        self.review["findings"][0]["severity"] = "should-fix"
+        self.assertIn("replaces another sentence of pr.md", self.coordinate())
 
     def test_the_counterexample_attacks_the_open_finding(self):
         self.finding(relation="same-cause")
@@ -344,7 +357,6 @@ class PublicText(Case):
         for name, number in (("kit-18177", 15985), ("kit-18179", 17981), ("Filee-2598", 2096)):
             with self.subTest(name=name):
                 self.assertIn(f"/{number}", self.text(name))
-                self.assertIn("**Context:**", self.text(name))
                 linked = f"\n- **Context:** #{number} describes this" + (", #2447 left it for a fix of its own." if name.startswith("Filee") else ".")
                 self.assertEqual(self.text(name, linked), "")
 
@@ -365,12 +377,6 @@ class PublicText(Case):
         self.item.meta["origin"] = {"kind": "report", "url": "https://github.com/example/repo/issues/7"}
         self.assertIn("/issues/7", " ".join(prtext.findings(self.item, "Self-found while reading.\n")))
         self.assertEqual(prtext.findings(self.item, "- **Context:** #7 describes this.\n"), [])
-
-    def test_context_and_gaps_have_words_of_their_own(self):
-        text = "word " * 150 + "\n\n- **Context:** " + "who " * 30 + "\n- **Not covered:** " + "gap " * 20 + "\n"
-        self.assertEqual(slop.length_findings("pr", "pr.md", text), [])
-        self.assertIn("51 words under Context and Not covered", " ".join(slop.length_findings("pr", "pr.md", text + "gap\n")))
-        self.assertIn("151 words, over the 150", " ".join(slop.length_findings("pr", "pr.md", "word " + text)))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,8 @@ TASK = """# Closing review
 again. Judge four things and nothing else:
 
 1. Each finding below is settled: by the code, by a true sentence in pr.md or a reply, or by a reason that holds. Open the
-   commit, receipt or source its outcome names; an outcome is a claim, not a proof. What counts is that the defect is gone or
+   commit, receipt or source its outcome names; an outcome is a claim, not a proof. A small limit may stand in validation.md
+   alone: ask for no further sentence in pr.md. What counts is that the defect is gone or
    told. Another repair than the finding proposed, or one without the further test it asked for, settles it too.
 2. Each changed sentence below is true. Run or open what it names. A sentence is false when it misleads a reader who takes
    it as it is meant; a detail it leaves out is at most a nit.
